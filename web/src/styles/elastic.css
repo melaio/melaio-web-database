@@ -1,0 +1,35 @@
+/* Elasticsearch in the Database tool (screens/Elastic.tsx): the layout is redis.css's (rds-); what's its own is here. es- */
+.es-health { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--fg-3); opacity: .6; }
+.es-health.green { background: #22a06b; opacity: 1; }
+.es-health.yellow { background: #e2a400; opacity: 1; }
+.es-health.red { background: var(--danger); opacity: 1; }
+.es-big { display: flex; align-items: center; gap: 8px; text-transform: capitalize; }
+.es-hot { color: var(--danger); font-weight: 600; }
+
+/* indices: the list on the left, the picked index on the right */
+.es-list { width: 460px; border-right: 1px solid var(--border); }
+.es-list-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: var(--fs-xs); color: var(--fg-3); border-bottom: 1px solid var(--border); flex: none; }
+.es-list-head .grow { flex: 1; }
+.es-hd { width: 9px; flex: none; }
+.es-n { flex: none; width: 64px; text-align: right; color: var(--fg-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.es-closed { opacity: .55; }
+.es-alias { margin-left: 6px; }
+.es-sort { width: auto; height: calc(26 * var(--u)); }
+.es-sub { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); flex: none; flex-wrap: wrap; font-size: var(--fs-xs); }
+
+/* documents */
+.es-q { display: flex; align-items: flex-start; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border); flex: none; }
+.es-q > .input, .es-q > .textarea { flex: 1; min-width: 0; }
+.es-q > .input { height: calc(26 * var(--u)); }
+.es-q > .textarea { font-size: calc(12 * var(--u)); resize: vertical; max-height: 40vh; }
+.es-hits { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.es-src { margin: 0; padding: 8px 12px; white-space: pre-wrap; word-break: break-all; font: calc(12 * var(--u)) / 1.5 var(--font-mono); max-height: 240px; overflow: auto; user-select: text; }
+.es-src.open { max-height: none; }
+.es-docedit { min-height: 340px; width: 100%; font-size: calc(12 * var(--u)); resize: vertical; }
+.es-json { margin-top: 12px; }
+
+/* the console */
+.es-code { flex: none; font: 600 var(--fs-xs) var(--font-mono); padding: 1px 6px; border-radius: 4px; background: var(--bg-hover); color: var(--fg-2); }
+.es-code.ok { color: var(--ok); }
+.es-code.bad { color: var(--danger); }
+.es-con .rds-wb-ed textarea { min-height: calc(180 * var(--u)); }

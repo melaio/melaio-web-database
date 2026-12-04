@@ -1,0 +1,20 @@
+/* The web product shows the Database tool only: the fleet tab, Home/Hive, the
+   search entries, the Notes/Terminal status items and the assistant bubble have
+   no backend here. The AI entry stays, and says where AI lives. */
+.tabsbar .home-entry,
+.tabsbar .bot-entry,
+.tabsbar .rtab.add:not(.prov-entry),
+.tabsbar .rtab.tool.fleet-tab,
+.tabsbar .update-chip,
+.sb-note,
+.sb-term,
+.mei-bubble { display: none !important; }
+
+/* The web app's own top bar: Home and Administration above the screen they
+   open (the desktop app's tab rail is not here). One column, the screen takes
+   the rest of the window. */
+.webshell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+.webshell > .tabsbar { flex: none; padding-left: 10px; }
+.webshell > .tabsbar .rtab { text-decoration: none; cursor: pointer; }
+.webshell-body { flex: 1; min-height: 0; overflow: hidden; }
+.webshell-body > .window { height: 100%; width: 100%; }

@@ -1,0 +1,35 @@
+# Melaio Web DB.
+#
+#   cp .env.example .env
+#   openssl rand -base64 32        # paste it into MASTER_KEY= in .env
+#   docker compose up -d
+#
+# Then open http://localhost:8083 and create the first admin.
+#
+# Compose builds the image from this checkout the first time. To run a published
+# release instead, replace the build block with:
+#   image: ghcr.io/melaio/melaio-web-db:<tag>
+
+name: melaio-web-db
+
+services:
+  melaio-web-db:
+    build:
+      context: .
+    image: melaio-web-db:local
+    restart: unless-stopped
+    ports:
+      # Behind a reverse proxy, publish on loopback instead: "127.0.0.1:8083:8083".
+      - "8083:8083"
+    env_file:
+      - .env
+    volumes:
+      - melaio-web-db-data:/data
+      # ADMIN_PASSWORD_FILE and MASTER_KEY_FILE read a mounted file; it must be
+      # readable by uid 65532, the image's nonroot user (chmod 0444).
+      # - ./secrets/admin_password:/run/secrets/admin_password:ro
+    # The image is distroless (no shell or curl), so probe it from outside:
+    #   curl -fsS http://localhost:8083/healthz
+
+volumes:
+  melaio-web-db-data:

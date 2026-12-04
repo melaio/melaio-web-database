@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<title>Connections · Melaio Database</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#0f1115; color:#e7e9ee; font:14px/1.5 "Nunito",system-ui,sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:14px 22px; border-bottom:1px solid #232936; }
+  header h1 { font-size:16px; margin:0; }
+  header a { color:#9aa3b2; text-decoration:none; margin-left:auto; }
+  main a { color:#8fb4ff; text-decoration:none; }
+  main a:hover { text-decoration:underline; }
+  main { max-width:1000px; margin:0 auto; padding:22px; display:grid; gap:26px; }
+  section { border:1px solid #232936; border-radius:12px; padding:18px; background:#151922; }
+  h2 { font-size:14px; margin:0 0 12px; color:#c9d1de; text-transform:uppercase; letter-spacing:.04em; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid #232936; font-size:13px; vertical-align:top; }
+  th { color:#8b94a3; font-weight:500; }
+  .grid { display:grid; grid-template-columns: repeat(3, 1fr); gap:10px; }
+  label { display:grid; gap:4px; font-size:12px; color:#9aa3b2; }
+  input, select { padding:7px 9px; border-radius:7px; border:1px solid #2c3340; background:#0f1115; color:inherit; font:inherit; }
+  input[type=checkbox] { width:auto; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  button { padding:7px 12px; border-radius:7px; border:1px solid #2c3340; background:#1b2130; color:inherit; font:inherit; cursor:pointer; }
+  button.primary { background:#3b82f6; border-color:#3b82f6; color:#fff; }
+  button.danger { border-color:#7f1d1d; background:#2a1518; color:#ffb4b4; }
+  button.icon { padding:4px 8px; }
+  .err { color:#ff6b6b; font-size:13px; min-height:18px; }
+  .ok { color:#4ade80; font-size:13px; }
+  .hint { color:#7c8595; font-size:12px; }
+  .hidden { display:none !important; }
+  .chips { display:flex; gap:10px; flex-wrap:wrap; }
+  .chips label { display:flex; gap:5px; align-items:center; }
+</style>
+</head>
+<body>
+<header><h1>Melaio Database — Connections</h1><a href="/">← Home</a></header>
+<main>
+  <p id="notice" class="hint"></p>
+
+  <section id="list-sec">
+    <h2>Connections</h2>
+    <div id="list"></div>
+  </section>
+
+  <section id="form-sec" class="hidden">
+    <h2 id="form-title">New connection</h2>
+    <input type="hidden" id="conn-id" />
+    <div class="grid">
+      <label>Name <input id="f-name" placeholder="orders prod" required /></label>
+      <label>Driver <select id="f-driver"></select></label>
+      <label>Host <input id="f-host" placeholder="db.example.com" /></label>
+      <label>Port <input id="f-port" type="number" min="0" placeholder="default" /></label>
+      <label>Database <input id="f-database" placeholder="orders / /path/to/file.sqlite" /></label>
+      <label>Params <input id="f-params" placeholder="sslmode=require" /></label>
+    </div>
+    <h2 style="margin-top:16px">Profile — the database user a query runs as</h2>
+    <div class="grid">
+      <label>Profile name <input id="f-profile" value="default" /></label>
+      <label>User <input id="f-user" placeholder="db_user" /></label>
+      <label>Password <input id="f-secret" type="password" placeholder="(kept if empty)" /></label>
+    </div>
+    <label style="margin-top:10px; display:flex; gap:6px; align-items:center">
+      <input type="checkbox" id="f-readonly" /> <span>Read only — only what reads runs with this profile</span>
+    </label>
+    <p class="hint" id="sqlite-hint" style="display:none">SQLite: the database is a file path under the server's SQLITE_ROOT (e.g. <code>/data/sqlite/app.sqlite</code>).</p>
+    <div class="row" style="margin-top:14px">
+      <button class="primary" id="save">Save</button>
+      <button id="cancel">Cancel</button>
+      <span class="err" id="form-err"></span>
+    </div>
+  </section>
+
+  <p class="hint" style="margin-top:14px">A connection belongs to the server, not to a user; who may use it is set by roles — <a href="/admin/roles">manage roles in Administration →</a>. Use one connection and one dedicated database user per purpose (read-only for readers, narrow for writers): roles only guard against mistakes in this tool, the profile's database user is the real limit.</p>
+</main>
+<script>
+const DRIVERS = ["postgres","mysql","sqlite","mongodb","clickhouse","redis","elasticsearch","s3"];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+let csrf = null, admin = false, connections = [];
+
+async function loadMe() {
+  const r = await fetch("/api/auth/me", { credentials: "same-origin", headers: { Accept: "application/json" } });
+  if (r.status === 401) { location.replace("/login.html?next=" + encodeURIComponent("/connections.html")); throw new Error("signed out"); }
+  const b = await r.json();
+  csrf = b.csrfToken ?? null;
+  admin = !!b.user?.isAdmin;
+}
+
+async function api(path, opts = {}) {
+  const method = opts.method ?? "GET";
+  const headers = { Accept: "application/json" };
+  const init = { method, headers, credentials: "same-origin" };
+  if (opts.body !== undefined) { headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.body); }
+  if (method !== "GET" && csrf) headers["X-CSRF-Token"] = csrf;
+  const r = await fetch(path, init);
+  const text = await r.text();
+  const body = text ? JSON.parse(text) : undefined;
+  if (!r.ok) throw new Error(body?.error || `The server answered ${r.status}.`);
+  return body;
+}
+
+function render() {
+  const list = $("list");
+  if (!connections.length) { list.innerHTML = '<p class="hint">No connections yet.</p>'; }
+  else {
+    list.innerHTML = `<table><thead><tr><th>Name</th><th>Driver</th><th>Server</th><th>Profile</th><th></th></tr></thead><tbody>${
+      connections.map((c) => {
+        const p = c.profiles?.[0];
+        const server = [c.host, c.port ? ":" + c.port : "", c.database].filter(Boolean).join("");
+        return `<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.driver)}</td><td class="hint">${esc(server)}</td>
+          <td>${p ? esc(p.name) + (p.readOnly ? " · read only" : "") + (p.user ? " · " + esc(p.user) : "") : "—"}</td>
+          <td class="row">${admin ? `<button class="icon" data-edit="${esc(c.id)}">Edit</button><button class="icon" data-test="${esc(c.id)}">Test</button><button class="icon danger" data-del="${esc(c.id)}">Delete</button>` : ""}</td></tr>`;
+      }).join("")}</tbody></table><p class="hint" id="test-out"></p>`;
+  }
+}
+
+function openForm(c) {
+  $("form-sec").classList.remove("hidden");
+  $("form-title").textContent = c ? "Edit connection" : "New connection";
+  $("conn-id").value = c?.id ?? "";
+  $("f-name").value = c?.name ?? "";
+  $("f-driver").value = c?.driver ?? "postgres";
+  $("f-host").value = c?.host ?? "";
+  $("f-port").value = c?.port || "";
+  $("f-database").value = c?.database ?? "";
+  $("f-params").value = c?.params ?? "";
+  const p = c?.profiles?.[0];
+  $("f-profile").value = p?.name || "default";
+  $("f-user").value = p?.user ?? "";
+  $("f-secret").value = "";
+  $("f-readonly").checked = !!p?.readOnly;
+  $("sqlite-hint").style.display = ($("f-driver").value === "sqlite") ? "" : "none";
+  $("form-err").textContent = "";
+}
+
+async function save() {
+  const id = $("conn-id").value;
+  const body = {
+    name: $("f-name").value.trim(), driver: $("f-driver").value,
+    host: $("f-host").value.trim(), port: Number($("f-port").value) || 0,
+    database: $("f-database").value.trim(), params: $("f-params").value.trim(),
+    profiles: [{ name: $("f-profile").value.trim() || "default", user: $("f-user").value.trim(), secret: $("f-secret").value, readOnly: $("f-readonly").checked }],
+  };
+  try {
+    if (id) await api("/api/connections/" + encodeURIComponent(id), { method: "PUT", body });
+    else await api("/api/connections", { method: "POST", body });
+    $("form-sec").classList.add("hidden");
+    await refresh();
+  } catch (e) { $("form-err").textContent = e.message; }
+}
+
+async function test(id) {
+  const out = $("test-out");
+  try {
+    const r = await api("/api/connections/" + encodeURIComponent(id) + "/test", { method: "POST" });
+    out.textContent = (r.profiles || []).map((p) => `${p.profile}: ${p.ok ? "ok" + (p.version ? " · " + p.version : "") : "failed — " + (p.error || "")}`).join(" · ") || "no profiles";
+  } catch (e) { out.textContent = e.message; }
+}
+
+async function del(id) {
+  if (!confirm("Delete this connection? Its roles keep pointing at it until removed.")) return;
+  try { await api("/api/connections/" + encodeURIComponent(id), { method: "DELETE" }); await refresh(); } catch (e) { alert(e.message); }
+}
+
+async function refresh() {
+  const c = await api("/api/connections");
+  connections = c.connections || [];
+  render();
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.id === "save") void save();
+  if (t.id === "cancel") $("form-sec").classList.add("hidden");
+  if (t.dataset.edit) openForm(connections.find((c) => c.id === t.dataset.edit));
+  if (t.dataset.test) void test(t.dataset.test);
+  if (t.dataset.del) void del(t.dataset.del);
+});
+$("f-driver").innerHTML = DRIVERS.map((d) => `<option>${d}</option>`).join("");
+$("f-driver").addEventListener("change", () => { $("sqlite-hint").style.display = $("f-driver").value === "sqlite" ? "" : "none"; });
+
+(async () => {
+  try {
+    await loadMe();
+    $("notice").textContent = admin ? "" : "Connections are managed by an admin. Access is granted through roles.";
+    if (!admin) { $("form-sec").classList.add("hidden"); }
+    if (admin) { $("list-sec").insertAdjacentHTML("beforeend", '<div class="row" style="margin-top:12px"><button class="primary" id="new">New connection</button><a href="/admin/roles">Roles in Administration →</a></div>'); }
+    await refresh();
+    const id = new URLSearchParams(location.search).get("id");
+    if (id) { const c = connections.find((x) => x.id === id); if (c) openForm(c); }
+    document.getElementById("new")?.addEventListener("click", () => openForm(undefined));
+  } catch (e) { if (e.message !== "signed out") $("notice").textContent = e.message; }
+})();
+</script>
+</body>
+</html>

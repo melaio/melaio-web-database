@@ -1,0 +1,74 @@
+/* S3 object storage in the Database tool (screens/S3.tsx): builds on redis.css (rds-). s3- */
+.s3-nav { gap: 6px; }
+.s3-crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; }
+.s3-crumb { white-space: nowrap; }
+.s3-sep { color: var(--fg-3); font-size: var(--fs-xs); padding: 0 2px; }
+
+.s3-quick-open { display: inline-flex; align-items: center; gap: 6px; }
+.s3-quick-in { width: 200px; height: calc(26 * var(--u)); font-size: var(--fs-xs); }
+
+.s3-table { table-layout: auto; }
+.s3-table td { white-space: nowrap; }
+.s3-bname { display: flex; align-items: center; gap: 8px; }
+.s3-col-region { width: 160px; }
+.s3-col-date { width: 180px; }
+.s3-col-act { width: 36px; }
+.s3-act { text-align: right; white-space: nowrap; }
+.s3-bdel { opacity: 0.55; }
+.s3-bdel:hover:not(:disabled) { opacity: 1; color: var(--danger, #d33); border-color: var(--border); }
+.s3-date { font-variant-numeric: tabular-nums; }
+
+.s3-denied { flex: 1; display: flex; align-items: flex-start; justify-content: center; padding: 36px 20px; overflow: auto; }
+.s3-denied-card { width: 100%; max-width: 520px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-panel); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+.s3-denied-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--fg); }
+.s3-denied-card p { margin: 0; font-size: var(--fs-xs); }
+.s3-denied-msg { font-size: var(--fs-xs); color: var(--fg-3); padding: 6px 8px; border-radius: var(--radius); background: var(--bg-main); border: 1px solid var(--border); word-break: break-word; }
+.s3-manual { display: flex; align-items: center; gap: 8px; }
+.s3-manual > .input { flex: 1; min-width: 0; height: calc(28 * var(--u)); }
+.s3-denied-err { margin-top: 2px; }
+
+.s3-bucket-open { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* Inside a bucket: the listing, and the selected object's detail on the right. */
+.s3-split { flex: 1; min-height: 0; display: flex; }
+/* Files dragged from Finder over a bucket (the Wails runtime adds the class to the drop target). */
+.s3-bucket-open.file-drop-target-active { outline: 2px dashed var(--brand); outline-offset: -4px; }
+.s3-xfers { display: flex; flex-direction: column; gap: 2px; padding: 4px 10px; border-bottom: 1px solid var(--border); background: var(--bg-panel); }
+.s3-xfer { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-xs); }
+.s3-xfer-name { max-width: 260px; }
+.s3-xfer-bar { flex: 1; min-width: 60px; height: 4px; border-radius: 2px; background: var(--bg-hover); overflow: hidden; }
+.s3-xfer-bar > span { display: block; height: 100%; background: var(--brand); transition: width 0.2s; }
+.s3-xfer.error .s3-xfer-bar > span { background: var(--danger, #d33); }
+.s3-xfer.cancelled .s3-xfer-bar > span { background: var(--fg-3); }
+.s3-xfer-err { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--danger, #d33); }
+.s3-split > .rds-table-wrap { flex: 1; min-width: 0; }
+.s3-objects td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s3-objects .s3-col-check, .s3-objects td.s3-check { width: 32px; text-align: center; cursor: default; }
+.s3-objects .s3-col-size { width: 100px; }
+.s3-xfer-dir { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s3-objects .s3-col-date { width: 160px; }
+.s3-objects .s3-col-class { width: 140px; }
+.s3-objects tr.on td { background: var(--bg-hover); color: var(--brand); }
+.s3-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.s3-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s3-num { text-align: right; font-variant-numeric: tabular-nums; }
+.s3-more { display: flex; justify-content: center; padding: 10px; }
+
+.s3-detail { width: 380px; flex: none; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--bg-panel); }
+.s3-detail-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
+.s3-detail-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.s3-props { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; margin: 0; font-size: var(--fs-xs); }
+.s3-props dt { color: var(--fg-3); }
+.s3-props dd { margin: 0; word-break: break-all; }
+.s3-sec { font-size: var(--fs-xs); font-weight: 600; color: var(--fg-2); margin-top: 6px; }
+.s3-kv { table-layout: auto; }
+.s3-none { font-size: var(--fs-xs); }
+.s3-pre { margin: 0; max-height: 360px; overflow: auto; padding: 8px; background: var(--bg-main); border: 1px solid var(--border); border-radius: var(--radius); font-size: var(--fs-xs); white-space: pre-wrap; word-break: break-word; user-select: text; }
+.s3-img { display: block; max-width: 100%; max-height: 360px; min-width: 48px; min-height: 48px; object-fit: contain; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-main); }
+
+/* Presigned link, metadata and tag editors in the detail pane (US-P89.2.4). */
+.s3-edit { display: flex; flex-direction: column; gap: 6px; }
+.s3-kvrow { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.s3-kvrow > .input { flex: 1; min-width: 0; height: calc(26 * var(--u)); }
+.s3-link-in { font-size: var(--fs-xs); }
+.s3-edit > .input { height: calc(26 * var(--u)); }

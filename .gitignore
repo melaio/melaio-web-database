@@ -1,0 +1,19 @@
+# Local configuration and secrets.
+.env
+
+# Local run data and its master key.
+/data/
+
+# Web dependencies and build output.
+web/node_modules/
+web/dist/
+
+# End-to-end and test artefacts.
+.e2e/
+test-results/
+playwright-report/
+
+# Binary built from ./cmd/melaio-web-db.
+/melaio-web-db
+# Left by a build before the rename.
+/db-server

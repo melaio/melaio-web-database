@@ -1,0 +1,133 @@
+/* Backgrounds and accent colors (Settings → Appearance), on top of ui.css.
+   <html data-theme="light|dark" data-bg="…" data-accent="…">. Melaio — the
+   light and dark look in ui.css — is the default for both; nothing here
+   applies to it. */
+
+/* Soft brand tints follow whichever accent and background are on. */
+:root { --brand-soft: color-mix(in srgb, var(--brand) 12%, var(--bg-main)); --brand-softer: color-mix(in srgb, var(--brand) 6%, var(--bg-main)); --guide-active: color-mix(in srgb, var(--brand) 55%, transparent); }
+:root[data-theme="dark"] { --brand-soft: color-mix(in srgb, var(--brand) 16%, transparent); --brand-softer: color-mix(in srgb, var(--brand) 8%, transparent); --guide-active: color-mix(in srgb, var(--brand) 60%, transparent); }
+
+/* ---------------------------------------------------------------- light backgrounds */
+
+/* Paper: warm, low-glare cream. */
+:root[data-theme="light"][data-bg="paper"] {
+  --bg-app: #efe9dc; --bg-side: #f6f1e6; --bg-panel: #f6f1e6; --bg-main: #fbf8f1; --bg-raised: #fffdf8; --bg-input: #fffdf8; --bg-code: #f4eee1;
+  --bg-hover: rgba(70, 52, 20, .045); --bg-active: rgba(70, 52, 20, .08);
+  --border: #e5ddcb; --border-strong: #d4c9b1;
+  --header-bg: #e8e0cf; --header-fg: #6f6553; --header-fg-strong: #2b261d; --header-hover: rgba(70, 52, 20, .07);
+  --fg: #2b261d; --fg-2: #6f6553; --fg-3: #a1967f;
+  --shadow-soft: 0 1px 2px rgba(70, 52, 20, .06), 0 6px 20px rgba(70, 52, 20, .06);
+  --term-bg: #fbf8f1; --term-bar: #f3ede0; --term-line: #e5ddcb; --term-fg: #2b261d; --term-dim: #7d725e; --term-hover: rgba(70, 52, 20, .07);
+  --diff-hunk: #ece6f7; --diff-focus: #f7ecc4;
+}
+
+/* Calm: white pages on warm-grey sidebars, neutral selection (P9, US-P9.1.3). Diff, merge-side,
+   lane and language colours are left as they are: they carry meaning. */
+:root[data-theme="light"][data-bg="calm"] {
+  --bg-app: #f7f7f5; --bg-side: #f7f7f5; --bg-panel: #fbfbfa; --bg-main: #ffffff; --bg-raised: #ffffff; --bg-input: #ffffff; --bg-code: #f6f5f3;
+  --bg-hover: #f1f1ef; --bg-active: #eaeae7; --bg-selected: #eaeae7;
+  --border: #e9e9e7; --border-strong: #dcdcd8;
+  --header-bg: #f7f7f5; --header-fg: #5f5e5a; --header-fg-strong: #37352f; --header-hover: #eaeae7;
+  --fg: #37352f; --fg-2: #5f5e5a; --fg-3: #72716d;
+  --badge: #4a4945; --badge-soft: #efefed;
+  --shadow-soft: 0 1px 2px rgba(15, 15, 15, .05), 0 6px 20px rgba(15, 15, 15, .05);
+  --term-bg: #ffffff; --term-bar: #f7f7f5; --term-line: #e9e9e7; --term-fg: #37352f; --term-dim: #72716d; --term-hover: rgba(55, 53, 47, .06);
+}
+
+/* ---------------------------------------------------------------- dark backgrounds */
+
+/* Graphite: neutral grey, no tint. */
+:root[data-theme="dark"][data-bg="graphite"] {
+  --bg-app: #151515; --bg-side: #1b1b1b; --bg-panel: #1b1b1b; --bg-main: #1f1f1f; --bg-raised: #282828; --bg-input: #171717; --bg-code: #181818;
+  --border: rgba(255, 255, 255, .08); --border-strong: rgba(255, 255, 255, .14);
+  --header-bg: #111111; --header-fg: #9a9a9a; --header-fg-strong: #ececec; --header-hover: rgba(255, 255, 255, .06);
+  --fg: #e6e6e6; --fg-2: #a6a6a6; --fg-3: #707070;
+  --term-bg: #181818; --term-bar: #1d1d1d; --term-line: #2b2b2b; --term-fg: #e0e0e0; --term-dim: #8a8a8a;
+}
+
+/* Midnight: deep blue slate. */
+:root[data-theme="dark"][data-bg="midnight"] {
+  --bg-app: #0a0f1c; --bg-side: #0e1526; --bg-panel: #0e1526; --bg-main: #111a2d; --bg-raised: #172239; --bg-input: #0a0f1c; --bg-code: #0b1120;
+  --border: rgba(148, 163, 184, .12); --border-strong: rgba(148, 163, 184, .2);
+  --header-bg: #070b15; --header-fg: #8a98b3; --header-fg-strong: #e2e8f0; --header-hover: rgba(148, 163, 184, .08);
+  --fg: #e2e8f0; --fg-2: #97a4ba; --fg-3: #5f6e86;
+  --term-bg: #0b1120; --term-bar: #0e1526; --term-line: #1c2740; --term-fg: #dbe3ee; --term-dim: #7e8ca5;
+}
+
+/* Calm dark: the same in near-black greys (P9, US-P9.1.3). */
+:root[data-theme="dark"][data-bg="calm"] {
+  --bg-app: #202020; --bg-side: #202020; --bg-panel: #1d1d1d; --bg-main: #191919; --bg-raised: #252525; --bg-input: #1d1d1d; --bg-code: #232323;
+  --bg-hover: #2a2a2a; --bg-active: #303030; --bg-selected: #303030;
+  --border: #2d2d2d; --border-strong: #3a3a3a;
+  --header-bg: #202020; --header-fg: #b5b3ae; --header-fg-strong: #e8e7e4; --header-hover: #2a2a2a;
+  --fg: #e8e7e4; --fg-2: #b5b3ae; --fg-3: #9a9893;
+  --badge: #d2d0cb; --badge-soft: #2c2c2c;
+  --term-bg: #191919; --term-bar: #202020; --term-line: #2d2d2d; --term-fg: #e8e7e4; --term-dim: #9a9893; --term-hover: rgba(255, 255, 255, .06);
+}
+
+/* ---------------------------------------------------------------- accents */
+
+:root[data-accent="blue"]   { --brand: #2f6fdb; --brand-deep: #1d4ea8; }
+:root[data-accent="purple"] { --brand: #7657d6; --brand-deep: #4f37a0; }
+:root[data-accent="pink"]   { --brand: #c64f8b; --brand-deep: #8f2c5f; }
+:root[data-accent="orange"] { --brand: #cf6a17; --brand-deep: #93460a; }
+:root[data-accent="coffee"] { --brand: #8a6646; --brand-deep: #5c422c; }
+:root[data-accent="black"]  { --brand: #16181c; --brand-deep: #000000; --on-brand: #ffffff; }
+
+:root[data-theme="dark"][data-accent="blue"]   { --brand: #5b9bff; --brand-deep: #173a73; --on-brand: #04142e; }
+:root[data-theme="dark"][data-accent="purple"] { --brand: #a78bfa; --brand-deep: #36246e; --on-brand: #160b33; }
+:root[data-theme="dark"][data-accent="pink"]   { --brand: #ee7fb5; --brand-deep: #6a1f45; --on-brand: #33081d; }
+:root[data-theme="dark"][data-accent="orange"] { --brand: #f59e4b; --brand-deep: #6b3408; --on-brand: #2b1400; }
+:root[data-theme="dark"][data-accent="coffee"] { --brand: #c79d72; --brand-deep: #4a3421; --on-brand: #231709; }
+/* Black on a dark background would vanish: it turns into a light grey there. */
+:root[data-theme="dark"][data-accent="black"]  { --brand: #dfe4ea; --brand-deep: #3a4045; --on-brand: #111315; }
+
+/* ---------------------------------------------------------------- Settings → Appearance pickers */
+
+.ap-bgs { display: flex; flex-wrap: wrap; gap: 14px 22px; }
+.ap-bg-group { display: flex; flex-direction: column; gap: 6px; }
+.ap-bg-h { font-size: var(--fs-xs); font-weight: 700; color: var(--fg-3); text-transform: uppercase; letter-spacing: .04em; }
+.ap-bg-row { display: flex; gap: 10px; }
+.ap-bg { display: flex; flex-direction: column; align-items: center; gap: 6px; background: none; border: 0; padding: 0; cursor: default; color: var(--fg-2); font-size: var(--fs-xs); font-weight: 600; }
+.ap-bg .thumb { width: 84px; height: 56px; border-radius: var(--radius-10); display: grid; grid-template-columns: 34% 1fr; overflow: hidden; box-shadow: 0 0 0 1px var(--border); transition: box-shadow .12s, transform .12s; }
+.ap-bg:hover .thumb { transform: translateY(-1px); }
+.ap-bg.on .thumb { box-shadow: 0 0 0 2px var(--bg-main), 0 0 0 4px var(--brand); }
+.ap-bg.on { color: var(--fg); }
+.ap-bg .thumb .s, .ap-bg .thumb .m { display: flex; flex-direction: column; gap: 4px; padding: 8px 6px; }
+.ap-bg .thumb i { display: block; height: 3px; border-radius: 2px; opacity: .55; }
+.ap-bg .thumb .m i { height: 5px; opacity: .8; }
+.ap-bg .thumb .m i.b { width: 38%; height: 5px; opacity: 1; }
+.ap-bg .ap-note { margin-top: -5px; color: var(--fg-3); font-weight: 400; }
+/* Settings › Style and Installed themes: a vertical list, one theme a row — its thumbnail, its name, the note at the right. */
+.ap-bg-row.ap-styles { flex-direction: column; align-items: stretch; gap: 4px; max-width: 360px; }
+.ap-styles .ap-bg { flex-direction: row; gap: 12px; padding: 6px 10px 6px 6px; border-radius: var(--radius-8); text-align: left; font-size: var(--fs-sm); }
+.ap-styles .ap-bg:hover { background: var(--bg-hover); }
+.ap-styles .ap-bg:hover .thumb { transform: none; }
+.ap-styles .ap-bg.on { background: var(--bg-active); }
+.ap-styles .ap-bg .thumb { flex: none; width: 60px; height: 40px; }
+.ap-styles .ap-bg .ap-note { margin: 0 0 0 auto; }
+.ap-accents { display: flex; flex-wrap: wrap; gap: 12px; }
+.ap-accent { width: 30px; height: 30px; border-radius: 50%; border: 0; padding: 0; background: var(--sw); color: #fff; display: grid; place-items: center; cursor: default; transition: transform .12s; }
+.ap-accent:hover { transform: scale(1.08); }
+.ap-accent.on { box-shadow: 0 0 0 2px var(--bg-main), 0 0 0 4px var(--sw); }
+
+/* ---------------------------------------------------------------- palette pass: debugger
+   Overrides for the debug rules at the end of ui.css. Step buttons are neutral icons; only
+   Continue (ok) and Stop (danger) carry a colour. "Debugging" = the accent, "paused" = warn. */
+.run-debug.on, .run-debug.on:hover:not(:disabled) { color: var(--on-brand); background: var(--brand); border-color: var(--brand); }
+.dbg-btn.next, .dbg-btn.stepIn, .dbg-btn.stepOut, .dbg-btn.pause, .dbg-btn.restart { color: var(--fg-2); }
+.dbg-btn.continue { color: var(--ok); }
+.dbg-btn.stop { color: var(--danger); }
+.dbg-bar.paused .dbg-st, .dbg-tab-st.paused { color: var(--warn); background: var(--warn-soft); }
+:root[data-theme="dark"] .dbg-bar.paused .dbg-st, :root[data-theme="dark"] .dbg-tab-st.paused { color: var(--warn); }
+.term-dbg-ic.running, .term-dbg-ic.starting { color: var(--brand); }
+.term-dbg-ic.paused { color: var(--on-brand); background: var(--warn); }
+.term-dbg-p, .dbg-chip { background: var(--warn-soft); }
+.dbg-name { color: var(--fg); }
+:root[data-theme="dark"] .dbg-name { color: var(--fg); }
+.dbg-cl.out { color: var(--fg-2); }
+:root[data-theme="dark"] .dbg-cl.out { color: var(--fg-2); }
+.cm-test-dbg:hover { color: var(--brand); background: var(--brand-soft); }
+
+/* Knowledge document mode chip ("always"): a mode, not a state — neutral. */
+.kn-mode { background: var(--badge-soft); color: var(--fg-2); }

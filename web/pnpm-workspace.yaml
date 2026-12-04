@@ -1,0 +1,4 @@
+# pnpm 11 reads build settings from here. vite needs esbuild's install
+# script; without this, pnpm exits with ERR_PNPM_IGNORED_BUILDS.
+allowBuilds:
+  esbuild: true

@@ -1,0 +1,2 @@
+Database logos copied from dbx (https://github.com/t8y2/dbx, apps/desktop/public/icons/database), Apache License 2.0 — see LICENSE.txt.
+The logos themselves are trademarks of their owners, used only to name the engines.

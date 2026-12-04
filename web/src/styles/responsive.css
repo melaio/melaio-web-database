@@ -1,0 +1,92 @@
+/* Small windows (and narrow sides of a split): rows stay one line, and buttons
+   whose icon says what they do drop their label — the tooltip keeps the name.
+   Everything keys off the width of its own area (container queries), so a
+   narrow split pane behaves like a narrow window. */
+
+/* ---------------------------------------------------------------- window toolbar */
+.window .toolbar { container: tb / inline-size; flex-wrap: nowrap; }
+/* The breadcrumbs take what the buttons leave (basis 0) and give way first: earlier
+   crumbs collapse to an ellipsis before the current one, a path keeps its file name
+   and loses its folder from the left. The buttons only go under ▾ when even an
+   empty crumb row wouldn't make room. */
+.window .toolbar .crumbs { flex: 1 1 0; min-width: 40px; overflow: hidden; }
+.window .toolbar .crumbs .c { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 22px; flex: 0 1000 auto; }
+.window .toolbar .crumbs .c.cur { flex: 0 1 auto; min-width: 40px; }
+.window .toolbar .crumbs .c.path { display: inline-flex; }
+.window .toolbar .crumbs .c.path .pl-dir { color: var(--fg-3); font-weight: 500; }
+.window .toolbar .crumbs .sep, .window .toolbar .crumbs .lvl { flex: none; }
+.window .toolbar .actions { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; overflow: hidden; }
+.icon-only { font-size: 0 !important; gap: 0 !important; }
+@container tb (max-width: 1180px) {
+  .actions .btn:not(.branch-btn):not(.primary):has(> svg, > span > svg) { font-size: 0; gap: 0; padding-left: 8px; padding-right: 8px; }
+  .actions .btn .n, .actions .btn .chip { font-size: calc(10 * var(--u)); margin-left: 4px; }
+  .crumbs .lvl { display: none; }
+  .ws-switch button:not(.on) { font-size: 0; gap: 0; padding-left: 8px; padding-right: 8px; }
+  .ws-switch button:not(.on) .ws-n { font-size: calc(10 * var(--u)); margin-left: 4px; }
+}
+@container tb (max-width: 860px) {
+  .ws-switch button { font-size: 0; gap: 0; padding-left: 8px; padding-right: 8px; }
+  .ws-switch button .ws-n { font-size: calc(10 * var(--u)); margin-left: 4px; }
+  .actions .btn.primary:has(> svg) { font-size: 0; gap: 0; padding-left: 8px; padding-right: 8px; }
+  .actions .branch-btn .mono { max-width: 110px; }
+  .crumbs > span:not(:last-child) { display: none !important; } /* just the current place */
+  .crumbs > span:last-child .sep { display: none; }
+}
+
+/* ---------------------------------------------------------------- tab rows (MR filters, editor side panel, …) */
+.tabs { container: tabs / inline-size; flex-wrap: nowrap; overflow: hidden; }
+.tabs button { white-space: nowrap; flex: none; }
+@container tabs (max-width: 440px) {
+  .tabs button:not(.on):has(> svg) { font-size: 0; gap: 0; padding-left: 9px; padding-right: 9px; }
+  .tabs button:not(.on) .chip { font-size: calc(10 * var(--u)); margin-left: 4px; }
+}
+@container tabs (max-width: 300px) {
+  .tabs button:has(> svg) { font-size: 0; gap: 0; padding-left: 9px; padding-right: 9px; }
+  .tabs button .chip { font-size: calc(10 * var(--u)); margin-left: 4px; }
+}
+
+/* ---------------------------------------------------------------- docs page header */
+.docpage { container: doc / inline-size; }
+.docpage .doc-crumbs { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+.docpage .doc-crumbs .meta { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+@container doc (max-width: 700px) {
+  .dochead { padding-left: 16px !important; padding-right: 16px !important; }
+  .dochead-acts .btn:has(> svg) { font-size: 0; gap: 0; padding-left: 8px; padding-right: 8px; }
+  .doc-crumbs .meta { display: none; }
+}
+
+/* ---------------------------------------------------------------- start screen, board, team */
+.recent .item .grow { min-width: 0; }
+.recent .item .rn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent .item .chip { flex: 0 1 auto !important; min-width: 0; max-width: 55%; overflow: hidden; }
+.recent .item .pth { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-col-h { white-space: nowrap; min-width: 0; }
+.board-col-h b { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.board-col-h .board-hint { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.board-col { container: bcol / inline-size; }
+@container bcol (max-width: 240px) { .board-col-h .board-hint { display: none; } }
+.seg button { white-space: nowrap; }
+/* Team inspector: labels go above their controls when the panel is narrow. */
+.team-insp { container: insp / inline-size; }
+@container insp (max-width: 380px) {
+  .ti-grid { grid-template-columns: 1fr !important; row-gap: 4px !important; }
+  .ti-grid > label { margin-top: 6px; }
+  .ti-grid > .seg { justify-self: start; }
+}
+
+/* Narrow windows: the side and right panels give way so the middle keeps room
+   (their saved widths come back when the window is wider again). */
+@media (max-width: 1100px) {
+  .window:not(.in-pane):not(.portrait) { grid-template-columns: min(var(--w-side), 24vw) minmax(240px, 1fr) min(var(--w-ctx), calc(100% - min(var(--w-side), 24vw) - 240px)); }
+  .window.no-ctx:not(.in-pane):not(.portrait) { grid-template-columns: min(var(--w-side), 26vw) minmax(0, 1fr); }
+  .window.side-hidden:not(.in-pane):not(.portrait) { grid-template-columns: 0 minmax(240px, 1fr) min(var(--w-ctx), calc(100% - 240px)); }
+  .window.side-hidden.no-ctx:not(.in-pane):not(.portrait) { grid-template-columns: 0 minmax(0, 1fr); }
+  .window:not(.in-pane) .rz-side { left: calc(min(var(--w-side), 24vw) - 4px); }
+  .window.no-ctx:not(.in-pane) .rz-side { left: calc(min(var(--w-side), 26vw) - 4px); }
+  .window:not(.in-pane) .rz-ctx { right: calc(min(var(--w-ctx), calc(100% - min(var(--w-side), 24vw) - 240px)) - 4px + var(--dock-w, 0px)); }
+  .window.side-hidden:not(.in-pane) .rz-ctx { right: calc(min(var(--w-ctx), calc(100% - 240px)) - 4px + var(--dock-w, 0px)); }
+}
+
+/* Start screen: the recent list drops the branch chip when it's narrow. */
+.recent { container: recent / inline-size; }
+@container recent (max-width: 300px) { .recent .item .chip.brand { display: none; } }

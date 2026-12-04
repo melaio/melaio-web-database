@@ -1,0 +1,118 @@
+// The window frame of this server's web UI: a toolbar with the breadcrumb of
+// what is open and the sidebar toggle, the sidebar, the screen, a status line.
+// (The desktop app's tab rail, split panes and tool panels are not here.)
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { Icon } from "../components/Icon";
+import { useApp, type View } from "../store/shell";
+
+/** The drag type the Database tab strip uses (kept for that code). */
+export const DT_TOOL_ITEM = "application/x-bee-tool-item";
+
+export interface Crumb { label: ReactNode; level?: string; onClick?: () => void; mono?: boolean; title?: string }
+
+export type ServerMe = { email: string; isAdmin: boolean; csrf: string; mustChangePassword: boolean };
+
+let meOnce: Promise<ServerMe | null> | undefined;
+/** Who is signed in on this server (one request per page load however many views ask). */
+export function useServerMe(): ServerMe | null | undefined {
+  const [me, setMe] = useState<ServerMe | null>();
+  useEffect(() => {
+    meOnce ??= fetch("/api/auth/me", { credentials: "same-origin", headers: { Accept: "application/json" } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((m: { user?: { email?: string; mustChangePassword?: boolean }; isAdmin?: boolean; csrfToken?: string } | null) =>
+        (m?.user ? { email: String(m.user.email ?? ""), isAdmin: !!m.isAdmin, csrf: typeof m.csrfToken === "string" ? m.csrfToken : "", mustChangePassword: !!m.user.mustChangePassword } : null))
+      .catch(() => null);
+    let gone = false;
+    void meOnce.then((m) => { if (!gone) setMe(m); });
+    return () => { gone = true; };
+  }, []);
+  return me;
+}
+
+function CrumbLabel({ c, cur }: { c: Crumb; cur: boolean }) {
+  return (
+    <span className={"c" + (c.onClick ? " link" : "") + (cur ? " cur" : "") + (c.mono ? " mono" : "")} title={c.title}
+      {...(c.onClick ? { role: "button", tabIndex: 0, onClick: c.onClick, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") c.onClick?.(); } } : {})}>
+      <span className="ellipsis">{c.label}</span>
+    </span>
+  );
+}
+
+/** The screen frame. */
+export function Shell({ crumbs, actions, side, main, ctx, status, noCtx, noSide, loading, lead }: {
+  crumbs: Crumb[]; actions?: ReactNode; side: ReactNode; main: ReactNode; ctx?: ReactNode; status?: ReactNode; noCtx?: boolean; noSide?: boolean; loading?: boolean;
+  lead?: ReactNode; ownSide?: string; screen?: string; noToolbar?: boolean;
+}) {
+  const [sideHidden, setSideHidden] = useState(false);
+  const me = useServerMe();
+  return (
+    <div className={"window" + (noCtx ? " no-ctx" : "") + (sideHidden || noSide ? " side-hidden" : "")} style={{ ["--h-tabs" as string]: "0px" }}>
+      <div className="toolbar">
+        {!noSide && (
+          <button className={"btn ghost sm icon side-tgl" + (sideHidden ? " on" : "")} title={(sideHidden ? "Show" : "Hide") + " the sidebar"} aria-label={(sideHidden ? "Show" : "Hide") + " the sidebar"} onClick={() => setSideHidden((v) => !v)}>
+            <Icon name="panelLeft" size={13} />
+          </button>
+        )}
+        {lead}
+        <div className="crumbs">
+          {crumbs.map((c, i) => (
+            <span key={i} style={{ display: "contents" }}>
+              {i > 0 && <span className="sep"><Icon name="chevR" size={12} /></span>}
+              {c.level && <span className="lvl">{c.level}</span>}
+              <CrumbLabel c={c} cur={i === crumbs.length - 1} />
+            </span>
+          ))}
+        </div>
+        <div className="actions">{actions}</div>
+      </div>
+      <div className="side">{side}</div>
+      <div className="main">{loading && <div className="loadbar" />}{main}</div>
+      {!noCtx && <div className="ctx">{ctx}</div>}
+      <div className="status">
+        <span className="dot" />Melaio Database
+        {status}
+        <span className="spacer" />
+        {me && <button className="btn ghost xs" title="End this session" onClick={() => void signOut(me.csrf)}>{me.email} · Sign out</button>}
+      </div>
+    </div>
+  );
+}
+
+/** The web app's top bar: its two screens as real links (a middle click opens
+ *  one in a new window), Home being "/". */
+export function WebNav() {
+  const view = useApp((s) => s.view);
+  const go = useApp((s) => s.go);
+  const me = useServerMe();
+  const open = (v: View) => (e: MouseEvent<HTMLAnchorElement>) => { e.preventDefault(); go(v); };
+  const tab = (on: boolean) => "rtab" + (on ? " active" : "");
+  return (
+    <nav className="tabsbar webnav" aria-label="This server">
+      <a className={tab(view.kind === "db")} href="/" onClick={open({ kind: "db" })} aria-current={view.kind === "db" ? "page" : undefined}>
+        <Icon name="home" size={12} /><span>Home</span>
+      </a>
+      {me?.isAdmin !== false && (
+        <a className={tab(view.kind === "dbadmin")} href="/admin" onClick={open({ kind: "dbadmin" })} aria-current={view.kind === "dbadmin" ? "page" : undefined}>
+          <Icon name="shield" size={12} /><span>Administration</span>
+        </a>
+      )}
+      <span className="brandmark"><Icon name="database" size={11} />Melaio Database</span>
+    </nav>
+  );
+}
+
+/** Ends the session (API-AUTH-LOGOUT), then shows the login page. A missing CSRF token is read from
+ *  API-AUTH-ME first, so the request is not refused with 403. */
+async function signOut(csrf: string): Promise<void> {
+  try {
+    let token = csrf;
+    if (!token) {
+      const r = await fetch("/api/auth/me", { credentials: "same-origin", headers: { Accept: "application/json" } });
+      if (r.ok) token = String((await r.json())?.csrfToken ?? "");
+    }
+    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": token } });
+  } catch {
+    /* the login page still asks for a new session */
+  }
+  location.replace("/login.html");
+}
