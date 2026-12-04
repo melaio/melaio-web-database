@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/melaio/melaio-web-db/internal/authz"
+	"github.com/melaio/melaio-web-db/internal/redisc"
+	"github.com/melaio/melaio-web-db/internal/s3c"
 	"github.com/melaio/melaio-web-db/internal/secret"
 	"github.com/melaio/melaio-web-db/internal/store"
 	"github.com/melaio/melaio-web-db/internal/dbc"
@@ -317,6 +320,63 @@ func (s *Service) Test(ctx context.Context, id string) ([]ProfileResult, error) 
 	return out, nil
 }
 
+// Probe is what a connection being edited reached (the editor's Test
+// connection): the server's answer before the connection is saved.
+type Probe struct {
+	OK        bool     `json:"ok"`
+	Version   string   `json:"version,omitempty"`
+	Database  string   `json:"database,omitempty"`
+	Via       string   `json:"via,omitempty"`
+	Databases []string `json:"databases"`
+	Error     string   `json:"error,omitempty"`
+}
+
+// ProbeDraft tests a connection as the editor has it, without saving it. id
+// names the saved connection whose secrets (and SSH tunnel) fill what the
+// input leaves out.
+func (s *Service) ProbeDraft(ctx context.Context, id string, in Input) (Probe, error) {
+	if strings.TrimSpace(in.Name) == "" {
+		in.Name = "test"
+	}
+	c, err := Validate(in, s.root)
+	if err != nil {
+		return Probe{}, err
+	}
+	if id != "" {
+		old, err := s.Get(ctx, id)
+		if err != nil {
+			return Probe{}, err
+		}
+		c.ID = id
+		for i := range c.Profiles {
+			p := &c.Profiles[i]
+			if p.Secret == "" {
+				if o := old.profileFor(p); o != nil {
+					p.Secret = o.Secret
+				}
+			}
+		}
+		if c.SSH == nil {
+			c.SSH = old.SSH
+		} else if c.SSH.Secret == "" && old.SSH != nil {
+			c.SSH.Secret = old.SSH.Secret
+		}
+	}
+	dial, tunnel, err := s.dialFor(ctx, c)
+	if err != nil {
+		return Probe{}, err
+	}
+	if tunnel != nil {
+		defer tunnel.Close()
+	}
+	r := testProfile(ctx, c, c.Profiles[0], dial)
+	out := Probe{OK: r.OK, Version: r.Version, Database: c.Database, Databases: r.Databases, Error: r.Error}
+	if tunnel != nil {
+		out.Via = "SSH tunnel"
+	}
+	return out, nil
+}
+
 func testProfile(ctx context.Context, c Connection, p Profile, dial dbc.DialFunc) ProfileResult {
 	r := ProfileResult{Profile: p.Name, Databases: []string{}}
 	tctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -508,6 +568,95 @@ func (s *Service) OpenProfile(ctx context.Context, id, profileName string) (Open
 		res.Info.Via = c.SSH.Host
 	}
 	return res, nil
+}
+
+// OpenRedisProfile opens a Redis profile for its browser (through SSH when the
+// connection has one). The caller closes the client and the tunnel.
+func (s *Service) OpenRedisProfile(ctx context.Context, id, profileName string) (*redisc.Client, *Tunnel, error) {
+	c, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if c.Driver != dbc.Redis {
+		return nil, nil, bad("connection %q is not a Redis connection", c.Name)
+	}
+	var p *Profile
+	for i := range c.Profiles {
+		if strings.EqualFold(c.Profiles[i].Name, profileName) {
+			p = &c.Profiles[i]
+			break
+		}
+	}
+	if p == nil {
+		return nil, nil, bad("connection %q has no profile %q", c.Name, profileName)
+	}
+	db := 0
+	if d := strings.TrimSpace(c.Database); d != "" {
+		n, err := strconv.Atoi(d)
+		if err != nil || n < 0 {
+			return nil, nil, bad("a Redis database is a number (0, 1, 2…), not %q", d)
+		}
+		db = n
+	}
+	dial, tunnel, err := s.dialFor(ctx, c)
+	if err != nil {
+		return nil, nil, err
+	}
+	cl, err := redisc.Open(ctx, redisc.Spec{
+		Host: c.Host, Port: c.Port, User: p.User, Password: p.Secret,
+		DB: db, Params: c.Params, Dial: dial,
+	})
+	if err != nil {
+		if tunnel != nil {
+			_ = tunnel.Close()
+		}
+		return nil, nil, openError(err, *p, c)
+	}
+	return cl, tunnel, nil
+}
+
+// OpenS3Profile opens an S3 profile for its browser (through SSH when the
+// connection has one). The caller closes the client and the tunnel.
+func (s *Service) OpenS3Profile(ctx context.Context, id, profileName string) (*s3c.Client, *Tunnel, error) {
+	c, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if c.Driver != dbc.S3 {
+		return nil, nil, bad("connection %q is not an S3 connection", c.Name)
+	}
+	var p *Profile
+	for i := range c.Profiles {
+		if strings.EqualFold(c.Profiles[i].Name, profileName) {
+			p = &c.Profiles[i]
+			break
+		}
+	}
+	if p == nil {
+		return nil, nil, bad("connection %q has no profile %q", c.Name, profileName)
+	}
+	// Same scheme and port as the probe: a bare host is http unless the params
+	// ask for TLS, and Addr carries the port the S3 client must dial.
+	cfg, err := s3c.Parse(schemeOf(c)+"://"+c.Addr(), c.Params)
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg.AccessKey, cfg.SecretKey = p.User, p.Secret
+	dial, tunnel, err := s.dialFor(ctx, c)
+	if err != nil {
+		return nil, nil, err
+	}
+	if dial != nil {
+		cfg.Dial = dial
+	}
+	cl, err := s3c.New(ctx, cfg)
+	if err != nil {
+		if tunnel != nil {
+			_ = tunnel.Close()
+		}
+		return nil, nil, openError(err, *p, c)
+	}
+	return cl, tunnel, nil
 }
 
 // dialFor opens the SSH tunnel a connection goes through (nil when it has none).

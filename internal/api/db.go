@@ -55,6 +55,7 @@ func (a *API) sweepDB() {
 			return
 		case now := <-t.C:
 			a.db.Sweep(now)
+			a.sweepRedis(now)
 		}
 	}
 }

@@ -12,6 +12,8 @@
  * pretending.
  */
 
+import { connFolders, setConnFolder } from "./conn-folders";
+
 let csrf: string | null = null;
 let auth: Promise<void> | null = null;
 
@@ -67,14 +69,29 @@ async function http<T>(path: string, body?: unknown, method: "POST" | "GET" | "P
 const BROKER_DRIVERS = new Set(["kafka", "nats", "rabbitmq"]);
 const isBrokerDriver = (d?: string) => !!d && BROKER_DRIVERS.has(d);
 
-/** A melaio-web-db connection, as the Database tool's vault list shows it. */
-const vaultEntry = (c: Record<string, any>) => ({
-  id: c.id, kind: isBrokerDriver(c.driver) ? "broker" as const : "db" as const, name: c.name, driver: c.driver, database: c.database,
-  host: c.host, port: c.port, params: c.params,
-  user: c.profiles?.[0]?.user ?? c.user,
-  hasPassword: c.profiles ? !!c.profiles[0]?.hasSecret : !!c.hasPassword,
-  created: 0, updated: 0,
-});
+/** A stored S3 connection's endpoint as the editor shows it: https://host:port (params' tls picks the scheme). */
+function s3EndpointOf(host: string | undefined, port: number | undefined, params: string | undefined): string | undefined {
+  if (!host) return undefined;
+  const tls = new URLSearchParams(params ?? "").get("tls") === "true";
+  const n = Number(port) || 0, def = tls ? 443 : 80;
+  return `${tls ? "https" : "http"}://${host}${n && n !== def ? ":" + n : ""}`;
+}
+
+/** A melaio-web-db connection, as the Database tool's vault list shows it.
+ *  The server keeps no folder, so this browser's map supplies it. */
+const vaultEntry = (c: Record<string, any>) => {
+  const folder = connFolders()[c.id];
+  const s3 = c.driver === "s3";
+  return {
+    id: c.id, kind: isBrokerDriver(c.driver) ? "broker" as const : "db" as const, name: c.name, driver: c.driver, database: c.database,
+    host: s3 ? s3EndpointOf(c.host, c.port, c.params) : c.host, port: s3 ? undefined : c.port, params: c.params,
+    user: c.profiles?.[0]?.user ?? c.user,
+    hasPassword: c.profiles ? !!c.profiles[0]?.hasSecret : !!c.hasPassword,
+    readOnly: !!c.profiles?.[0]?.readOnly || undefined,
+    ...(folder ? { folder } : {}),
+    created: 0, updated: 0,
+  };
+};
 
 /** Every broker operation takes the connection id, then the fields named here. */
 const BROKER_OPS: Record<string, string[]> = {
@@ -117,25 +134,76 @@ const brokerTest = (req: any): Promise<any> => {
   });
 };
 
-/** The broker editor saves a connection as a melaio-web-db connection with one profile. */
+/** An S3 endpoint as the server keeps it: host and port apart, TLS in params (empty = AWS S3 in the region). */
+function s3Parts(host: string | undefined, port: number | undefined, params: string | undefined): { host: string; port: number; params: string } {
+  const q = new URLSearchParams(params ?? "");
+  let h = String(host ?? "").trim();
+  let n = Number(port) || 0;
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(h);
+  if (scheme) {
+    if (scheme[1].toLowerCase() === "https") q.set("tls", "true");
+    else q.delete("tls");
+    h = h.slice(scheme[0].length);
+  }
+  const hp = /^(\[[^\]]+\]|[^:/]+)(?::(\d+))?$/.exec(h);
+  if (hp) {
+    if (!n && hp[2]) n = Number(hp[2]);
+    h = hp[1];
+  }
+  if (!h) {
+    h = `s3.${q.get("region") || "us-east-1"}.amazonaws.com`;
+    q.set("tls", "true");
+  }
+  if (!n) n = q.get("tls") === "true" ? 443 : 80;
+  return { host: h, port: n, params: q.toString() };
+}
+
+/** One saved connection as the admin API shows it (its secrets only as hasSecret). */
+async function savedConnection(id: string): Promise<Record<string, any> | undefined> {
+  const all = await http<any>("/api/connections", undefined, "GET").catch(() => ({ connections: [] }));
+  return ((all?.connections ?? []) as Record<string, any>[]).find((c) => c.id === id);
+}
+
+/** The server's connection input for an entry the Database tool edits: its one user is
+ *  the first profile (the other profiles and a saved SSH tunnel stay as they are). */
+function connInput(e: Record<string, any>, change: Record<string, any> = {}, existing?: Record<string, any>) {
+  const old: any[] = existing?.profiles ?? [];
+  const password = typeof change.password === "string" ? change.password : "";
+  const broker = isBrokerDriver(e.driver);
+  const profiles = old.length
+    ? old.map((p, i) => i === 0
+      ? { id: p.id, name: p.name, user: e.user ?? "", secret: password, readOnly: broker ? !!p.readOnly : !!e.readOnly }
+      : { id: p.id, name: p.name, user: p.user ?? "", secret: "", readOnly: !!p.readOnly })
+    : [{ name: "default", user: e.user ?? "", secret: password, readOnly: broker ? false : !!e.readOnly }];
+  let host = e.host ?? "", port = Number(e.port) || 0, params = e.params ?? "";
+  if (e.driver === "s3") ({ host, port, params } = s3Parts(host, port, params));
+  return {
+    name: e.name ?? "", driver: e.driver, host, port, database: e.database ?? "", params, profiles,
+    ...(existing?.ssh ? { ssh: { host: existing.ssh.host, port: existing.ssh.port, user: existing.ssh.user, auth: existing.ssh.auth, secret: "", knownHosts: existing.ssh.knownHosts ?? "" } } : {}),
+  };
+}
+
+/** The Database tool's connection editor saves a connection (database or broker). */
 async function vaultSave(req: any): Promise<any> {
   const e = req?.entry ?? {};
-  if (!isBrokerDriver(e.driver)) throw new Error("Only broker connections can be saved here.");
-  let profile: { id?: string; name: string; user: string } = { name: "default", user: e.user ?? "" };
-  if (e.id) {
-    const all = await http<any>("/api/connections", undefined, "GET").catch(() => ({ connections: [] }));
-    const p = ((all?.connections ?? []) as any[]).find((c) => c.id === e.id)?.profiles?.[0];
-    if (p) profile = { id: p.id, name: p.name, user: e.user ?? p.user ?? "" };
-  }
-  const body = {
-    name: e.name ?? "", driver: e.driver, host: e.host ?? "", port: e.port ?? 0,
-    database: e.database ?? "", params: e.params ?? "",
-    profiles: [{ ...(profile.id ? { id: profile.id } : {}), name: profile.name, user: profile.user, secret: req?.change?.password ?? "", readOnly: false }],
-  };
+  const existing = e.id ? await savedConnection(e.id) : undefined;
+  const body = connInput(e, req?.change ?? {}, existing);
   const r = e.id
     ? await http<any>(`/api/connections/${encodeURIComponent(e.id)}`, body, "PUT")
     : await http<any>("/api/connections", body, "POST");
+  const id: string = r?.connection?.id ?? e.id ?? "";
+  if (id) setConnFolder(id, String(e.folder ?? "")); // a folder is this browser's, not the server's
   return vaultEntry(r.connection);
+}
+
+/** The editor's Test connection: the connection as it is typed, saved or not. */
+async function dbTest(req: any): Promise<any> {
+  const e = req?.entry ?? {};
+  const existing = e.id ? await savedConnection(e.id) : undefined;
+  const body = { ...connInput(e, req?.change ?? {}, existing), id: e.id ?? "" };
+  const p = await http<any>("/api/connections/probe", body);
+  if (!p?.ok) throw new Error(p?.error || "the connection failed");
+  return { driver: e.driver, version: p.version ?? "", database: p.database, via: p.via, databases: p.databases ?? [] };
 }
 
 /** Save a file the browser downloads (the server writes the data, the page keeps the bytes). */
@@ -254,6 +322,7 @@ function dispatch(method: string, a: any[]): Promise<any> {
       });
     case "VaultSave": return vaultSave(a[0] ?? {});
     case "VaultDelete": return http(`/api/connections/${encodeURIComponent(a[0])}`, undefined, "DELETE");
+    case "DBTest": return dbTest(a[0] ?? {});
     case "VaultSecret": return Promise.reject(new Error("a saved password can't be shown on the web — set a new one"));
     case "BrokerTest": return brokerTest(a[0]);
 
@@ -322,6 +391,56 @@ function dispatch(method: string, a: any[]): Promise<any> {
     case "DBPlanSync": return http("/api/db/plan-sync", a[0]);
     case "DBSync": return http("/api/db/sync", a[0]);
     case "DBClassify": return Promise.resolve([]); // the server classifies by connection, not by driver
+
+    // Redis (driver "redis"): the key browser, the workbench, INFO and Pub/Sub.
+    // API-DB-REDIS-SCAN
+    case "RedisScan": return http("/api/db/redis/scan", { connection: a[0], ...a[1] }, "POST", a[2]);
+    // API-DB-REDIS-KEY
+    case "RedisKey": return http("/api/db/redis/key", { connection: a[0], ...a[1] }, "POST", a[2]);
+    // API-DB-REDIS-CMD
+    case "RedisCmd": return http("/api/db/redis/cmd", { connection: a[0], ...a[1] });
+    // API-DB-REDIS-EXEC
+    case "RedisExec": return http("/api/db/redis/exec", { connection: a[0], db: a[1], text: a[2] }, "POST", a[3]);
+    // API-DB-REDIS-INFO
+    case "RedisInfo": return http("/api/db/redis/info", { connection: a[0] });
+    // API-DB-REDIS-SUBSCRIBE
+    case "RedisSubscribe": return http<any>("/api/db/redis/subscribe", { connection: a[0], channels: a[1], patterns: a[2] }).then((r) => r?.sub ?? "");
+    // API-DB-REDIS-MESSAGES
+    case "RedisMessages": return http("/api/db/redis/messages", { connection: a[0], sub: a[1], after: a[2] });
+    // API-DB-REDIS-UNSUBSCRIBE
+    case "RedisUnsubscribe": return http("/api/db/redis/unsubscribe", { connection: a[0], sub: a[1] });
+
+    // S3 (driver "s3"): the bucket and object browser, its metadata and tags.
+    // API-DB-S3-BUCKETS
+    case "S3Buckets": return http("/api/db/s3/buckets", { connection: a[0] }, "POST", a[1]);
+    // API-DB-S3-CHECK-BUCKET
+    case "S3CheckBucket": return http("/api/db/s3/check-bucket", { connection: a[0], bucket: a[1] }, "POST", a[2]);
+    // API-DB-S3-OBJECTS
+    case "S3Objects": return http("/api/db/s3/objects", { connection: a[0], ...a[1] }, "POST", a[2]);
+    // API-DB-S3-HEAD
+    case "S3Head": return http("/api/db/s3/head", { connection: a[0], bucket: a[1], key: a[2] }, "POST", a[3]);
+    // API-DB-S3-PREVIEW
+    case "S3Preview": return http("/api/db/s3/preview", { connection: a[0], bucket: a[1], key: a[2] }, "POST", a[3]);
+    // API-DB-S3-PRESIGN
+    case "S3Presign": return http("/api/db/s3/presign", a[0], "POST", a[1]);
+    // API-DB-S3-SET-META
+    case "S3SetMeta": return http("/api/db/s3/set-meta", a[0], "POST", a[1]);
+    // API-DB-S3-SET-TAGS
+    case "S3SetTags": return http("/api/db/s3/set-tags", a[0]);
+    // API-DB-S3-DELETE-PREVIEW
+    case "S3DeletePreview": return http("/api/db/s3/delete-preview", a[0], "POST", a[1]);
+    // API-DB-S3-DELETE
+    case "S3Delete": return http("/api/db/s3/delete", a[0]);
+    // API-DB-S3-COPY
+    case "S3Copy": return http("/api/db/s3/copy", a[0]);
+    // API-DB-S3-RENAME
+    case "S3Rename": return http("/api/db/s3/rename", a[0]);
+    // API-DB-S3-MKDIR
+    case "S3Mkdir": return http("/api/db/s3/mkdir", { connection: a[0], bucket: a[1], key: a[2] });
+    // API-DB-S3-CREATE-BUCKET
+    case "S3CreateBucket": return http("/api/db/s3/create-bucket", { connection: a[0], name: a[1], region: a[2] });
+    // API-DB-S3-DELETE-BUCKET
+    case "S3DeleteBucket": return http("/api/db/s3/delete-bucket", { connection: a[0], bucket: a[1] });
 
     // Monitor.
     case "DBActivity": return http("/api/db/activity", { connection: a[0], database: a[1] });

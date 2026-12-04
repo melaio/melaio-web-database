@@ -276,14 +276,15 @@ export function RoleForm({ role, connections, templates, saving, listDatabases, 
 function ConnCheck({ c, checked, onToggle }: { c: ConnectionSummary; checked: boolean; onToggle(on: boolean): void }) {
   const broker = isBrokerDriver(c.driver);
   const profiles = c.profiles?.length ?? 0;
+  const endpoint = c.host ? `${c.host}${c.port ? ":" + c.port : ""}` : c.database || "—";
   return (
     <label className={"dbadmin-connrow" + (checked ? " on" : "")}>
       <input type="checkbox" checked={checked} onChange={(e) => onToggle(e.target.checked)} />
       <span className={"dbadmin-connkind" + (broker ? " broker" : "")} title={broker ? "Message broker" : "Database"}>{driverLabel(c.driver)}</span>
       <span className="dbadmin-conntext">
-        <b>{c.name}</b>
-        <span className="dbadmin-connsub mono">
-          {c.host ? `${c.host}${c.port ? ":" + c.port : ""}` : c.database || "—"}
+        <b title={c.name}>{c.name}</b>
+        <span className="dbadmin-connsub mono" title={endpoint}>
+          {endpoint}
           {profiles ? ` · ${profiles} profile${profiles === 1 ? "" : "s"}` : ""}
         </span>
       </span>

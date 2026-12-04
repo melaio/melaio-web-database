@@ -3,7 +3,9 @@ package dbc
 import (
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	sqldriver "database/sql/driver"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -27,9 +29,14 @@ type ScriptReq struct {
 }
 
 type ScriptRes struct {
-	Statements int   `json:"statements"`
-	Ms         int64 `json:"ms"`
-	Atomic     bool  `json:"atomic"`
+	Statements int          `json:"statements"`
+	Ms         int64        `json:"ms"`
+	Atomic     bool         `json:"atomic"`
+	Total      int          `json:"total,omitempty"`  // statements in the file
+	Digest     string       `json:"digest,omitempty"` // SHA-256 of the decompressed SQL
+	Kinds      []ScriptKind `json:"-"`                // audit summary, never sent to the client
+	Objects    []string     `json:"-"`                // audit summary, never sent to the client
+	FailedAt   int          `json:"-"`                // 1-based statement that failed, 0 = none
 }
 
 func readScript(path string) (string, error) {
@@ -59,7 +66,9 @@ func readScript(path string) (string, error) {
 
 // RunScript runs the file's statements in order and stops at the first that
 // fails. Atomic: that rolls everything back; otherwise the ones before it stay.
-// progress hears the statements run so far.
+// progress hears the statements run so far. The result carries a digest and a
+// summary of the statements, so an audit row can name the script's work without
+// keeping its text.
 func (d *DB) RunScript(ctx context.Context, q ScriptReq, progress func(int64)) (ScriptRes, error) {
 	if d.mongo != nil {
 		return ScriptRes{}, errors.New("Melaio runs SQL files — for MongoDB use mongorestore or mongosh")
@@ -74,21 +83,24 @@ func (d *DB) RunScript(ctx context.Context, q ScriptReq, progress func(int64)) (
 	if err != nil {
 		return ScriptRes{}, err
 	}
+	sum := sha256.Sum256([]byte(text))
+	res := ScriptRes{Atomic: q.Atomic, Digest: hex.EncodeToString(sum[:])}
 	stmts := Split(text, d.driver)
 	if len(stmts) == 0 {
-		return ScriptRes{}, errors.New("the file has no statement to run")
+		return res, errors.New("the file has no statement to run")
 	}
+	res.Total = len(stmts)
+	res.Kinds, res.Objects = summarizeStatements(stmts, d.driver)
 	start := time.Now()
 	conn, err := d.sql.Conn(ctx)
 	if err != nil {
-		return ScriptRes{}, err
+		return res, err
 	}
 	defer func() { // its schema setting must not reach the pool: drop the connection
 		_ = conn.Raw(func(any) error { return sqldriver.ErrBadConn })
 		_ = conn.Close()
 	}()
 	exec := func(st string) error { _, err := conn.ExecContext(ctx, st); return err }
-	res := ScriptRes{Atomic: q.Atomic}
 	if q.Atomic {
 		if err := exec("BEGIN"); err != nil {
 			return res, err
@@ -114,9 +126,11 @@ func (d *DB) RunScript(ctx context.Context, q ScriptReq, progress func(int64)) (
 			}
 			if q.Atomic {
 				_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+				res.FailedAt = i + 1
 				return res, fmt.Errorf("statement %d of %d failed, nothing was changed: %w — %s", i+1, len(stmts), err, snip)
 			}
 			res.Statements = i
+			res.FailedAt = i + 1
 			res.Ms = time.Since(start).Milliseconds()
 			return res, fmt.Errorf("statement %d of %d failed (the %d before it ran): %w — %s", i+1, len(stmts), i, err, snip)
 		}

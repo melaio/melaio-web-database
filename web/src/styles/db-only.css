@@ -18,3 +18,8 @@
 .webshell > .tabsbar .rtab { text-decoration: none; cursor: pointer; }
 .webshell-body { flex: 1; min-height: 0; overflow: hidden; }
 .webshell-body > .window { height: 100%; width: 100%; }
+
+/* The footer's credit line: "Made by Melaio ♥", linking to melaio.com. */
+.status > .credit { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--fg-2); text-decoration: none; }
+.status > .credit:hover { color: var(--fg); }
+.status > .credit svg { color: var(--danger); fill: currentColor; }

@@ -60,6 +60,8 @@ type API struct {
 	events      *ws.Hub
 	files       *files.Store
 	ops         *ops.Service
+	redisMu     sync.Mutex
+	redisSubs   map[string]*redisSub
 	stopSweep   chan struct{}
 	stopOnce    sync.Once
 }
@@ -72,6 +74,7 @@ func New(cfg *config.Config, st *store.Store, srv *web.Server) *API {
 		dbSessions: authz.NewSessions(),
 		db:         dbsession.New(cfg.DBSessionIdleOrDefault()),
 		events:     ws.NewHub(),
+		redisSubs:  make(map[string]*redisSub),
 		stopSweep:  make(chan struct{}),
 	}
 	a.files = files.New(filepath.Join(cfg.DataDirOrDefault(), "tmp"), files.DefaultTTL, cfg.MaxUploadBytesOrDefault())
@@ -95,6 +98,7 @@ func New(cfg *config.Config, st *store.Store, srv *web.Server) *API {
 	srv.OnShutdown("db sessions", func(context.Context) error {
 		a.stopOnce.Do(func() { close(a.stopSweep) })
 		a.db.CloseAll()
+		a.closeRedisSubs()
 		return nil
 	})
 	go a.sweepDB()
@@ -150,6 +154,8 @@ func (a *API) endpoints() []endpoint {
 		{web.Route{ID: "API-CONN-DELETE", Pattern: "DELETE /api/connections/{id}", Access: web.AccessAdmin}, a.guarded(true, a.deleteConnection)},
 		// API-CONN-TEST
 		{web.Route{ID: "API-CONN-TEST", Pattern: "POST /api/connections/{id}/test", Access: web.AccessAdmin}, a.guarded(true, a.testConnection)},
+		// API-CONN-PROBE: the editor's Test connection, before the connection is saved
+		{web.Route{ID: "API-CONN-PROBE", Pattern: "POST /api/connections/probe", Access: web.AccessAdmin}, a.guarded(true, a.probeConnection)},
 		// API-CONN-HOSTKEY: list and accept
 		{web.Route{ID: "API-CONN-HOSTKEY", Pattern: "GET /api/connections/{id}/host-keys", Access: web.AccessAdmin}, a.guarded(false, a.listHostKeys)},
 		{web.Route{ID: "API-CONN-HOSTKEY", Pattern: "POST /api/connections/{id}/host-keys", Access: web.AccessAdmin}, a.guarded(true, a.acceptHostKey)},
@@ -163,6 +169,52 @@ func (a *API) endpoints() []endpoint {
 		// API-ROLE-ASSIGN: assign and unassign
 		{web.Route{ID: "API-ROLE-ASSIGN", Pattern: "POST /api/roles/{id}/assignments", Access: web.AccessAdmin}, a.guarded(true, a.assignRole)},
 		{web.Route{ID: "API-ROLE-ASSIGN", Pattern: "DELETE /api/roles/{id}/assignments", Access: web.AccessAdmin}, a.guarded(true, a.unassignRole)},
+		// API-DB-REDIS-SCAN: the key browser
+		{web.Route{ID: "API-DB-REDIS-SCAN", Pattern: "POST /api/db/redis/scan", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.redisScan)},
+		// API-DB-REDIS-KEY
+		{web.Route{ID: "API-DB-REDIS-KEY", Pattern: "POST /api/db/redis/key", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.redisKey)},
+		// API-DB-REDIS-INFO
+		{web.Route{ID: "API-DB-REDIS-INFO", Pattern: "POST /api/db/redis/info", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.redisInfo)},
+		// API-DB-REDIS-CMD: the browser's edits
+		{web.Route{ID: "API-DB-REDIS-CMD", Pattern: "POST /api/db/redis/cmd", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.redisCmd)},
+		// API-DB-REDIS-EXEC: the workbench
+		{web.Route{ID: "API-DB-REDIS-EXEC", Pattern: "POST /api/db/redis/exec", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.redisExec)},
+		// API-DB-REDIS-SUBSCRIBE: Pub/Sub listeners
+		{web.Route{ID: "API-DB-REDIS-SUBSCRIBE", Pattern: "POST /api/db/redis/subscribe", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.redisSubscribe)},
+		// API-DB-REDIS-MESSAGES
+		{web.Route{ID: "API-DB-REDIS-MESSAGES", Pattern: "POST /api/db/redis/messages", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.redisMessages)},
+		// API-DB-REDIS-UNSUBSCRIBE
+		{web.Route{ID: "API-DB-REDIS-UNSUBSCRIBE", Pattern: "POST /api/db/redis/unsubscribe", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.redisUnsubscribe)},
+		// API-DB-S3-BUCKETS: the bucket and object browser
+		{web.Route{ID: "API-DB-S3-BUCKETS", Pattern: "POST /api/db/s3/buckets", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.s3Buckets)},
+		// API-DB-S3-CHECK-BUCKET
+		{web.Route{ID: "API-DB-S3-CHECK-BUCKET", Pattern: "POST /api/db/s3/check-bucket", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.s3CheckBucket)},
+		// API-DB-S3-OBJECTS
+		{web.Route{ID: "API-DB-S3-OBJECTS", Pattern: "POST /api/db/s3/objects", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.s3Objects)},
+		// API-DB-S3-HEAD
+		{web.Route{ID: "API-DB-S3-HEAD", Pattern: "POST /api/db/s3/head", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.s3Head)},
+		// API-DB-S3-PREVIEW
+		{web.Route{ID: "API-DB-S3-PREVIEW", Pattern: "POST /api/db/s3/preview", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.s3Preview)},
+		// API-DB-S3-PRESIGN
+		{web.Route{ID: "API-DB-S3-PRESIGN", Pattern: "POST /api/db/s3/presign", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.s3Presign)},
+		// API-DB-S3-SET-META
+		{web.Route{ID: "API-DB-S3-SET-META", Pattern: "POST /api/db/s3/set-meta", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.s3SetMeta)},
+		// API-DB-S3-SET-TAGS
+		{web.Route{ID: "API-DB-S3-SET-TAGS", Pattern: "POST /api/db/s3/set-tags", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.s3SetTags)},
+		// API-DB-S3-DELETE-PREVIEW
+		{web.Route{ID: "API-DB-S3-DELETE-PREVIEW", Pattern: "POST /api/db/s3/delete-preview", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.s3DeletePreview)},
+		// API-DB-S3-DELETE
+		{web.Route{ID: "API-DB-S3-DELETE", Pattern: "POST /api/db/s3/delete", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.s3Delete)},
+		// API-DB-S3-COPY
+		{web.Route{ID: "API-DB-S3-COPY", Pattern: "POST /api/db/s3/copy", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.s3Copy)},
+		// API-DB-S3-RENAME
+		{web.Route{ID: "API-DB-S3-RENAME", Pattern: "POST /api/db/s3/rename", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.s3Rename)},
+		// API-DB-S3-MKDIR
+		{web.Route{ID: "API-DB-S3-MKDIR", Pattern: "POST /api/db/s3/mkdir", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.s3Mkdir)},
+		// API-DB-S3-CREATE-BUCKET
+		{web.Route{ID: "API-DB-S3-CREATE-BUCKET", Pattern: "POST /api/db/s3/create-bucket", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.s3CreateBucket)},
+		// API-DB-S3-DELETE-BUCKET
+		{web.Route{ID: "API-DB-S3-DELETE-BUCKET", Pattern: "POST /api/db/s3/delete-bucket", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.s3DeleteBucket)},
 		// API-PERM-ME
 		{web.Route{ID: "API-PERM-ME", Pattern: "GET /api/me/permissions", Access: web.AccessUser}, a.guarded(false, a.myPermissions)},
 		// API-AUDIT-LIST

@@ -2,7 +2,7 @@
 // what is open and the sidebar toggle, the sidebar, the screen, a status line.
 // (The desktop app's tab rail, split panes and tool panels are not here.)
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
-import { Icon } from "../components/Icon";
+import { Icon, Logo } from "../components/Icon";
 import { useApp, type View } from "../store/shell";
 
 /** The drag type the Database tab strip uses (kept for that code). */
@@ -72,7 +72,8 @@ export function Shell({ crumbs, actions, side, main, ctx, status, noCtx, noSide,
         <span className="dot" />Web Database
         {status}
         <span className="spacer" />
-        {me && <button className="btn ghost xs" title="End this session" onClick={() => void signOut(me.csrf)}>{me.email} · Sign out</button>}
+        {me && <button className="btn ghost xs" title="End this session" onClick={() => void signOut(me.csrf)}>Sign out</button>}
+        <a className="credit" href="https://melaio.com" target="_blank" rel="noopener noreferrer" title="Melaio">Made by Melaio <Icon name="heart" size={11} /></a>
       </div>
     </div>
   );
@@ -96,7 +97,7 @@ export function WebNav() {
           <Icon name="shield" size={12} /><span>Administration</span>
         </a>
       )}
-      <span className="brandmark"><Icon name="database" size={11} />Web Database</span>
+      <span className="brandmark"><Logo size={18} color="var(--header-fg-strong)" />Web Database</span>
     </nav>
   );
 }

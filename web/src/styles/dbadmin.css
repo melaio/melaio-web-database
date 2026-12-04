@@ -38,27 +38,37 @@
 .dbadmin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: var(--fs-sm); }
 .dbadmin-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dbadmin-grant { display: grid; gap: 8px; margin: 0 0 10px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); }
+/* A full-width panel would stretch every field across the screen; keep the
+   grant fields readable and its button content-sized. */
+.dbadmin-grant > label { max-width: 420px; }
+.dbadmin-grant > .btn { justify-self: start; }
 .dbadmin-grant legend { padding: 0 4px; color: var(--fg-2); font-size: var(--fs-xs); font-weight: 600; }
 .dbadmin-grant-src { display: grid; gap: 5px; }
 .dbadmin-form .dbadmin-grant-src, .dbadmin-form .dbadmin-grant { flex: 1 1 100%; }
 .dbadmin-grant-lbl { color: var(--fg-3); font-size: var(--fs-xs); }
-.dbadmin-connlist { display: grid; gap: 1px; max-height: 190px; overflow: auto; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-input); }
+/* The role's connection picker: one row height, the driver badge a fixed
+   column so every name and host lines up, and long text clipped inside the
+   row instead of widening the list. */
+.dbadmin-connlist { display: grid; align-content: start; gap: 2px; max-height: 220px; overflow-x: hidden; overflow-y: auto; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-input); }
 .dbadmin-connlist-head { padding: 6px 6px 3px; color: var(--fg-3); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
-.dbadmin-connrow { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; color: var(--fg-2); cursor: pointer; }
-.dbadmin-connrow:hover { background: var(--bg-raised); }
-.dbadmin-connrow.on { background: var(--bg-raised); color: var(--fg); }
-.dbadmin-connrow input { flex: 0 0 auto; margin: 0; }
-.dbadmin-connkind { flex: 0 0 auto; max-width: 92px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; color: var(--fg-3); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The form's own `label` rule is a grid and would stack the row's parts; the
+   list prefix outranks it so the row stays one flex line. */
+.dbadmin-connlist .dbadmin-connrow { display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; min-height: 34px; padding: 4px 8px; border-radius: 6px; color: var(--fg-2); cursor: pointer; overflow: hidden; }
+.dbadmin-connlist .dbadmin-connrow:hover { background: var(--bg-raised); }
+.dbadmin-connlist .dbadmin-connrow.on { background: var(--bg-raised); color: var(--fg); }
+/* The screen styles every input as a text field; the tick keeps its native box. */
+.dbadmin-connlist .dbadmin-connrow input[type="checkbox"] { flex: 0 0 auto; width: 14px; height: 14px; margin: 0; padding: 0; border: 0; background: none; accent-color: var(--brand); }
+.dbadmin-connkind { flex: 0 0 96px; box-sizing: border-box; padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; color: var(--fg-3); font-size: var(--fs-xs); line-height: 16px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dbadmin-connkind.broker { border-color: var(--brand); color: var(--brand); }
-.dbadmin-conntext { display: grid; min-width: 0; }
-.dbadmin-conntext b { font-size: var(--fs-sm); font-weight: 600; }
-.dbadmin-connsub { color: var(--fg-3); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dbadmin-conntext { display: grid; gap: 1px; flex: 1 1 auto; min-width: 0; }
+.dbadmin-conntext b { min-width: 0; overflow: hidden; font-size: var(--fs-sm); font-weight: 600; line-height: 15px; white-space: nowrap; text-overflow: ellipsis; }
+.dbadmin-connsub { min-width: 0; overflow: hidden; color: var(--fg-3); font-size: var(--fs-xs); line-height: 14px; white-space: nowrap; text-overflow: ellipsis; }
 .dbadmin-grantkind { padding: 0 5px; border: 1px solid var(--border); border-radius: 999px; color: var(--fg-3); font-size: var(--fs-xs); }
 .dbadmin-checklist { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .dbadmin-checklist label { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-sm); color: var(--fg-2); }
 .dbadmin-screen input[type="checkbox"] { height: auto; }
 .dbadmin-screen input[type="radio"] { height: auto; padding: 0; }
-.dbadmin-form-wide { max-width: 760px; }
+.dbadmin-form-wide { max-width: none; }
 .dbadmin-err li { margin: 0 0 2px; }
 .dbadmin-profile { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: end; padding-top: 8px; border-top: 1px dashed var(--border); }
 .dbadmin-check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--fg-2); }
@@ -108,7 +118,8 @@
 .dbadmin-tabs button:hover { color: var(--fg); }
 .dbadmin-tabs button[aria-current="page"] { color: var(--fg); border-bottom-color: var(--brand); font-weight: 600; }
 .dbadmin-body { padding: 16px 18px 24px; }
-.dbadmin-panel { max-width: 1120px; }
+/* The administration panels fill the body: no fixed column cap. */
+.dbadmin-panel { width: 100%; max-width: none; }
 .dbadmin-panel-head { align-items: center; margin-bottom: 12px; }
 .dbadmin-panel-head h2 { font-size: calc(var(--fs) + 1px); }
 .dbadmin-panel-head .dbadmin-search { margin-left: auto; max-width: 240px; }

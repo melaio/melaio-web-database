@@ -115,6 +115,9 @@
   .features svg { flex: none; width: 20px; height: 20px; padding: 3px; border-radius: 50%; background: rgba(142, 231, 187, .13); color: #8ee7bb; }
   .brand-foot { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: rgba(234, 246, 240, .45); }
   .brand-foot .dot { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
+  .brand-foot a { display: inline-flex; align-items: center; gap: 4px; color: inherit; text-decoration: none; transition: color .15s; }
+  .brand-foot a:hover { color: rgba(234, 246, 240, .8); }
+  .brand-foot a svg { width: 11px; height: 11px; color: #ff7b81; fill: currentColor; }
 
   /* the form pane */
   .pane { position: relative; display: grid; place-items: center; padding: clamp(24px, 5vw, 64px); }
@@ -270,7 +273,7 @@
         <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7" /></svg>SSH tunnels, S3 and cloud storage</li>
       </ul>
     </div>
-    <div class="brand-foot"><span>Web Database</span><span class="dot"></span><span>Secure by default</span></div>
+    <div class="brand-foot"><span>Web Database</span><span class="dot"></span><span>Secure by default</span><span class="dot"></span><a href="https://melaio.com" target="_blank" rel="noopener noreferrer">Made by Melaio <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" /></svg></a></div>
   </aside>
 
   <section class="pane">

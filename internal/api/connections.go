@@ -106,6 +106,23 @@ func (a *API) testConnection(w http.ResponseWriter, r *http.Request, _ sessionCt
 	writeJSON(w, http.StatusOK, map[string]any{"profiles": profiles})
 }
 
+// API-CONN-PROBE: POST /api/connections/probe — the editor's Test connection:
+// the connection as it is being filled in, before it is saved (admin only).
+func (a *API) probeConnection(w http.ResponseWriter, r *http.Request, _ sessionCtx) {
+	var in struct {
+		conn.Input
+		ID string `json:"id"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	p, err := a.connections.ProbeDraft(r.Context(), in.ID, in.Input)
+	if !a.connectionError(w, err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
 // API-CONN-HOSTKEY: GET /api/connections/{id}/host-keys
 func (a *API) listHostKeys(w http.ResponseWriter, r *http.Request, _ sessionCtx) {
 	keys, err := a.connections.HostKeys(r.Context(), r.PathValue("id"))

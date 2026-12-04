@@ -95,6 +95,39 @@ func TestPermissionsUnion(t *testing.T) {
 	}
 }
 
+// TestAdminPermissions: an admin needs no role — every profile of every
+// connection carries every function, so reads and writes both find a profile.
+func TestAdminPermissions(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	u, err := st.CreateUserWithPassword(ctx, "admin@example.com", "hash", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addConnection(t, st, "c1", "shop", "ro", "rw")
+	addConnection(t, st, "c2", "analytics", "ro")
+
+	perms, err := Permissions(ctx, st, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(perms) != 3 {
+		t.Fatalf("permissions: %+v", perms)
+	}
+	for _, p := range perms {
+		if len(p.Functions) != len(All) || len(p.Databases) != 1 || p.Databases[0] != "*" {
+			t.Fatalf("admin grant: %+v", p)
+		}
+	}
+	profiles := []ProfileInfo{{Name: "ro", ReadOnly: true}, {Name: "rw"}}
+	if d, ok := Choose(perms, "c1", "shop", Query, profiles); !ok || d.Profile != "ro" || !d.ReadOnly {
+		t.Fatalf("admin read: %+v ok=%v", d, ok)
+	}
+	if d, ok := Choose(perms, "c1", "shop", Write, profiles); !ok || d.Profile != "rw" || d.ReadOnly {
+		t.Fatalf("admin write: %+v ok=%v", d, ok)
+	}
+}
+
 func TestChoose(t *testing.T) {
 	perms := []Permission{
 		{RoleName: "viewer", Connection: "c", Databases: []string{"*"}, Functions: []Function{Browse, Query, Monitor}, Profile: "ro"},

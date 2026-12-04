@@ -3,6 +3,8 @@ package dbc
 import (
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -36,10 +38,22 @@ func TestRunScript(t *testing.T) {
 		return fmt.Sprint(rs[0].Rows[0][0])
 	}
 
+	body := "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES (1, 'a;b'); INSERT INTO t VALUES (2, 'c');"
 	var seen int64
-	res, err := db.RunScript(ctx, ScriptReq{Path: write("ok.sql", "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES (1, 'a;b'); INSERT INTO t VALUES (2, 'c');"), Atomic: true}, func(n int64) { seen = n })
+	res, err := db.RunScript(ctx, ScriptReq{Path: write("ok.sql", body), Atomic: true}, func(n int64) { seen = n })
 	if err != nil || res.Statements != 3 || seen != 3 || count() != "2" {
 		t.Fatalf("run: %v %+v seen=%d count=%s", err, res, seen, count())
+	}
+	sum := sha256.Sum256([]byte(body))
+	if res.Total != 3 || res.Digest != hex.EncodeToString(sum[:]) {
+		t.Errorf("summary: total=%d digest=%q", res.Total, res.Digest)
+	}
+	kinds := map[string]int{}
+	for _, k := range res.Kinds {
+		kinds[k.Kind] = k.Count
+	}
+	if kinds["CREATE TABLE"] != 1 || kinds["INSERT"] != 2 || len(res.Objects) != 1 || res.Objects[0] != "t" {
+		t.Errorf("summary kinds=%v objects=%v", res.Kinds, res.Objects)
 	}
 
 	// All or nothing: the failing statement takes the earlier insert with it.
@@ -55,6 +69,9 @@ func TestRunScript(t *testing.T) {
 	res, err = db.RunScript(ctx, ScriptReq{Path: bad}, nil)
 	if err == nil || res.Statements != 1 || count() != "3" {
 		t.Errorf("partial run: %v %+v count=%s", err, res, count())
+	}
+	if res.Total != 2 || res.FailedAt != 2 {
+		t.Errorf("failed position: total=%d failedAt=%d", res.Total, res.FailedAt)
 	}
 
 	// Gzipped.

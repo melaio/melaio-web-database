@@ -192,8 +192,25 @@ func TestRoleAssignmentsAndMyPermissions(t *testing.T) {
 	if w := e.request("POST", "/api/roles/"+viewerID+"/assignments", map[string]string{"userId": memberID}, member, nil); w.Code != http.StatusForbidden {
 		t.Fatalf("non-admin assign: %d %s", w.Code, w.Body)
 	}
-	if perms := decode(t, e.request("GET", "/api/me/permissions", nil, admin, nil))["permissions"].([]any); len(perms) != 0 {
-		t.Fatalf("an admin without a role: %v", perms)
+	// An admin is not limited by roles: every profile of every connection, every
+	// database and every function, with no role assigned.
+	adminPerms := decode(t, e.request("GET", "/api/me/permissions", nil, admin, nil))["permissions"].([]any)
+	if len(adminPerms) != 2 {
+		t.Fatalf("an admin's permissions: %v", adminPerms)
+	}
+	for _, x := range adminPerms {
+		p := x.(map[string]any)
+		if p["connection"] != connID {
+			t.Fatalf("an admin's connection: %v", p)
+		}
+		dbs, _ := p["databases"].([]any)
+		if len(dbs) != 1 || dbs[0] != "*" {
+			t.Fatalf("an admin's databases: %v", p)
+		}
+		fns, _ := p["functions"].([]any)
+		if len(fns) != len(authz.All) {
+			t.Fatalf("an admin's functions: %v", p)
+		}
 	}
 }
 

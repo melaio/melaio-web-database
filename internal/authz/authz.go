@@ -8,6 +8,7 @@ package authz
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 
@@ -79,8 +80,16 @@ type Permission struct {
 }
 
 // Permissions is the union of every grant of every role assigned to userID
-// (AC2). Identical grants collapse into one.
+// (AC2). Identical grants collapse into one. An admin is not limited by roles:
+// every profile of every connection carries every function without a grant.
 func Permissions(ctx context.Context, st *store.Store, userID string) ([]Permission, error) {
+	user, err := st.UserByID(ctx, userID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if err == nil && user.IsAdmin {
+		return adminPermissions(ctx, st)
+	}
 	rows, err := st.EffectiveGrants(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -106,6 +115,28 @@ func Permissions(ctx context.Context, st *store.Store, userID string) ([]Permiss
 		}
 		seen[key] = true
 		out = append(out, p)
+	}
+	return out, nil
+}
+
+// adminPermissions is an admin's access: every profile of every connection,
+// every database and every function. A connection with no profile grants
+// nothing, as there is no database user to run as.
+func adminPermissions(ctx context.Context, st *store.Store) ([]Permission, error) {
+	rows, err := st.Connections(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []Permission
+	for _, c := range rows {
+		for _, p := range c.Profiles {
+			out = append(out, Permission{
+				Connection: c.ID,
+				Databases:  []string{"*"},
+				Functions:  append([]Function(nil), All...),
+				Profile:    p.Name,
+			})
+		}
 	}
 	return out, nil
 }

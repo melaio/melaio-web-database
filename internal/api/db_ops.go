@@ -229,6 +229,34 @@ func fileNote(kind string, f files.File, rows int64) string {
 	return fmt.Sprintf("-- %s %s (%d bytes, %d rows)", kind, f.Name, f.Size, rows)
 }
 
+// scriptNote is the audit row's statement for API-DB-RUN-SCRIPT: what the file
+// is and what it does. The SQL itself never goes in (it may hold values).
+func scriptNote(f files.File, res dbc.ScriptRes) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "-- script %s (%d bytes", f.Name, f.Size)
+	if res.Digest != "" {
+		fmt.Fprintf(&b, ", sha256 %s", res.Digest)
+	}
+	b.WriteString(")")
+	if res.Total > 0 {
+		fmt.Fprintf(&b, "\n%d statements", res.Total)
+		if len(res.Kinds) > 0 {
+			parts := make([]string, len(res.Kinds))
+			for i, k := range res.Kinds {
+				parts[i] = fmt.Sprintf("%s ×%d", k.Kind, k.Count)
+			}
+			fmt.Fprintf(&b, ": %s", strings.Join(parts, ", "))
+		}
+	}
+	if res.FailedAt > 0 {
+		fmt.Fprintf(&b, " — failed at statement %d", res.FailedAt)
+	}
+	if len(res.Objects) > 0 {
+		fmt.Fprintf(&b, "\nobjects: %s", strings.Join(res.Objects, ", "))
+	}
+	return b.String()
+}
+
 func planStatementsText(p dbc.Plan) string {
 	parts := make([]string, 0, len(p.Statements))
 	for _, st := range p.Statements {
@@ -478,6 +506,9 @@ func (a *API) dbRunScript(w http.ResponseWriter, r *http.Request, s sessionCtx) 
 		return
 	}
 	in.Path = path
+	if rec, ok := audit.From(r.Context()); ok {
+		rec.SetDB(in.Connection, in.Database, string(authz.DDL), d.Profile, fileNote("script", f, 0))
+	}
 	db, ok := a.openSingle(w, r, s, in.Connection, in.Database, d)
 	if !ok {
 		return
@@ -485,13 +516,13 @@ func (a *API) dbRunScript(w http.ResponseWriter, r *http.Request, s sessionCtx) 
 	token := a.tokenFor(in.Token)
 	defer a.ops.DropProgress(s.user.ID, token)
 	res, err := db.RunScript(r.Context(), in.ScriptReq, a.progressCounter(s.user.ID, in.Connection, token, "API-DB-RUN-SCRIPT"))
+	if rec, ok := audit.From(r.Context()); ok {
+		rec.SetRows(0)
+		rec.SetDB(in.Connection, in.Database, string(authz.DDL), d.Profile, scriptNote(f, res))
+	}
 	if err != nil {
 		a.dbError(w, err)
 		return
-	}
-	if rec, ok := audit.From(r.Context()); ok {
-		rec.SetRows(0)
-		rec.SetDB(in.Connection, in.Database, string(authz.DDL), d.Profile, fileNote("script", f, 0))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"statements": res.Statements, "ms": res.Ms, "atomic": res.Atomic, "token": token})
 	a.publishEvent(s.user.ID, "API-DB-RUN-SCRIPT", in.Connection, "ok", map[string]any{"statements": res.Statements})

@@ -29,6 +29,7 @@ import type { DBCompareRes, DBScriptReq, DBDumpReq, DBEditReq, DBImportFormat, D
 import { useHotkey, useShown } from "../lib/hotkeys";
 import { findRanges, highlights, Highlight } from "../lib/search";
 import { isWebRuntime, timeAgo } from "../lib/util";
+import { setConnFolder } from "../lib/conn-folders";
 import type { DBColumn, DBColumnDraft, DBDriver, DBEdit, DBExportFormat, DBExportReq, DBResult, DBSchemaDiff, DBSchemaObject, DBSearchRes, DBSyncReq, DBSyncSide, DBTableDiff, DBTableDraft, DBRowsReq, DBSchema, DBStmt, DBTableInfo, DBValue, VaultEntry } from "../lib/types";
 import { PaneCtx, useApp, usePanes } from "../store/shell";
 import { byKind, copyText, hostLabel, useVault } from "../store/conns";
@@ -480,9 +481,15 @@ function DBSide() {
     return [...s].sort((a, b) => a.localeCompare(b));
   })();
   const [over, setOver] = useState<string>(); // where a dragged connection would go ("": out of folders)
-  /** Moves a connection into a folder ("": out of folders); it stays connected. */
+  /** Moves a connection into a folder ("": out of folders); it stays connected.
+   *  A web server keeps no folder on a connection, so this browser remembers it. */
   const moveTo = async (e: VaultEntry, folder: string) => {
     if ((e.folder ?? "") === folder) return;
+    if (isWebRuntime()) {
+      setConnFolder(e.id, folder);
+      await useVault.getState().load();
+      return;
+    }
     try { await useVault.getState().save({ ...e, folder: folder || undefined }, {}); } catch (x) { useApp.getState().fail(x); }
   };
   /** A folder, inside parent ("": at the top). */
@@ -513,7 +520,7 @@ function DBSide() {
     for (const e of conns.filter((c) => c.folder && inFolder(c.folder, f))) await moveTo(e, p);
   };
   const folderMenu = (f: string, x: number, y: number) => openMenu(x, y, [
-    ...(me?.isAdmin ? [{ label: "New connection here…", icon: "plus", run: () => { window.location.href = "/connections.html"; } }] : []),
+    ...(me?.isAdmin ? [{ label: "New connection here…", icon: "plus", run: () => D.edit({ ...newConn(), folder: f }) }] : []),
     { label: "New subfolder…", icon: "folder", title: "A folder inside this one", run: () => void newFolder(x, y, f) },
     { label: "Rename…", icon: "edit", run: () => void renameFolder(f, x, y) },
     "-",
@@ -608,7 +615,7 @@ function DBSide() {
           if (list.length === 1) { void newDatabase(list[0], r.left, r.bottom + 4); return; }
           openMenu(r.left, r.bottom + 4, list.map((e) => ({ label: e.name, icon: "database", run: () => void newDatabase(e, r.left, r.bottom + 4) })));
         }}><Icon name="database" size={13} /></button>
-        {me?.isAdmin && <button className="btn ghost xs icon" title="New connection — name, driver, server and a profile" onClick={() => { window.location.href = "/connections.html"; }}><Icon name="plus" size={13} /></button>}
+        {me?.isAdmin && <button className="btn ghost xs icon" title="New connection — pick the database, then its details" onClick={() => D.edit(newConn())}><Icon name="plus" size={13} /></button>}
       </div>
       {conns.length > 0 && <div className="dbx-filter"><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter tables…" /></div>}
       <div className={"dbx-tree" + (over === "" ? " drop" : "")} {...dropOn("")}>
@@ -6313,7 +6320,7 @@ function Start() {
         {me?.isAdmin && <>
           <button className="btn sm" title="Kafka, NATS, RabbitMQ" onClick={() => useBrokers.getState().edit({ kind: "broker" })}><Icon name="send" size={12} />New broker…</button>
           <button className="btn ghost sm" title="This server: users, roles, connections and audit (admins)" onClick={() => useApp.getState().go({ kind: "dbadmin" })}><Icon name="shield" size={12} />Administration</button>
-          <button className="btn primary sm" onClick={() => { window.location.href = "/connections.html"; }}><Icon name="plus" size={12} />New connection</button>
+          <button className="btn primary sm" onClick={() => D.edit(newConn())}><Icon name="plus" size={12} />New connection</button>
         </>}
       </div>
       <div className="dbx-start-metrics">
@@ -6323,7 +6330,7 @@ function Start() {
         <div className="dbx-start-metric"><Icon name="history" size={14} /><span>Recent</span><b>{fmtCount(history.length)}</b></div>
       </div>
       <div className="sshw-scroll">
-        {!conns.length && <div className="sshw-empty"><Icon name="database" size={22} /><div><b>No connections yet.</b>{me?.isAdmin ? " Add a database — on this Mac, on a server, or behind an SSH host you keep in the Vault." : " An admin adds database connections; the ones your roles allow appear here."}</div>{me?.isAdmin && <button className="btn primary sm" onClick={() => { window.location.href = "/connections.html"; }}>New connection</button>}</div>}
+        {!conns.length && <div className="sshw-empty"><Icon name="database" size={22} /><div><b>No connections yet.</b>{me?.isAdmin ? " Add a database — on this Mac, on a server, or behind an SSH host you keep in the Vault." : " An admin adds database connections; the ones your roles allow appear here."}</div>{me?.isAdmin && <button className="btn primary sm" onClick={() => D.edit(newConn())}>New connection</button>}</div>}
         {conns.length > 0 && (
           <div className="card vault-card">
             {conns.map((e) => (
@@ -6346,7 +6353,7 @@ function Start() {
                         <button className="btn sm" onClick={() => D.openOverview(e.id)}><Icon name="database" size={12} />View</button>
                       </>
                     : <button className="btn sm" onClick={() => D.openQuery(e.id)}><Icon name="code" size={12} />New query</button>}
-                  {me?.isAdmin && <button className="btn ghost sm icon" title="Edit" onClick={() => { window.location.href = "/connections.html?id=" + encodeURIComponent(e.id); }}><Icon name="edit" size={12} /></button>}
+                  {me?.isAdmin && <button className="btn ghost sm icon" title="Edit" onClick={() => D.edit({ ...e })}><Icon name="edit" size={12} /></button>}
                 </div>
               </div>
             ))}
@@ -6661,7 +6668,7 @@ function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose():
   );
   const opts = (p: ConnOpt["page"]) => CONN_OPTS[drv.v].filter((o) => o.page === p).map(optField);
   const userField = (label = "User") => <label className="f"><span className="vault-lbl">{label}</span><input className="input mono" value={e.user ?? ""} spellCheck={false} autoComplete="off" onChange={(x) => set({ user: x.target.value || undefined })} /></label>;
-  const pwField = (label = "Password") => <SecretInput label={label} has={draft.hasPassword} value={pw} onChange={(v) => { setPw(v); setTest(undefined); }} reveal={draft.id ? { id: draft.id, field: "password" } : undefined} />;
+  const pwField = (label = "Password") => <SecretInput label={label} has={draft.hasPassword} value={pw} onChange={(v) => { setPw(v); setTest(undefined); }} reveal={draft.id && !isWebRuntime() ? { id: draft.id, field: "password" } : undefined} />;
   return (
     <Dialog title={draft.id ? `Edit ${draft.name}${prod && prod.id !== e.driver ? ` · ${prod.label}` : ""}` : `New ${prod?.label ?? drv.label} connection`} onClose={onClose} onSubmit={() => void save()}
       sub={<>
@@ -6750,7 +6757,7 @@ function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose():
           {s3Base(params) === "" && <>
             {userField("Access key ID")}
             {pwField("Secret access key")}
-            <SecretInput label="Session token (optional)" has={draft.hasPassphrase} value={tok} onChange={(v) => { setTok(v); setTest(undefined); }} reveal={draft.id ? { id: draft.id, field: "passphrase" } : undefined} />
+            {!isWebRuntime() && <SecretInput label="Session token (optional)" has={draft.hasPassphrase} value={tok} onChange={(v) => { setTok(v); setTest(undefined); }} reveal={draft.id ? { id: draft.id, field: "passphrase" } : undefined} />}
           </>}
           {(s3Base(params) === "profile" || s3Base(params) === "sso") && (
             <label className="f"><span className="vault-lbl">{s3Base(params) === "sso" ? "SSO profile" : "AWS profile"}<Tip text={s3Base(params) === "sso" ? "A profile of ~/.aws/config with sso_session (or sso_start_url) and its account and role." : "A profile of ~/.aws/credentials or ~/.aws/config."} /></span>
@@ -6777,9 +6784,9 @@ function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose():
         )}
         {pg === "advanced" && <>
           <div className="f"><span className="vault-lbl">Safety</span>
-            <label className="dbx-check"><input type="checkbox" checked={!!e.prod} onChange={(x) => set({ prod: x.target.checked || undefined })} /><span>Production</span><Tip text="Every change — a statement or command that writes, a grid save, a key or document edited, a request that isn't a read — asks first, each time." /></label>
+            {!isWebRuntime() && <label className="dbx-check"><input type="checkbox" checked={!!e.prod} onChange={(x) => set({ prod: x.target.checked || undefined })} /><span>Production</span><Tip text="Every change — a statement or command that writes, a grid save, a key or document edited, a request that isn't a read — asks first, each time." /></label>}
             <label className="dbx-check"><input type="checkbox" checked={!!e.readOnly} onChange={(x) => set({ readOnly: x.target.checked || undefined })} /><span>Read only</span><Tip text={e.driver === "redis" ? "Only commands that read run: SET, DEL, an edit in the Browser… are refused." : e.driver === "elasticsearch" ? "Only requests that read are sent: GET, HEAD, and POST to _search, _count and the like." : s3 ? "Only what reads runs: listing and downloading. Uploads, deletes, copies and metadata or tag changes are refused." : "Only what reads runs: an INSERT, UPDATE, DDL or a grid save is refused."} /></label>
-            <label className="f"><span className="vault-lbl">Time limit (seconds)<Tip text="A statement, command or request still running after this is stopped. A SQL query tab's session then closes, so an open transaction rolls back. Empty: no limit." /></span><input className="input mono" inputMode="numeric" value={e.timeoutSec ?? ""} placeholder="no limit" onChange={(x) => set({ timeoutSec: Number(x.target.value.replace(/\D/g, "")) || undefined })} /></label>
+            {!isWebRuntime() && <label className="f"><span className="vault-lbl">Time limit (seconds)<Tip text="A statement, command or request still running after this is stopped. A SQL query tab's session then closes, so an open transaction rolls back. Empty: no limit." /></span><input className="input mono" inputMode="numeric" value={e.timeoutSec ?? ""} placeholder="no limit" onChange={(x) => set({ timeoutSec: Number(x.target.value.replace(/\D/g, "")) || undefined })} /></label>}
           </div>
           {opts("advanced")}
           <label className="f"><span className="vault-lbl">All parameters<Tip text="Everything the other pages set, as name=value pairs joined by & — add any other parameter the driver takes." /></span><input className="input mono" value={e.params ?? ""} spellCheck={false} onChange={(x) => set({ params: x.target.value || undefined })}
