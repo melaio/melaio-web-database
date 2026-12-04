@@ -8,8 +8,11 @@ Melaio Web DB is the self-hosted web UI and API behind Melaio's Database tool:
 browse, query, edit and move data across eight database engines, for a whole
 team, with roles and an audit log. Kafka, NATS and RabbitMQ come with it.
 
-One Go binary in one Docker image, serving the API and the web UI on the same
-origin. Free software under [AGPL-3.0-only](LICENSE).
+![The Database screen: a table's rows open, with a column's menu on "Copy 4 values of order_id"](docs/screenshot.jpg)
+
+![The Redis browser: keys with their type and TTL, and one key's fields](docs/redis.jpg)
+
+![The Kafka consumer groups: a group's lag and its committed offsets](docs/kafka.jpg)
 
 [Features](#features) · [Quick start](#quick-start) · [Configuration](#configuration) · [Contributing](#contributing) · [License](#license)
 

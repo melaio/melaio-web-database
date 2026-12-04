@@ -1,0 +1,186 @@
+# Demo databases for screenshots of the Database screen.
+#
+#   docker compose -f demo/docker-compose.yml up -d
+#   docker compose -f demo/docker-compose.yml down      # keep the data
+#   docker compose -f demo/docker-compose.yml down -v   # wipe it, then up reseeds
+#
+# The services join the web app's Docker network (melaio-db_default), so the
+# connections seeded in the app reach them by service name.
+name: melaio-demo
+
+services:
+  demo-postgres:
+    image: postgres:17
+    container_name: demo-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+      POSTGRES_DB: shop
+    ports: ["55440:5432"]
+    volumes:
+      - demo-pg:/var/lib/postgresql/data
+      - ./seed/postgres:/docker-entrypoint-initdb.d:ro
+    networks: [app]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo -d shop"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  demo-mysql:
+    image: mysql:8
+    container_name: demo-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: crm
+      MYSQL_USER: demo
+      MYSQL_PASSWORD: demo
+    ports: ["33306:3306"]
+    volumes:
+      - demo-mysql:/var/lib/mysql
+      - ./seed/mysql:/docker-entrypoint-initdb.d:ro
+    networks: [app]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -uroot -proot --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  demo-mongo:
+    image: mongo:7
+    container_name: demo-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: demo
+      MONGO_INITDB_ROOT_PASSWORD: demo
+      MONGO_INITDB_DATABASE: catalog
+    ports: ["27018:27017"]
+    volumes:
+      - demo-mongo:/data/db
+      - ./seed/mongo:/docker-entrypoint-initdb.d:ro
+    networks: [app]
+
+  demo-redis:
+    image: redis:7-alpine
+    container_name: demo-redis
+    restart: unless-stopped
+    ports: ["6380:6379"]
+    volumes:
+      - demo-redis:/data
+    networks: [app]
+
+  demo-redis-seed:
+    image: redis:7-alpine
+    container_name: demo-redis-seed
+    depends_on: [demo-redis]
+    restart: "no"
+    entrypoint:
+      - sh
+      - -c
+      - |
+        until redis-cli -h demo-redis ping >/dev/null 2>&1; do sleep 1; done
+        redis-cli -h demo-redis set 'cache:homepage' '<h1>Shop</h1>' EX 3600
+        redis-cli -h demo-redis set 'cache:featured-products' 'KB-001,MN-004,CH-006' EX 600
+        redis-cli -h demo-redis hset 'session:1' user 'linh@example.com' role 'admin'
+        redis-cli -h demo-redis hset 'session:2' user 'minh@example.com' role 'viewer'
+        redis-cli -h demo-redis lpush 'queue:emails' 'welcome@linh' 'receipt@minh' 'digest@an'
+        redis-cli -h demo-redis sadd 'stats:countries' VN US IT JP
+        redis-cli -h demo-redis zadd 'leaderboard' 42 linh 31 minh 27 an 19 emma
+        redis-cli -h demo-redis set 'lock:import' 1 EX 30 NX
+    networks: [app]
+
+  demo-seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    container_name: demo-seaweedfs
+    restart: unless-stopped
+    command: server -s3 -s3.port=8333 -dir=/data
+    ports: ["8334:8333", "9334:9333", "8889:8888"]
+    volumes:
+      - demo-seaweedfs:/data
+    networks: [app]
+
+  demo-seaweedfs-seed:
+    image: chrislusf/seaweedfs:latest
+    container_name: demo-seaweedfs-seed
+    depends_on: [demo-seaweedfs]
+    restart: "no"
+    entrypoint:
+      - sh
+      - -c
+      - |
+        until curl -fsS -o /dev/null http://demo-seaweedfs:8888/; do sleep 2; done
+        echo 's3.configure -user=demo -actions=Admin -access_key=demo -secret_key=demodemo -apply' | weed shell -master=demo-seaweedfs:9333 >/dev/null
+        echo 's3.bucket.create -name assets -owner demo' | weed shell -master=demo-seaweedfs:9333 >/dev/null
+        curl -fsS -X PUT --data-binary @/seed/welcome.json http://demo-seaweedfs:8888/buckets/assets/welcome.json >/dev/null
+        curl -fsS -X PUT --data-binary @/seed/products.json http://demo-seaweedfs:8888/buckets/assets/products.json >/dev/null
+    volumes:
+      - ./seed/seaweedfs:/seed:ro
+    networks: [app]
+
+  demo-kafka:
+    image: apache/kafka:3.7.0
+    container_name: demo-kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://demo-kafka:9092"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@demo-kafka:9093"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - demo-kafka:/var/lib/kafka/data
+    networks: [app]
+
+  demo-kafka-seed:
+    image: apache/kafka:3.7.0
+    container_name: demo-kafka-seed
+    depends_on: [demo-kafka]
+    restart: "no"
+    entrypoint:
+      - sh
+      - -c
+      - |
+        until /opt/kafka/bin/kafka-topics.sh --bootstrap-server demo-kafka:9092 --list >/dev/null 2>&1; do sleep 2; done
+        for t in orders payments notifications; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server demo-kafka:9092 --create --if-not-exists --topic "$t" --partitions 3 --replication-factor 1 >/dev/null
+        done
+        printf '%s\n' \
+          '{"order":1001,"customer":"linh@example.com","total":12400}' \
+          '{"order":1002,"customer":"minh@example.com","total":8900}' \
+          '{"order":1003,"customer":"an@example.com","total":51900}' \
+          '{"order":1004,"customer":"huy@example.com","total":32900}' \
+          '{"order":1005,"customer":"mai@example.com","total":24900}' \
+          | /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server demo-kafka:9092 --topic orders >/dev/null
+        printf '%s\n' \
+          '{"payment":9001,"order":1001,"status":"captured"}' \
+          '{"payment":9002,"order":1002,"status":"captured"}' \
+          '{"payment":9003,"order":1003,"status":"refunded"}' \
+          | /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server demo-kafka:9092 --topic payments >/dev/null
+        printf '%s\n' \
+          '{"to":"linh@example.com","kind":"receipt"}' \
+          '{"to":"minh@example.com","kind":"shipping"}' \
+          | /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server demo-kafka:9092 --topic notifications >/dev/null
+        /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server demo-kafka:9092 --topic orders --group demo-analytics --from-beginning --max-messages 3 >/dev/null 2>&1
+    networks: [app]
+
+volumes:
+  demo-pg:
+  demo-mysql:
+  demo-mongo:
+  demo-redis:
+  demo-seaweedfs:
+  demo-kafka:
+
+networks:
+  app:
+    name: melaio-db_default
+    external: true

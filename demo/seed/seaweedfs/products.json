@@ -1,0 +1,6 @@
+[
+  {"sku": "KB-001", "name": "Mechanical keyboard", "price_cents": 8900},
+  {"sku": "MN-004", "name": "34-inch ultrawide", "price_cents": 51900},
+  {"sku": "CH-006", "name": "Ergonomic chair", "price_cents": 32900},
+  {"sku": "SS-012", "name": "Portable SSD 1 TB", "price_cents": 10900}
+]
