@@ -95,7 +95,7 @@ export function RoleForm({ role, connections, templates, saving, listDatabases, 
   }
 
   function updateGrant(index: number, patch: Partial<GrantDraft>) {
-    setGrants(grants.map((g, i) => (i === index ? { ...g, ...patch } : g)));
+    setGrants((prev) => prev.map((g, i) => (i === index ? { ...g, ...patch } : g)));
   }
 
   function clearDatabases(index: number) {
@@ -125,16 +125,20 @@ export function RoleForm({ role, connections, templates, saving, listDatabases, 
   }
 
   function setDatabase(index: number, name: string, on: boolean) {
-    const g = grants[index];
-    const names = namedDatabases(g.databases).filter((d) => d !== name);
-    if (on) names.push(name);
-    updateGrant(index, { databases: names.join(", ") });
+    setGrants((prev) => prev.map((g, i) => {
+      if (i !== index) return g;
+      const names = namedDatabases(g.databases).filter((d) => d !== name);
+      if (on) names.push(name);
+      return { ...g, databases: names.join(", ") };
+    }));
   }
 
   function toggleFunction(index: number, fn: string, on: boolean) {
-    const g = grants[index];
-    const functions = on ? [...g.functions, fn] : g.functions.filter((f) => f !== fn);
-    updateGrant(index, { functions });
+    setGrants((prev) => prev.map((g, i) => {
+      if (i !== index) return g;
+      const functions = on ? [...g.functions, fn] : g.functions.filter((f) => f !== fn);
+      return { ...g, functions };
+    }));
   }
 
   /** Whether a grant already names the connection: its box is ticked. */
@@ -142,13 +146,14 @@ export function RoleForm({ role, connections, templates, saving, listDatabases, 
 
   /** Ticks a connection: it gets a grant of its own, starting with browse alone. */
   function toggleConnection(connectionId: string, on: boolean) {
-    if (!on) {
-      setGrants(grants.filter((g) => g.connection !== connectionId));
-      return;
-    }
-    if (grants.some((g) => g.connection === connectionId)) return;
-    const conn = connections.find((c) => c.id === connectionId);
-    setGrants([...grants, { connection: connectionId, databases: "*", functions: ["browse"], profile: conn?.profiles?.[0]?.name ?? "" }]);
+    // Functional updates: ticking two connections in one React batch must not
+    // let the second write overwrite the grant the first one added.
+    setGrants((prev) => {
+      if (!on) return prev.filter((g) => g.connection !== connectionId);
+      if (prev.some((g) => g.connection === connectionId)) return prev;
+      const conn = connections.find((c) => c.id === connectionId);
+      return [...prev, { connection: connectionId, databases: "*", functions: ["browse"], profile: conn?.profiles?.[0]?.name ?? "" }];
+    });
   }
 
   // A template fills every grant, or the first one; a broker keeps the functions it can use.
@@ -158,7 +163,7 @@ export function RoleForm({ role, connections, templates, saving, listDatabases, 
       setGrants([{ ...g, functions: templateFunctions(g, template.functions, connections) }]);
       return;
     }
-    setGrants(grants.map((g) => ({ ...g, functions: templateFunctions(g, template.functions, connections) })));
+    setGrants((prev) => prev.map((g) => ({ ...g, functions: templateFunctions(g, template.functions, connections) })));
   }
 
   function submit(e: FormEvent) {
