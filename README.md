@@ -10,7 +10,11 @@ team, with roles and an audit log. Kafka, NATS and RabbitMQ come with it.
 
 ![The Database screen: a table's rows open, with a column's menu on "Copy 4 values of order_id"](docs/screenshot.jpg)
 
+![The MongoDB documents view: a collection's documents with their fields and nested arrays](docs/mongodb.jpg)
+
 ![The Redis browser: keys with their type and TTL, and one key's fields](docs/redis.jpg)
+
+![The S3 browser: a bucket's objects and one object's details with a presigned link](docs/s3.jpg)
 
 ![The Kafka consumer groups: a group's lag and its committed offsets](docs/kafka.jpg)
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -89,6 +90,10 @@ SELECT name FROM users ORDER BY id`, 2)
 	page, err := db.Rows(ctx, RowsReq{Schema: "main", Table: "users", Order: "name", Desc: true, Limit: 2})
 	if err != nil || len(page.Rows) != 2 || !page.More || page.Rows[0][1] != "cy" {
 		t.Errorf("rows: %+v %v", page, err)
+	}
+	multi, err := db.Rows(ctx, RowsReq{Schema: "main", Table: "users", Sorts: []Sort{{Col: "note"}, {Col: "name", Desc: true}}, Limit: 2})
+	if err != nil || len(multi.Rows) != 2 || multi.Rows[0][1] != "cy" || multi.Rows[1][1] != "bob" || !strings.Contains(multi.Statement, `ORDER BY "note", "name" DESC`) {
+		t.Errorf("multi-sort: %+v %v", multi, err)
 	}
 	if n, err := db.Count(ctx, RowsReq{Schema: "main", Table: "users", Where: "name <> 'bob';"}); err != nil || n != 2 {
 		t.Errorf("count: %d %v", n, err)

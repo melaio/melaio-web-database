@@ -113,12 +113,7 @@ func (d *DB) sqlExport(ctx context.Context, q ExportReq, w io.Writer, progress f
 		}
 	} else {
 		st = "SELECT * FROM " + d.qualified(q.Schema, q.Table) + filter(q.Where)
-		if q.Order != "" {
-			st += "\nORDER BY " + d.Quote(q.Order)
-			if q.Desc {
-				st += " DESC"
-			}
-		}
+		st += d.orderBy(sortsOf(q.Order, q.Desc, q.Sorts))
 		if into == "" {
 			into = d.qualified(q.Schema, q.Table)
 		}
@@ -216,12 +211,8 @@ func (d *DB) mgExport(ctx context.Context, q ExportReq, w io.Writer, progress fu
 		return ExportRes{}, err
 	}
 	c := kv("find", q.Table, "filter", f)
-	if q.Order != "" {
-		dir := 1
-		if q.Desc {
-			dir = -1
-		}
-		c = append(c, bson.E{Key: "sort", Value: kv(q.Order, dir)})
+	if sorts := sortsOf(q.Order, q.Desc, q.Sorts); len(sorts) > 0 {
+		c = append(c, bson.E{Key: "sort", Value: sortDoc(sorts)})
 	}
 	cur, err := d.mongo.Database(q.Schema).RunCommandCursor(ctx, c)
 	if err != nil {

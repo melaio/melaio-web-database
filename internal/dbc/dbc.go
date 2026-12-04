@@ -143,15 +143,23 @@ type TableInfo struct {
 	DDL         string       `json:"ddl"`
 }
 
+// Sort is one column the rows are ordered by.
+type Sort struct {
+	Col  string `json:"col"`
+	Desc bool   `json:"desc,omitempty"`
+}
+
 // RowsReq is a page of a table's rows. Where is a filter as typed (SQL);
-// Order a column to sort by.
+// Sorts are the columns to sort by, in order (Order/Desc: one column, the
+// older form).
 type RowsReq struct {
 	Database string `json:"database,omitempty"` // PostgreSQL: another database on the server ("" = the connection's)
 	Schema string `json:"schema"`
 	Table  string `json:"table"`
 	Where  string `json:"where,omitempty"`
-	Order  string `json:"order,omitempty"`
+	Order  string `json:"order,omitempty"` // the older single-column form: use Sorts
 	Desc   bool   `json:"desc,omitempty"`
+	Sorts  []Sort `json:"sorts,omitempty"`
 	Offset int    `json:"offset"`
 	Limit  int    `json:"limit"`
 	Docs   bool   `json:"docs,omitempty"` // MongoDB: each document whole, as one cell (the Documents view)
@@ -1025,6 +1033,33 @@ func filter(w string) string {
 	return "\nWHERE " + w + "\n"
 }
 
+// sortsOf is the columns to sort by: Sorts when given, else the older
+// single-column Order/Desc.
+func sortsOf(order string, desc bool, sorts []Sort) []Sort {
+	if len(sorts) > 0 {
+		return sorts
+	}
+	if order != "" {
+		return []Sort{{Col: order, Desc: desc}}
+	}
+	return nil
+}
+
+// orderBy is the ORDER BY clause for sorts ("" when none), every column quoted.
+func (d *DB) orderBy(sorts []Sort) string {
+	if len(sorts) == 0 {
+		return ""
+	}
+	parts := make([]string, len(sorts))
+	for i, s := range sorts {
+		parts[i] = d.Quote(s.Col)
+		if s.Desc {
+			parts[i] += " DESC"
+		}
+	}
+	return "\nORDER BY " + strings.Join(parts, ", ")
+}
+
 // Rows reads a page of a table's rows (one more is asked for, to know there are more).
 func (d *DB) Rows(ctx context.Context, q RowsReq) (Result, error) {
 	if d.mongo != nil {
@@ -1036,12 +1071,7 @@ func (d *DB) Rows(ctx context.Context, q RowsReq) (Result, error) {
 	}
 	limit = min(limit, MaxRows)
 	s := "SELECT * FROM " + d.qualified(q.Schema, q.Table) + filter(q.Where)
-	if q.Order != "" {
-		s += "\nORDER BY " + d.Quote(q.Order)
-		if q.Desc {
-			s += " DESC"
-		}
-	}
+	s += d.orderBy(sortsOf(q.Order, q.Desc, q.Sorts))
 	s += fmt.Sprintf("\nLIMIT %d OFFSET %d", limit+1, max(q.Offset, 0))
 	start := time.Now()
 	rows, err := d.sql.QueryContext(ctx, s)

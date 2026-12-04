@@ -1,6 +1,6 @@
 // Message brokers in the Database tool — like Kafka UI / Offset Explorer:
 // broker connections (admin-managed, like database connections) are shown in
-// the Database sidebar under the databases; each one opens as a Database tab —
+// the Database sidebar beside the databases; each one opens as a Database tab —
 // Kafka's topics (partitions, configs, create, add partitions, empty, delete)
 // and its brokers, NATS's and RabbitMQ's own pages.
 import "../styles/db.css";
@@ -16,7 +16,7 @@ import type { BrokerDriver, BrokerNode, KafkaTopic, KafkaTopicConfig, KafkaTopic
 import { useApp } from "../store/shell";
 import { copyText, useVault } from "../store/conns";
 import { useDB, type DBTab } from "../store/db";
-import { BROKERS, asDriver, brokerConns, brokerOf, driverOfEntry, useBrokers, type BrokerPage } from "../store/brokers";
+import { BROKERS, asDriver, brokerOf, driverOfEntry, useBrokers, type BrokerPage } from "../store/brokers";
 import { DeleteButton, Dialog, ErrLine, SecretInput } from "./ssh/parts";
 import { Groups, Live, Messages, Publish, openTopic } from "./BrokersKafkaUI";
 import { NatsWorkspace } from "./BrokersNatsUI";
@@ -25,10 +25,8 @@ import { RabbitWorkspace } from "./BrokersRabbitUI";
 const fmtN = (n: number) => (n < 0 ? "—" : n.toLocaleString());
 const fail = (e: unknown) => useApp.getState().fail(e);
 const done = (msg: string) => useApp.getState().notify(msg);
-const newConn = (): Partial<VaultEntry> => ({ kind: "broker" });
-
 /** Disconnects a broker and closes its tab (left open, the tab would connect again). */
-const closeBroker = (id: string) => {
+export const closeBroker = (id: string) => {
   const D = useDB.getState(), t = D.tabs.find((x) => x.kind === "broker" && x.conn === id);
   if (t) D.closeTab(t.id);
   void useBrokers.getState().disconnect(id);
@@ -63,50 +61,8 @@ export function BrokerEditorHost() {
   return editing ? <ConnEditor draft={editing} onClose={() => useBrokers.getState().edit(undefined)} /> : null;
 }
 
-const BrokerBadge = ({ d }: { d?: BrokerDriver }) => <span className={"bk-drv d-" + brokerOf(d).v} title={brokerOf(d).label}>{brokerOf(d).label[0]}</span>;
-
-/** The Database sidebar's message brokers, under the databases: a click opens the connection's tab. */
-export function BrokerList({ here }: { here?: string }) {
-  const conns = brokerConns(useVault((v) => v.list));
-  const states = useBrokers((b) => b.conns);
-  const open = useDB((d) => d.expanded["brokers"] !== false);
-  if (!conns.length) return null;
-  const menu = (e: VaultEntry, x: number, y: number) => {
-    const on = states[e.id]?.status === "open";
-    openMenu(x, y, [
-      on
-        ? { label: "Disconnect", icon: "plug", run: () => closeBroker(e.id) }
-        : { label: "Connect", icon: "plug", run: () => useDB.getState().openBroker(e.id) },
-      "-",
-      { label: "Edit connection…", icon: "edit", run: () => useBrokers.getState().edit({ ...e }) },
-      { label: "Duplicate…", icon: "copy", run: () => useBrokers.getState().edit({ ...e, id: undefined, name: e.name + " copy", hasPassword: false }) },
-    ]);
-  };
-  return (
-    <div className="dbx-scripts">
-      <div className="dbx-node folder" title="Message broker connections — Kafka, NATS, RabbitMQ" onClick={() => useDB.getState().toggle("brokers", !open)}>
-        <Icon name={open ? "chevD" : "chevR"} size={10} /><Icon name="send" size={12} /><span className="grow">Message brokers</span><span className="dbx-n">{conns.length}</span>
-        <button className="btn ghost xs icon dbx-more" title="New broker connection" onClick={(x) => { x.stopPropagation(); useBrokers.getState().edit(newConn()); }}><Icon name="plus" size={12} /></button>
-      </div>
-      {open && <>
-        {conns.map((e) => {
-          const st = states[e.id];
-          return (
-            <div key={e.id} className={"dbx-node conn" + (here === e.id ? " here" : "")} title={`${brokerOf(driverOfEntry(e)).label} · ${e.host || "localhost"}`}
-              onClick={() => useDB.getState().openBroker(e.id)} onContextMenu={(x) => { x.preventDefault(); menu(e, x.clientX, x.clientY); }}>
-              <BrokerBadge d={driverOfEntry(e)} />
-              <span className="grow ellipsis">{e.name}</span>
-              {st?.status === "connecting" && <span className="spinner" />}
-              {st?.status === "open" && <span className="dbx-dot" title="Connected" />}
-              {st?.status === "error" && <span className="bk-warn" title={st.error}><Icon name="alert" size={11} /></span>}
-              <button className="btn ghost xs icon dbx-more" title="More" onClick={(x) => { x.stopPropagation(); menu(e, x.clientX, x.clientY); }}><Icon name="more" size={12} /></button>
-            </div>
-          );
-        })}
-      </>}
-    </div>
-  );
-}
+/** A broker's badge: its engine's letter on the engine's color (bk-drv in brokers.css), where a database shows its engine's glyph. */
+export const BrokerBadge = ({ d }: { d?: BrokerDriver }) => <span className={"bk-drv d-" + brokerOf(d).v} title={brokerOf(d).label}>{brokerOf(d).label[0]}</span>;
 
 // ---------------------------------------------------------------- the connection editor
 

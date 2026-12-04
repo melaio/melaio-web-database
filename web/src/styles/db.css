@@ -72,7 +72,7 @@
 /* tabs */
 .dbx-tabs { display: flex; align-items: center; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--border); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; flex: none; background: var(--bg-panel); }
 .dbx-tabs::-webkit-scrollbar { display: none; }
-.dbx-tab { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 5px 8px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; color: var(--fg-2); font-size: var(--fs-sm); cursor: pointer; white-space: nowrap; margin-bottom: -1px; }
+.dbx-tab { display: inline-flex; flex: none; align-items: center; gap: 6px; max-width: 260px; padding: 5px 8px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; color: var(--fg-2); font-size: var(--fs-sm); cursor: pointer; white-space: nowrap; margin-bottom: -1px; }
 .dbx-tab:hover { background: var(--bg-hover); color: var(--fg); }
 .dbx-tab.on { background: var(--bg-main); border-color: var(--border); color: var(--fg); font-weight: 600; box-shadow: inset 0 2px 0 var(--brand); }
 .dbx-tab.on > svg { color: var(--brand); }

@@ -30,7 +30,7 @@ import { useHotkey, useShown } from "../lib/hotkeys";
 import { findRanges, highlights, Highlight } from "../lib/search";
 import { isWebRuntime, timeAgo } from "../lib/util";
 import { setConnFolder } from "../lib/conn-folders";
-import type { DBColumn, DBColumnDraft, DBDriver, DBEdit, DBExportFormat, DBExportReq, DBResult, DBSchemaDiff, DBSchemaObject, DBSearchRes, DBSyncReq, DBSyncSide, DBTableDiff, DBTableDraft, DBRowsReq, DBSchema, DBStmt, DBTableInfo, DBValue, VaultEntry } from "../lib/types";
+import type { DBColumn, DBColumnDraft, DBDriver, DBEdit, DBExportFormat, DBExportReq, DBResult, DBSchemaDiff, DBSchemaObject, DBSearchRes, DBSort, DBSyncReq, DBSyncSide, DBTableDiff, DBTableDraft, DBRowsReq, DBSchema, DBStmt, DBTableInfo, DBValue, VaultEntry } from "../lib/types";
 import { PaneCtx, useApp, usePanes } from "../store/shell";
 import { byKind, copyText, hostLabel, useVault } from "../store/conns";
 import { DB_GRID_DEFAULT, browses, connLabel, connURI, dbConns, dbGridConfig, defaultDatabase, driverOf, parseConnString, sideOf, treeKey, useDB, type Side, type AggStage, type ColRule, type ConnState, type DBGridConfig, type DBDraft, type DBRun, type DBScript, type DBTab, type DBView, type ESPage } from "../store/db";
@@ -40,8 +40,8 @@ import { DeleteButton, Dialog, ErrLine, SecretInput } from "./ssh/parts";
 import { RedisNav, RedisWorkspace, redisViews } from "./Redis";
 import { ESNav, ESWorkspace } from "./Elastic";
 import { S3Nav, S3Workspace } from "./S3";
-import { BrokerEditorHost, BrokerHost, BrokerList } from "./BrokersUI";
-import { brokerConns, useBrokers } from "../store/brokers";
+import { BrokerBadge, BrokerEditorHost, BrokerHost, closeBroker } from "./BrokersUI";
+import { brokerOf, driverOfEntry, useBrokers } from "../store/brokers";
 
 const BINARY = /bytea|blob|binary/i;
 const NUMERIC = /int|numeric|decimal|float|double|real|serial|money/i;
@@ -391,7 +391,9 @@ const DB_LEVEL = ["mysql", "clickhouse", "mongodb"];
 
 function DBSide() {
   const all = useVault((v) => v.list);
-  const conns = dbConns(all), hasBrokers = brokerConns(all).length > 0;
+  // Databases and message brokers in one list: a broker is dragged, folded and opened like any connection.
+  const conns = all.filter((e) => e.kind === "db" || e.kind === "broker");
+  const brokers = useBrokers((b) => b.conns);
   const D = useDB();
   const me = useServerMe();
   const [q, setQ] = useState("");
@@ -439,7 +441,7 @@ function DBSide() {
     ]);
   };
   /** Engines whose server makes a database with CREATE DATABASE (MongoDB makes one on first write, SQLite is a file). */
-  const canCreateDb = (e: VaultEntry) => !e.readOnly && ["postgres", "mysql", "clickhouse"].includes(driverOf(e.driver).v);
+  const canCreateDb = (e: VaultEntry) => e.kind !== "broker" && !e.readOnly && ["postgres", "mysql", "clickhouse"].includes(driverOf(e.driver).v);
   /** Asks for a name, then opens a query tab with CREATE DATABASE filled in; nothing runs until it is run there. */
   const newDatabase = async (e: VaultEntry, x: number, y: number) => {
     const name = (await askText(x, y, `New database on ${e.name}`, "my_database"))?.trim();
@@ -453,6 +455,21 @@ function DBSide() {
       : e.driver === "s3" ? { id: "", conn: e.id, kind: "s3", title: e.name }
         : { id: "", conn: e.id, kind: "overview", database: e.database, title: e.name };
   const connMenu = (e: VaultEntry, x: number, y: number) => {
+    if (e.kind === "broker") {
+      // A broker connects by opening its tab.
+      const on = brokers[e.id]?.status === "open";
+      openMenu(x, y, [
+        on ? { label: "Disconnect", icon: "plug", run: () => closeBroker(e.id) } : { label: "Connect", icon: "plug", run: () => D.openBroker(e.id) },
+        "-",
+        { label: "Open in a Mini Window", icon: "maximize", title: "This connection alone, in a small window of its own, always on top", run: () => openMiniItem("db", `Database · ${e.name}`, { kind: "db" }, { kind: "db", tab: miniConnTab(e) }, { x: window.screenX + x, y: window.screenY + y }) },
+        ...(me?.isAdmin ? ([
+          "-",
+          { label: "Edit connection…", icon: "edit", run: () => useBrokers.getState().edit({ ...e }) },
+          { label: "Duplicate…", icon: "copy", run: () => useBrokers.getState().edit({ ...e, id: undefined, name: e.name + " copy", hasPassword: false }) },
+        ] as MenuEntry[]) : []),
+      ]);
+      return;
+    }
     const on = D.conns[e.id]?.status === "open";
     openMenu(x, y, [
       on ? { label: "Disconnect", icon: "plug", run: () => void D.disconnect(e.id) } : { label: "Connect", icon: "plug", run: () => void open(e) },
@@ -520,7 +537,10 @@ function DBSide() {
     for (const e of conns.filter((c) => c.folder && inFolder(c.folder, f))) await moveTo(e, p);
   };
   const folderMenu = (f: string, x: number, y: number) => openMenu(x, y, [
-    ...(me?.isAdmin ? [{ label: "New connection here…", icon: "plus", run: () => D.edit({ ...newConn(), folder: f }) }] : []),
+    ...(me?.isAdmin ? [
+      { label: "New connection here…", icon: "plus", run: () => D.edit({ ...newConn(), folder: f }) },
+      { label: "New broker here…", icon: "send", title: "Kafka, NATS or RabbitMQ", run: () => useBrokers.getState().edit({ kind: "broker", folder: f }) },
+    ] : []),
     { label: "New subfolder…", icon: "folder", title: "A folder inside this one", run: () => void newFolder(x, y, f) },
     { label: "Rename…", icon: "edit", run: () => void renameFolder(f, x, y) },
     "-",
@@ -556,7 +576,43 @@ function DBSide() {
       if (e) void moveTo(e, f);
     },
   });
+  /** A broker connection in the tree: the same row as a database's — dragged onto a folder, clicked to open its tab. */
+  const brokerNode = (e: VaultEntry) => {
+    const st = brokers[e.id];
+    return (
+      <div key={e.id} className={"dbx-node conn" + (here === e.id ? " here" : "")} draggable
+        title={`${brokerOf(driverOfEntry(e)).label} · ${D.config.hideAddr ? e.name : e.host || "localhost"} · drag it onto a folder`}
+        onDragStart={(x) => { x.dataTransfer.setData("text/x-db-conn", e.id); x.dataTransfer.effectAllowed = "move"; }} onDragEnd={() => setOver(undefined)}
+        onClick={() => D.openBroker(e.id)} onContextMenu={(x) => { x.preventDefault(); connMenu(e, x.clientX, x.clientY); }}>
+        <Icon name="chevR" size={10} />
+        <BrokerBadge d={driverOfEntry(e)} />
+        <span className="grow ellipsis">{e.name}</span>
+        {st?.status === "connecting" && <span className="spinner" title="Connecting…" />}
+        {st?.status === "open" && (
+          <>
+            <span className="dbx-dot st" />
+            <span className="dbx-cta off" onClick={(x) => x.stopPropagation()}>
+              <button title={`${brokerOf(driverOfEntry(e)).label} ${st.info.version ?? ""}`.trim()} onClick={() => closeBroker(e.id)}>Disconnect</button>
+            </span>
+          </>
+        )}
+        {st?.status === "error" && (
+          <span className="dbx-cta err" onClick={(x) => x.stopPropagation()}>
+            <button title={st.error} onClick={() => D.openBroker(e.id)}><Icon name="alert" size={11} />Retry</button>
+          </span>
+        )}
+        {!st && (
+          <span className="dbx-cta" onClick={(x) => x.stopPropagation()}>
+            <button title="Connect, then open its tab" onClick={() => D.openBroker(e.id)}>Connect</button>
+          </span>
+        )}
+        <button className="btn ghost xs icon dbx-more" title="More" onClick={(x) => { x.stopPropagation(); connMenu(e, x.clientX, x.clientY); }}><Icon name="more" size={12} /></button>
+      </div>
+    );
+  };
+
   const node = (e: VaultEntry) => {
+    if (e.kind === "broker") return brokerNode(e);
     const st = D.conns[e.id], tree = D.trees[treeKey(e.id)], dbs = D.dbs[e.id];
     const exp = st?.status === "open" && (!!D.expanded[e.id] || !!needle);
     // The databases picked for this connection (none picked: all of them show).
@@ -615,15 +671,20 @@ function DBSide() {
           if (list.length === 1) { void newDatabase(list[0], r.left, r.bottom + 4); return; }
           openMenu(r.left, r.bottom + 4, list.map((e) => ({ label: e.name, icon: "database", run: () => void newDatabase(e, r.left, r.bottom + 4) })));
         }}><Icon name="database" size={13} /></button>
-        {me?.isAdmin && <button className="btn ghost xs icon" title="New connection — pick the database, then its details" onClick={() => D.edit(newConn())}><Icon name="plus" size={13} /></button>}
+        {me?.isAdmin && <button className="btn ghost xs icon" title="New connection — a database or a message broker" onClick={(x) => {
+          const r = x.currentTarget.getBoundingClientRect();
+          openMenu(r.left, r.bottom + 4, [
+            { label: "Database connection…", icon: "database", title: "Pick the database, then its details", run: () => D.edit(newConn()) },
+            { label: "Message broker…", icon: "send", title: "Kafka, NATS or RabbitMQ", run: () => useBrokers.getState().edit({ kind: "broker" }) },
+          ]);
+        }}><Icon name="plus" size={13} /></button>}
       </div>
       {conns.length > 0 && <div className="dbx-filter"><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter tables…" /></div>}
       <div className={"dbx-tree" + (over === "" ? " drop" : "")} {...dropOn("")}>
         {folders.filter((f) => !folderParent(f)).map(folderNode)}
         {conns.filter((e) => !e.folder).map(node)}
-        {!conns.length && !hasBrokers && <div className="sshw-none" style={{ padding: 14 }}>{me?.isAdmin ? "No connections yet — add one with +." : "No connections yet — an admin adds them."}</div>}
-        <BrokerList here={here} />
-        <Scripts conns={conns} />
+        {!conns.length && <div className="sshw-none" style={{ padding: 14 }}>{me?.isAdmin ? "No connections yet — add one with +." : "No connections yet — an admin adds them."}</div>}
+        <Scripts conns={dbConns(all)} />
       </div>
       {picking && <DbPicker conn={picking.e} all={dbNames(picking.e) ?? []} x={picking.x} y={picking.y} onClose={() => setPicking(undefined)} />}
     </>
@@ -1261,6 +1322,19 @@ function DBTabs({ side, active: paneActive, onDrag }: { /** the split view's sid
   const strip = useRef<HTMLDivElement>(null);
   // The tab on screen stays in view: on coming back to the tool, and when one opens past the edge.
   useLayoutEffect(() => { strip.current?.querySelector<HTMLElement>(".dbx-tab.on, .dbx-tab.beside")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [shown, tabs.length]);
+  // A wheel over the strip scrolls it sideways: many tabs stay reachable with a plain mouse wheel too.
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      if (e.shiftKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return; // already sideways (trackpad, shift+wheel)
+      e.preventDefault();
+      el.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, []);
   const newQuery = () => {
     // It opens on this side: this side comes into focus first.
     if (shown && shown !== active) D.activate(shown);
@@ -1578,7 +1652,7 @@ function Checklist({ names, picked, onChange, extra }: { names: string[]; picked
 
 /** Table tabs, for the app session (by tab id): coming back to the Database tool shows them as they were, without reading them again. */
 const tableInfos = new Map<string, DBTableInfo>();
-type TableView = { whereText: string; where: string; order?: { col: string; desc: boolean }; offset: number; limit: number; res?: DBResult; total?: number;
+type TableView = { whereText: string; where: string; order?: DBSort[]; offset: number; limit: number; res?: DBResult; total?: number;
   edits: Record<number, Record<string, DBValue>>; deleted: number[]; added: Record<string, DBValue>[] };
 const tableViews = new Map<string, TableView>();
 
@@ -1700,6 +1774,14 @@ function useColSuggest(cols: { name: string; type: string }[], driver: DBDriver 
   return { ref: (e: HTMLInputElement | HTMLTextAreaElement | null) => { el.current = e; }, look, onKey, close, open: !!at, list };
 }
 
+/** A tab's saved sort: now a list of columns; a tab kept before that has one. */
+function tabSort(s: unknown): DBSort[] {
+  if (Array.isArray(s)) return s.filter((t): t is DBSort => !!t && typeof t.col === "string");
+  return s && typeof (s as DBSort).col === "string" ? [s as DBSort] : [];
+}
+/** Whether two sorts are the same, column by column and direction. */
+const sameSort = (a: DBSort[] | undefined, b: DBSort[]) => (a?.length ?? 0) === b.length && b.every((t, i) => a![i].col === t.col && a![i].desc === t.desc);
+
 /** head: the page switcher and the table's name, first in the bar. */
 function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; info: DBTableInfo; head?: React.ReactNode }) {
   const editable = info.kind === "table";
@@ -1709,7 +1791,9 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   // Else what the tab kept (the app opened again): the filter, sort and page size.
   const [whereText, setWhereText] = useState(saved?.whereText ?? tab.where ?? "");
   const [where, setWhere] = useState(saved?.where ?? tab.where ?? "");
-  const [order, setOrder] = useState<{ col: string; desc: boolean } | undefined>(saved ? saved.order : tab.sort);
+  const [order, setOrder] = useState<DBSort[]>(() => (saved ? saved.order ?? [] : tabSort(tab.sort)));
+  // What the rows are ordered by, as one key: the columns and their directions.
+  const orderKey = order.map((t) => t.col + (t.desc ? "-" : "+")).join(",");
   const [offset, setOffset] = useState(saved?.offset ?? 0);
   const [limit, setLimit] = useState(saved?.limit ?? tab.limit ?? 200);
   const [ver, setVer] = useState(0);
@@ -1726,9 +1810,9 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   // The applied filter, sort and page size go with the tab, so they're kept when the app opens again.
   useEffect(() => {
     const t = useDB.getState().tabs.find((x) => x.id === tab.id);
-    if (!t || ((t.where ?? "") === where && t.sort?.col === order?.col && t.sort?.desc === order?.desc && (t.limit ?? 200) === limit)) return;
-    useDB.getState().patchTab(tab.id, { where: where || undefined, sort: order, limit: limit === 200 ? undefined : limit });
-  }, [where, order?.col, order?.desc, limit]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!t || ((t.where ?? "") === where && sameSort(t.sort, order) && (t.limit ?? 200) === limit)) return;
+    useDB.getState().patchTab(tab.id, { where: where || undefined, sort: order.length ? order : undefined, limit: limit === 200 ? undefined : limit });
+  }, [where, orderKey, limit]); // eslint-disable-line react-hooks/exhaustive-deps
   const [sel, setSel] = useState<string[]>([]); // the rows picked: "r3" a row on the page, "n0" a new row
   const [selecting, setSelecting] = useState(false);
   const multi = selecting || sel.length > 1;
@@ -1747,7 +1831,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   const dbConfig = useDB((d) => d.config);
   const grid = useMemo(() => dbGridConfig(dbConfig), [dbConfig]);
   const wrap = useRef<HTMLDivElement>(null);
-  const req: DBRowsReq = { database: tab.database, schema: tab.schema!, table: tab.table!, where, order: order?.col, desc: order?.desc, offset, limit, docs: docs || undefined };
+  const req: DBRowsReq = { database: tab.database, schema: tab.schema!, table: tab.table!, where, sorts: order.length ? order : undefined, offset, limit, docs: docs || undefined };
   const dirty = Object.keys(edits).length + deleted.length + added.length;
   useEffect(() => {
     if (skip.current.rows) { skip.current.rows = false; return; }
@@ -1757,7 +1841,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
       .then((r) => { wrap.current?.scrollTo({ top: 0 }); setRes(r); setEdits({}); setDeleted([]); setAdded([]); setCell(undefined); setSel([]); setSelecting(false); setColSel(undefined); }, (e) => { if (!isCancelled(e)) setErr(errMsg(e)); })
       .finally(() => { if (!ac.signal.aborted) setBusy(false); });
     return () => ac.abort();
-  }, [ver, where, order?.col, order?.desc, offset, limit, docs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ver, where, orderKey, offset, limit, docs]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (skip.current.count) { skip.current.count = false; return; }
     const ac = new AbortController();
@@ -1926,13 +2010,24 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
     if (first) setCell({ r, c: first });
     wrap.current?.scrollTo({ top: 0 });
   };
-  const sortBy = (c: string, desc?: boolean) => guard(() => { setOffset(0); setOrder((o) => (desc !== undefined ? { col: c, desc } : o?.col !== c ? { col: c, desc: false } : !o.desc ? { col: c, desc: true } : undefined)); })();
+  /** Sorts by a column: a click cycles it alone (asc, desc, off); ⇧-click adds it after the columns already sorting. */
+  const sortBy = (c: string, desc?: boolean, add = false) => guard(() => {
+    setOffset(0);
+    setOrder((o) => {
+      const at = o.findIndex((t) => t.col === c);
+      if (desc !== undefined) return at < 0 ? (add ? [...o, { col: c, desc }] : [{ col: c, desc }]) : o.map((t, i) => (i === at ? { col: c, desc } : t));
+      if (at < 0) return add ? [...o, { col: c, desc: false }] : [{ col: c, desc: false }];
+      if (!o[at].desc) return o.map((t, i) => (i === at ? { col: c, desc: true } : t));
+      return o.filter((_, i) => i !== at);
+    });
+  })();
   const headMenu = (e: React.MouseEvent, c: string) => {
     e.preventDefault();
     openMenu(e.clientX, e.clientY, [
       { label: "Sort ascending", icon: "chevU", run: () => sortBy(c, false) },
       { label: "Sort descending", icon: "chevD", run: () => sortBy(c, true) },
-      ...(order ? [{ label: "Clear sort", run: () => guard(() => { setOffset(0); setOrder(undefined); })() }] : []),
+      ...(order.some((t) => t.col === c) ? [] : [{ label: "Add to the sort", icon: "plus", title: "After the columns already sorting — ⇧-clicking the header does the same", run: () => sortBy(c, false, true) }]),
+      ...(order.length ? [{ label: order.length > 1 ? "Clear the sort" : "Clear sort", run: () => guard(() => { setOffset(0); setOrder([]); })() }] : []),
       "-",
       ...(conn.driver !== "mongodb" && !BINARY.test(typeOf(c)) && !COMPLEX.test(typeOf(c)) ? [{ label: "Filter by its values…", icon: "filter", title: "The column's values with their counts — keep or leave out the ones you pick", run: () => guard(() => setValues(c))() }] : []),
       { label: "Fit the column", run: () => cw.fit(c) },
@@ -1947,9 +2042,10 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   const asQuery = () => {
     const full = qualified(conn.driver, tab.schema!, tab.table!);
     const pick = hidden.length && !docs ? shown : undefined;
+    const mongoSort = order.length ? `.sort({ ${order.map((t) => `${JSON.stringify(t.col)}: ${t.desc ? -1 : 1}`).join(", ")} })` : "";
     const sql = conn.driver === "mongodb"
-      ? `use ${tab.schema}\n${full}.find(${where || "{}"}${pick ? `, { ${pick.map((c) => `${JSON.stringify(c)}: 1`).join(", ")} }` : ""})${order ? `.sort({ ${JSON.stringify(order.col)}: ${order.desc ? -1 : 1} })` : ""}.limit(${limit})`
-      : `SELECT ${pick ? pick.map(q).join(", ") : "*"}\nFROM ${full}${where ? `\nWHERE ${where}` : ""}${order ? `\nORDER BY ${q(order.col)} ${order.desc ? "DESC" : "ASC"}` : ""}\nLIMIT ${limit};`;
+      ? `use ${tab.schema}\n${full}.find(${where || "{}"}${pick ? `, { ${pick.map((c) => `${JSON.stringify(c)}: 1`).join(", ")} }` : ""})${mongoSort}.limit(${limit})`
+      : `SELECT ${pick ? pick.map(q).join(", ") : "*"}\nFROM ${full}${where ? `\nWHERE ${where}` : ""}${order.length ? `\nORDER BY ${order.map((t) => `${q(t.col)} ${t.desc ? "DESC" : "ASC"}`).join(", ")}` : ""}\nLIMIT ${limit};`;
     useDB.getState().openQuery(tab.conn, sql, tab.table, tab.database);
   };
   const cellMenu = (e: React.MouseEvent, r: string, c: string, v: DBValue) => {
@@ -1998,12 +2094,12 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
     openMenu(b.left, b.bottom + 4, [
       ...page,
       ...exportItems((f) => `The whole table${where ? " (filtered)" : ""} as ${f}…`,
-        (fmt) => void exportRows(tab.conn, tab.table!, fmt, { database: tab.database, schema: tab.schema!, table: tab.table!, where, order: order?.col, desc: order?.desc }), conn.driver === "mongodb"),
+        (fmt) => void exportRows(tab.conn, tab.table!, fmt, { database: tab.database, schema: tab.schema!, table: tab.table!, where, sorts: order.length ? order : undefined }), conn.driver === "mongodb"),
     ]);
   };
   const colPicked = colSel ? new Set(colSel.rows) : undefined;
   const row = (r: string, value: (c: string) => DBValue | undefined, changed: (c: string) => boolean, gone: boolean) => shown.map((c) => (
-    <GridCell key={c} v={value(c)} type={typeOf(c)} changed={changed(c)} sorted={order?.col === c} picked={colSel?.c === c && !!colPicked?.has(r)} editing={cell?.r === r && cell.c === c} masked={masked(r, c)}
+    <GridCell key={c} v={value(c)} type={typeOf(c)} changed={changed(c)} sorted={order.some((t) => t.col === c)} picked={colSel?.c === c && !!colPicked?.has(r)} editing={cell?.r === r && cell.c === c} masked={masked(r, c)}
       onEdit={canEdit(c) && !gone && !multi ? () => setCell({ r, c }) : undefined} onClick={(e) => {
         if (cellDrag.current?.moved) return;
         if (multi || e.metaKey || e.ctrlKey || e.shiftKey) { pickRow(r, e); return; }
@@ -2208,10 +2304,10 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
                 ref={(el) => { if (el) el.indeterminate = sel.length > 0 && !allPicked; }}
                 onChange={(e) => { setColSel(undefined); setSel(e.target.checked ? rowKeys : []); }} />#
             </span></th>{shown.map((name) => {
-              const type = typeOf(name) || res.columns.find((x) => x.name === name)?.type || "", rule = ruled.why[name];
+              const type = typeOf(name) || res.columns.find((x) => x.name === name)?.type || "", rule = ruled.why[name], at = order.findIndex((t) => t.col === name);
               return (
-                <th key={name} className={order?.col === name ? "sorted" : undefined} onClick={() => sortBy(name)} onContextMenu={(e) => headMenu(e, name)} title={`${name} — ${type} · click to sort, right-click for more${rule && (rule.place === "first" || rule.place === "last") ? `\nPlaced ${rule.place} by the column rule “${rule.pattern}”` : ""}`}>
-                  <span className="dbx-th">{rule && (rule.place === "first" || rule.place === "last") && <span className="dbx-ruled">{rule.place === "first" ? "⇤" : "⇥"}</span>}{keyCols.includes(name) && <span className="dbx-key"><Icon name="key" size={10} /></span>}{name}<span className="dbx-type">{type}</span>{order?.col === name && <span className="dbx-sortb">{order.desc ? "DESC" : "ASC"}</span>}
+                <th key={name} className={at >= 0 ? "sorted" : undefined} onClick={(e) => sortBy(name, undefined, e.shiftKey)} onContextMenu={(e) => headMenu(e, name)} title={`${name} — ${type} · click to sort, ⇧-click adds another sort, right-click for more${rule && (rule.place === "first" || rule.place === "last") ? `\nPlaced ${rule.place} by the column rule “${rule.pattern}”` : ""}`}>
+                  <span className="dbx-th">{rule && (rule.place === "first" || rule.place === "last") && <span className="dbx-ruled">{rule.place === "first" ? "⇤" : "⇥"}</span>}{keyCols.includes(name) && <span className="dbx-key"><Icon name="key" size={10} /></span>}{name}<span className="dbx-type">{type}</span>{at >= 0 && <span className="dbx-sortb">{order.length > 1 ? `${at + 1} ` : ""}{order[at].desc ? "DESC" : "ASC"}</span>}
                     {blurred.includes(name) && <BlurEye seen={seen.cols.includes(name)} onClick={() => toggleSeen(name)} />}</span>
                   <span className="dbx-colrs" title="Drag to resize — double-click to fit" onPointerDown={cw.startResize(name)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); cw.fit(name); }} />
                 </th>
@@ -6111,7 +6207,7 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
     } catch { return undefined; } // not a plan the engine reads (MySQL's tabular EXPLAIN…)
   }, [r, plan, canPlan, driver]);
   const [mode, setMode] = useState<"grid" | "text">(plan ? "text" : "grid");
-  const [sort, setSort] = useState<{ j: number; desc: boolean }>();
+  const [sort, setSort] = useState<{ j: number; desc: boolean }[]>([]);
   const [sel, setSel] = useState<number>(); // the picked row (its index in r.rows)
   const [record, setRecord] = useState(false); // the picked row's fields beside the grid: opened with View (or a double-click), not by picking
   const [configOpen, setConfigOpen] = useState(false);
@@ -6129,16 +6225,20 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
     const n = r.columns[j].name;
     setSeen((s) => (s.cols.includes(n) ? { cols: s.cols.filter((x) => x !== n), cells: s.cells.filter((k) => !k.endsWith("\u0000" + j)) } : { ...s, cols: [...s.cols, n] }));
   };
-  useEffect(() => { setSort(undefined); setSel(undefined); setMode(isPlan(r) ? "text" : "grid"); setSeen((s) => (s.cells.length ? { ...s, cells: [] } : s)); onPick?.(undefined); }, [r, onPick]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Sorted here, on the rows loaded (Load all fetches the rest).
+  useEffect(() => { setSort([]); setSel(undefined); setMode(isPlan(r) ? "text" : "grid"); setSeen((s) => (s.cells.length ? { ...s, cells: [] } : s)); onPick?.(undefined); }, [r, onPick]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Sorted here, on the rows loaded (Load all fetches the rest): each sort column in turn until one differs.
   const order = useMemo(() => {
     const idx = r.rows.map((_, i) => i);
-    if (!sort) return idx;
-    const { j, desc } = sort, num = NUMERIC.test(r.columns[j]?.type ?? "");
+    if (!sort.length) return idx;
+    const num = sort.map((s) => NUMERIC.test(r.columns[s.j]?.type ?? ""));
     return idx.sort((a, b) => {
-      const x = r.rows[a][j], y = r.rows[b][j];
-      const c = x === y ? 0 : x === null ? -1 : y === null ? 1 : num ? Number(x) - Number(y) : String(x).localeCompare(String(y), undefined, { numeric: true });
-      return desc ? -c : c;
+      for (let k = 0; k < sort.length; k++) {
+        const { j, desc } = sort[k];
+        const x = r.rows[a][j], y = r.rows[b][j];
+        const c = x === y ? 0 : x === null ? -1 : y === null ? 1 : num[k] ? Number(x) - Number(y) : String(x).localeCompare(String(y), undefined, { numeric: true });
+        if (c) return desc ? -c : c;
+      }
+      return 0;
     });
   }, [r, sort]);
   // As text a blurred column (not viewed) shows dots: a cell can't be clicked there.
@@ -6150,13 +6250,21 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
   useEffect(() => { gwrap.current?.scrollTo({ top: 0 }); }, [r]);
   const widthReset = useMemo(() => ({ r, fontSize: grid.fontSize }), [r, grid.fontSize]);
   const cw = useColWidths(widthReset, (n, max) => { const j = +n, c = r.columns[j]; return guessWidth(c?.name ?? "", c?.type ?? "", r.rows.slice(0, 80).map((x) => cellText(x[j] ?? null)), max ?? (plan ? 1600 : 360), grid.fontSize); });
-  const sortBy = (j: number, desc?: boolean) => setSort((s) => (desc !== undefined ? { j, desc } : s?.j !== j ? { j, desc: false } : !s.desc ? { j, desc: true } : undefined));
+  /** A click cycles the column alone (asc, desc, off); ⇧-click adds it after the columns already sorting. */
+  const sortBy = (j: number, desc?: boolean, add = false) => setSort((s) => {
+    const at = s.findIndex((t) => t.j === j);
+    if (desc !== undefined) return at < 0 ? (add ? [...s, { j, desc }] : [{ j, desc }]) : s.map((t, k) => (k === at ? { j, desc } : t));
+    if (at < 0) return add ? [...s, { j, desc: false }] : [{ j, desc: false }];
+    if (!s[at].desc) return s.map((t, k) => (k === at ? { j, desc: true } : t));
+    return s.filter((_, k) => k !== at);
+  });
   const headMenu = (e: React.MouseEvent, j: number) => {
     e.preventDefault();
     openMenu(e.clientX, e.clientY, [
       { label: "Sort ascending", icon: "chevU", run: () => sortBy(j, false) },
       { label: "Sort descending", icon: "chevD", run: () => sortBy(j, true) },
-      ...(sort ? [{ label: "Original order", run: () => setSort(undefined) }] : []),
+      ...(sort.some((t) => t.j === j) ? [] : [{ label: "Add to the sort", icon: "plus", title: "After the columns already sorting — ⇧-clicking the header does the same", run: () => sortBy(j, false, true) }]),
+      ...(sort.length ? [{ label: sort.length > 1 ? "Clear the sort" : "Original order", run: () => setSort([]) }] : []),
       "-",
       { label: "Fit the column", run: () => cw.fit(String(j)) },
       { label: blurred.includes(r.columns[j].name) ? "Stop blurring the values" : "Blur the values", icon: blurred.includes(r.columns[j].name) ? "eye" : "eyeOff", title: "Blurred until viewed — for screenshots and presenting",
@@ -6202,8 +6310,8 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
             <table className={"dbx-grid fixed" + (plan ? " pre" : "")} style={{ width: 52 + r.columns.reduce((s, _, j) => s + cw.width(String(j)), 0) }}>
               <colgroup><col style={{ width: 52 }} />{r.columns.map((_, j) => <col key={j} style={{ width: cw.width(String(j)) }} />)}<col /></colgroup>
               <thead><tr><th className="rn">#</th>{r.columns.map((c, j) => (
-                <th key={j} className={sort?.j === j ? "sorted" : undefined} title={`${c.name} — ${c.type} · click to sort, right-click for more`} onClick={() => sortBy(j)} onContextMenu={(e) => headMenu(e, j)}>
-                  <span className="dbx-th">{c.name}<span className="dbx-type">{c.type}</span>{sort?.j === j && <span className="dbx-sortb">{sort.desc ? "DESC" : "ASC"}</span>}
+                <th key={j} className={sort.some((t) => t.j === j) ? "sorted" : undefined} title={`${c.name} — ${c.type} · click to sort, ⇧-click adds another sort, right-click for more`} onClick={(e) => sortBy(j, undefined, e.shiftKey)} onContextMenu={(e) => headMenu(e, j)}>
+                  <span className="dbx-th">{c.name}<span className="dbx-type">{c.type}</span>{sort.findIndex((t) => t.j === j) >= 0 && <span className="dbx-sortb">{sort.length > 1 ? `${sort.findIndex((t) => t.j === j) + 1} ` : ""}{sort[sort.findIndex((t) => t.j === j)].desc ? "DESC" : "ASC"}</span>}
                     {blurred.includes(c.name) && <BlurEye seen={seen.cols.includes(c.name)} onClick={() => toggleSeen(j)} />}</span>
                   <span className="dbx-colrs" title="Drag to resize — double-click to fit" onPointerDown={cw.startResize(String(j))} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); cw.fit(String(j)); }} />
                 </th>
@@ -6217,7 +6325,7 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
                     <td className="rn">{k + 1}</td>{row.map((v, j) => {
                       const t = cellText(v), hide = masked(i, j);
                       const shown = v === null ? <span className="dbx-null">NULL</span> : plan ? t : clip(t);
-                      return <td key={j} className={(sort?.j === j ? "sorted " : "") + (NUMERIC.test(r.columns[j]?.type ?? "") ? "num" : "")} title={!plan && !hide && t.length > 40 ? t.slice(0, 2000) : undefined} onContextMenu={(e) => menu(e, row, v, i)}
+                      return <td key={j} className={(sort.some((t) => t.j === j) ? "sorted " : "") + (NUMERIC.test(r.columns[j]?.type ?? "") ? "num" : "")} title={!plan && !hide && t.length > 40 ? t.slice(0, 2000) : undefined} onContextMenu={(e) => menu(e, row, v, i)}
                         onClick={hide ? () => setSeen((s) => ({ ...s, cells: [...s.cells, i + "\u0000" + j] })) : undefined}>{hide ? <Blurred>{shown}</Blurred> : shown}</td>;
                     })}<td className="fill" />
                   </tr>

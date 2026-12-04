@@ -5,7 +5,7 @@
 // what ran stay across restarts.
 import { create } from "zustand";
 import { api, errMsg } from "../lib/ipc";
-import type { DBColRule, DBDriver, DBHistoryEntry, DBInfo, DBSchema, VaultEntry } from "../lib/types";
+import type { DBColRule, DBDriver, DBHistoryEntry, DBInfo, DBSchema, DBSort, VaultEntry } from "../lib/types";
 import { useApp, type View } from "./shell";
 import { useVault } from "./conns";
 import { brokerOf } from "./brokers";
@@ -146,7 +146,7 @@ export interface DBTab {
   /** a table tab shown in the table's own column order (the column rules off) */ raw?: boolean;
   /** a MongoDB table tab shown as the grid (else its documents whole, as Compass shows them) */ grid?: boolean;
   /** a table tab's filter (WHERE, or MongoDB's filter document), as applied */ where?: string;
-  /** a table tab's sort */ sort?: { col: string; desc: boolean };
+  /** a table tab's sort: the columns, in order */ sort?: DBSort[];
   /** a table tab's page size (none: 200) */ limit?: number;
   /** a query tab: the editor's share of the height, % (the rest is the results) */ split?: number;
   /** a Redis tab's page (its Workbench's commands are in sql) */ rpage?: RedisPage;

@@ -1436,12 +1436,14 @@ export type DBValue = string | number | boolean | null;
 export interface DBResultCol { name: string; type: string }
 /** One statement's result: rows (query), or rows changed (affected; -1 unknown). more: cut at the limit. */
 export interface DBResult { statement: string; columns: DBResultCol[]; rows: DBValue[][]; query?: boolean; affected: number; more?: boolean; ms: number; error?: string; /** where in the statement the engine says the error is: 1-based, in characters (PostgreSQL) */ errorPos?: number; /** MongoDB: the result as mongosh writes it — each document, or the value */ shell?: string[] | null }
-/** database: PostgreSQL's database on the server (unset = the connection's own). */
-export interface DBRowsReq { database?: string; schema: string; table: string; where?: string; order?: string; desc?: boolean; offset: number; limit: number; /** MongoDB: each document whole, as one cell (the Documents view) */ docs?: boolean }
+/** A column the rows are sorted by, and its direction. */
+export interface DBSort { col: string; desc: boolean }
+/** database: PostgreSQL's database on the server (unset = the connection's own). sorts: the columns, in order; order/desc: one column (the older form). */
+export interface DBRowsReq { database?: string; schema: string; table: string; where?: string; sorts?: DBSort[]; order?: string; desc?: boolean; offset: number; limit: number; /** MongoDB: each document whole, as one cell (the Documents view) */ docs?: boolean }
 /** What the backend exports to: CSV, JSON (an array), JSON lines, Markdown, INSERT statements (MongoDB: insertOne commands), Excel. */
 export type DBExportFormat = "csv" | "json" | "jsonl" | "md" | "sql" | "xlsx";
 /** An export streamed into a file by the backend, no row limit: a table's rows (with its filter and sort), or query's — one SQL statement that reads, on the query tab's session. */
-export interface DBExportReq { database?: string; schema?: string; table?: string; where?: string; order?: string; desc?: boolean; query?: string; session?: string; format: DBExportFormat; path: string; into?: string }
+export interface DBExportReq { database?: string; schema?: string; table?: string; where?: string; sorts?: DBSort[]; order?: string; desc?: boolean; query?: string; session?: string; format: DBExportFormat; path: string; into?: string }
 /** What an export wrote; cut: why it stopped before the last row (an XLSX sheet is full). */
 export interface DBExportRes { rows: number; ms: number; cut?: string }
 /** A change from the grid: key finds the row (primary key, or all its values); values are what to set. */

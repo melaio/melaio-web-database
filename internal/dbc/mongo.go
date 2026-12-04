@@ -102,6 +102,19 @@ func kv(pairs ...any) bson.D {
 	return d
 }
 
+// sortDoc is a find command's sort: the columns, in order.
+func sortDoc(sorts []Sort) bson.D {
+	d := make(bson.D, 0, len(sorts))
+	for _, s := range sorts {
+		dir := 1
+		if s.Desc {
+			dir = -1
+		}
+		d = append(d, bson.E{Key: s.Col, Value: dir})
+	}
+	return d
+}
+
 func get(d bson.D, key string) any {
 	v, _ := lookup(d, key)
 	return v
@@ -406,12 +419,8 @@ func (d *DB) mgRows(ctx context.Context, q RowsReq) (Result, error) {
 		return Result{}, err
 	}
 	c := kv("find", q.Table, "filter", filter, "skip", int64(max(q.Offset, 0)), "limit", int64(limit+1))
-	if q.Order != "" {
-		dir := 1
-		if q.Desc {
-			dir = -1
-		}
-		c = append(c, bson.E{Key: "sort", Value: kv(q.Order, dir)})
+	if sorts := sortsOf(q.Order, q.Desc, q.Sorts); len(sorts) > 0 {
+		c = append(c, bson.E{Key: "sort", Value: sortDoc(sorts)})
 	}
 	start := time.Now()
 	docs, _, err := d.cursor(ctx, q.Schema, c, limit+1)
