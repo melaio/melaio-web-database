@@ -1,3 +1,6 @@
+/** This build runs in a browser (main.tsx marks it), not in the desktop app's own window: what needs the desktop is a notice, not a silent no-op. */
+export const isWebRuntime = () => document.documentElement.dataset.runtime === "web";
+
 export const timeAgo = (iso: string | undefined) => {
   if (!iso) return "";
   const t = new Date(iso).getTime();

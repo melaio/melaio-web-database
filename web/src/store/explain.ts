@@ -2,6 +2,7 @@
 // (Explain). Kept across restarts.
 import { create } from "zustand";
 import type { Dbms } from "../lib/explain";
+import { isWebRuntime } from "../lib/util";
 import { useApp } from "./shell";
 
 /** Where a plan came from: a Database query tab's statement. */
@@ -29,6 +30,11 @@ export const useExplain = create<ExplainState>((set) => ({
   from: kept.from,
   set: (p) => set(p),
   show(dbms, text, from) {
+    // The Explain screen is the desktop app's; here the plan stays in its result.
+    if (isWebRuntime()) {
+      useApp.getState().notify("The Explain map is only in the Melaio desktop app — the plan stays in this result.");
+      return;
+    }
     set({ open: true, dbms, text, from });
     useApp.getState().go({ kind: "explain" });
   },

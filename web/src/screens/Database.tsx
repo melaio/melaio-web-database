@@ -28,7 +28,7 @@ import { dbIconUrl } from "../lib/dbicons";
 import type { DBCompareRes, DBScriptReq, DBDumpReq, DBEditReq, DBImportFormat, DBImportOpts, DBImportPreview, DBImportReq, DBAnalyzeMaskRes, DBAnalyzeSeedRes, DBAnalyzeSubsetRes, DBAnalyzeTransferRes, DBOperationRun, DBOperationState, DBMaskKind, DBMaskPreview, DBMaskRequest, DBMaskRule, DBRecipe, DBRecipeFile, DBSeedColumnGenerator, DBSeedKind, DBSeedPreview, DBSeedRequest, DBSubsetPreview, DBSubsetRelation, DBSubsetRelationMode, DBSubsetRequest, DBTransferSchemaPolicy, DBTransferWritePolicy, DBWriteOutcome } from "../lib/types";
 import { useHotkey, useShown } from "../lib/hotkeys";
 import { findRanges, highlights, Highlight } from "../lib/search";
-import { timeAgo } from "../lib/util";
+import { isWebRuntime, timeAgo } from "../lib/util";
 import type { DBColumn, DBColumnDraft, DBDriver, DBEdit, DBExportFormat, DBExportReq, DBResult, DBSchemaDiff, DBSchemaObject, DBSearchRes, DBSyncReq, DBSyncSide, DBTableDiff, DBTableDraft, DBRowsReq, DBSchema, DBStmt, DBTableInfo, DBValue, VaultEntry } from "../lib/types";
 import { PaneCtx, useApp, usePanes } from "../store/shell";
 import { byKind, copyText, hostLabel, useVault } from "../store/conns";
@@ -84,6 +84,8 @@ const EXPORTS: { fmt: DBExportFormat; label: string }[] = [
 /** The formats as menu items; label words each ("As CSV…"). */
 const exportItems = (label: (f: string) => string, run: (fmt: DBExportFormat) => void, mongo?: boolean): MenuEntry[] =>
   EXPORTS.map((x) => ({ label: label(mongo && x.fmt === "sql" ? "insertOne commands" : x.label), run: () => run(x.fmt) }));
+/** The toast button that shows an exported file in the Finder — the desktop app's: a browser saved a download, with no path. */
+const revealAction = (path: string) => (isWebRuntime() ? undefined : [{ label: "Show in Finder", run: () => void api.showInFinder(path) }]);
 
 /** Every row (a table's with its filter and sort, or a query's) streamed into a file by the backend — no row limit.
  *  A toast counts the rows as they go, with Stop; ac stops it too (a query tab's Stop). */
@@ -101,7 +103,7 @@ async function exportRows(conn: string, name: string, fmt: DBExportFormat, req: 
     const r = await api.dbExport(conn, token, { ...req, format: fmt, path }, ac.signal);
     done = true;
     if (ac.signal.aborted) useApp.getState().notify(`Stopped exporting ${file}`);
-    else useApp.getState().notify(`Exported ${r.rows.toLocaleString()} row${r.rows === 1 ? "" : "s"} to ${file}${r.cut ? ` — ${r.cut}` : ""}`, [{ label: "Show in Finder", run: () => void api.showInFinder(path) }]);
+    else useApp.getState().notify(`Exported ${r.rows.toLocaleString()} row${r.rows === 1 ? "" : "s"} to ${file}${r.cut ? ` — ${r.cut}` : ""}`, revealAction(path));
   } catch (e) {
     done = true;
     if (isCancelled(e)) useApp.getState().notify(`Stopped exporting ${file}`); else useApp.getState().fail(e);
@@ -124,7 +126,7 @@ async function exportSeed(planId: string, digest: string, table: string, fmt: "j
     const r = await api.dbExportSeed(token, { planId, digest, table, format: fmt, path }, ac.signal);
     done = true;
     if (ac.signal.aborted) useApp.getState().notify(`Stopped exporting ${file}`);
-    else useApp.getState().notify(`Exported ${r.rows.toLocaleString()} row${r.rows === 1 ? "" : "s"} to ${file}`, [{ label: "Show in Finder", run: () => void api.showInFinder(path) }]);
+    else useApp.getState().notify(`Exported ${r.rows.toLocaleString()} row${r.rows === 1 ? "" : "s"} to ${file}`, revealAction(path));
   } catch (e) {
     done = true;
     if (isCancelled(e)) useApp.getState().notify(`Stopped exporting ${file}`); else useApp.getState().fail(e);
@@ -147,7 +149,7 @@ async function exportMask(planId: string, digest: string, table: string, fmt: "c
     const r = await api.dbExportMask(token, { planId, digest, table, format: fmt, path }, ac.signal);
     done = true;
     if (ac.signal.aborted) useApp.getState().notify(`Stopped exporting ${file}`);
-    else useApp.getState().notify(`Exported ${r.rows.toLocaleString()} masked row${r.rows === 1 ? "" : "s"} to ${file}`, [{ label: "Show in Finder", run: () => void api.showInFinder(path) }]);
+    else useApp.getState().notify(`Exported ${r.rows.toLocaleString()} masked row${r.rows === 1 ? "" : "s"} to ${file}`, revealAction(path));
   } catch (e) {
     done = true;
     if (isCancelled(e)) useApp.getState().notify(`Stopped exporting ${file}`); else useApp.getState().fail(e);
@@ -1342,7 +1344,7 @@ function Waiting({ st, conn, noEdit }: { st?: ConnState; conn: VaultEntry; /** n
       <ErrLine err={st.error} />
       <div className="bq-row" style={{ marginTop: 8 }}>
         <button className="btn sm" onClick={() => void useDB.getState().connect(conn.id)}><Icon name="refresh" size={12} />Try again</button>
-        {target && <button className="btn sm ghost" title={`Check DNS, the route and the port of ${target} from this Mac`} onClick={() => useApp.getState().go({ kind: "net", target })}><Icon name="route" size={12} />Diagnose network</button>}
+        {target && <button className="btn sm ghost" title="Network diagnosis is only in the Melaio desktop app" onClick={() => useApp.getState().notify("Network diagnosis is only in the Melaio desktop app.")}><Icon name="route" size={12} />Diagnose network</button>}
         {!noEdit && me?.isAdmin && <button className="btn sm ghost" onClick={() => useDB.getState().edit({ ...conn })}><Icon name="edit" size={12} />Edit connection…</button>}
       </div>
     </div>
@@ -4383,7 +4385,7 @@ function DataOperationsDialog({ onClose }: { onClose(): void }) {
       const path = await api.saveTextFileAs(`${recipe.name.replace(/[^\w.-]+/g, "-").toLowerCase()}.recipe.json`, "");
       if (!path) return;
       await api.writeLooseFile(path, JSON.stringify(file, null, 2) + "\n", "utf-8", 0, true);
-      useApp.getState().notify(`Exported ${path.split("/").pop()}`, [{ label: "Show in Finder", run: () => void api.showInFinder(path) }]);
+      useApp.getState().notify(`Exported ${path.split("/").pop()}`, revealAction(path));
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(undefined); }
   };
   const importRecipe = async () => {
@@ -4552,7 +4554,7 @@ async function dumpSchema(at: ImportAt, req: Omit<DBDumpReq, "path">, gz: boolea
     done = true;
     if (ac.signal.aborted) useApp.getState().notify(`Stopped dumping ${at.schema}`);
     else useApp.getState().notify(`Dumped ${r.native ? `${at.schema} with ${r.native}` : `${r.tables} table${r.tables === 1 ? "" : "s"}${req.data ? `, ${r.rows.toLocaleString()} rows` : ""}`} to ${file}${r.warnings?.length ? " — " + r.warnings.join(" ") : ""}`,
-      [{ label: "Show in Finder", run: () => void api.showInFinder(path) }]);
+      revealAction(path));
   } catch (e) {
     done = true;
     if (isCancelled(e)) useApp.getState().notify(`Stopped dumping ${at.schema}`); else useApp.getState().fail(e);
@@ -6636,10 +6638,12 @@ function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose():
 
   if (picking) return <EnginePicker current={prod?.id} onPick={chooseProduct} onClose={onClose} />;
 
-  const pages: [ConnPage, string][] = lite
+  // The SSH tunnel is chosen from the desktop app's SSH hosts; this web product keeps no such vault.
+  const allPages: [ConnPage, string][] = lite
     ? [["general", "General"], ["advanced", "Advanced"]]
     : s3 ? [["general", "General"], ["auth", "Authentication"], ["ssh", "SSH tunnel"], ["advanced", "Advanced"]] // TLS: the endpoint's http or https
     : [["general", "General"], ["auth", "Authentication"], ["tls", "TLS / SSL"], ["ssh", "SSH tunnel"], ["advanced", "Advanced"]];
+  const pages = allPages.filter(([p]) => !(isWebRuntime() && p === "ssh"));
   const pg = pages.some(([p]) => p === page) ? page : "general";
   const optField = (o: ConnOpt) => o.type === "bool" ? (
     <label key={o.k} className="dbx-check"><input type="checkbox" checked={pv(o.k) === (o.on ?? "true")} onChange={(x) => setP({ [o.k]: x.target.checked ? o.on ?? "true" : undefined })} /><span>{o.label}</span>{o.tip && <Tip text={o.tip} />}</label>
@@ -6649,8 +6653,8 @@ function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose():
         <Select value={pv(o.k)} onChange={(v) => setP({ [o.k]: v || undefined })} options={o.options!.map(([v, l]) => ({ value: v, label: l }))} />
       ) : o.type === "file" ? (
         <div className="dbx-row">
-          <input className="input mono grow" value={pv(o.k)} placeholder={o.placeholder ?? "/path/to/file.pem"} spellCheck={false} onChange={(x) => setP({ [o.k]: x.target.value || undefined })} />
-          <button type="button" className="btn sm" onClick={() => void api.dbPickFile().then((p) => { if (p) setP({ [o.k]: p }); }, () => undefined)}>Choose…</button>
+          <input className="input mono grow" value={pv(o.k)} placeholder={isWebRuntime() ? "the file's path on the server" : o.placeholder ?? "/path/to/file.pem"} spellCheck={false} onChange={(x) => setP({ [o.k]: x.target.value || undefined })} />
+          {!isWebRuntime() && <button type="button" className="btn sm" onClick={() => void api.dbPickFile().then((p) => { if (p) setP({ [o.k]: p }); }, () => undefined)}>Choose…</button>}
         </div>
       ) : <input className="input mono" value={pv(o.k)} placeholder={o.placeholder} spellCheck={false} onChange={(x) => setP({ [o.k]: x.target.value || undefined })} />}
     </label>
@@ -6690,7 +6694,7 @@ function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose():
         </div>
         {pg === "general" && (lite ? (
           <label className="f"><span className="vault-lbl">Database file</span>
-            <div className="dbx-row"><input className="input mono grow" value={e.database ?? ""} placeholder="/Users/you/data/app.sqlite" spellCheck={false} onChange={(x) => set({ database: x.target.value })} /><button type="button" className="btn sm" onClick={() => void pick()}>Choose…</button></div>
+            <div className="dbx-row"><input className="input mono grow" value={e.database ?? ""} placeholder={isWebRuntime() ? "the file's path on the server — /data/app.sqlite" : "/Users/you/data/app.sqlite"} spellCheck={false} onChange={(x) => set({ database: x.target.value })} />{!isWebRuntime() && <button type="button" className="btn sm" onClick={() => void pick()}>Choose…</button>}</div>
           </label>
         ) : s3 ? <>
           <label className="f"><span className="vault-lbl">Endpoint (optional)<Tip text="Empty: AWS S3 (s3.<region>.amazonaws.com). Another service: its URL or host — http://localhost:9000 for a local MinIO, https://<account>.r2.cloudflarestorage.com for R2." /></span>
@@ -6786,7 +6790,7 @@ function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose():
       <ErrLine err={test?.err ?? err} />
       {test?.err && diagTarget(e, vaultList) && (
         <div className="bq-row">
-          <button type="button" className="btn sm" title={`Checks DNS, the route and the port of ${diagTarget(e, vaultList)} from this Mac. The form stays as it is (type the password again).`} onClick={() => { useDB.getState().edit({ ...entry() }); useApp.getState().go({ kind: "net", target: diagTarget(e, vaultList) }); }}>
+          <button type="button" className="btn sm" title="Network diagnosis is only in the Melaio desktop app. The form stays as it is (type the password again)." onClick={() => { useDB.getState().edit({ ...entry() }); useApp.getState().notify("Network diagnosis is only in the Melaio desktop app — the form stays as it is."); }}>
             <Icon name="route" size={12} />Diagnose network{e.tunnelId ? " to the SSH host" : ""}
           </button>
         </div>

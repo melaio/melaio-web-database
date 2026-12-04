@@ -1,6 +1,7 @@
 // SCR-DBW-ADMIN-ROLES: the form one role is saved from (US-DBS2.6.1 AC5).
 import { useState, type FormEvent } from "react";
 import type { AdminRole, ConnectionSummary, ConnectionTestResult, RoleGrant, RoleTemplate } from "./api";
+import { BROKER_FUNCTIONS, driverLabel, isBrokerDriver } from "./api";
 import { FUNCTIONS } from "./functions";
 
 export type GrantDraft = { connection: string; databases: string; functions: string[]; profile: string };
@@ -17,6 +18,25 @@ export function parseDatabases(text: string): string[] | null {
   return items;
 }
 
+/** Whether a grant's connection is a message broker: no databases, and browse and write alone. */
+function isBrokerGrant(g: GrantDraft, connections: ConnectionSummary[]): boolean {
+  return isBrokerDriver(connections.find((c) => c.id === g.connection)?.driver);
+}
+
+/** A loaded grant as the form holds it: a broker's databases are "*" and only what a broker can use stays. */
+function normalizeDraft(g: GrantDraft, connections: ConnectionSummary[]): GrantDraft {
+  if (!isBrokerGrant(g, connections)) return g;
+  const kept = g.functions.filter((f) => BROKER_FUNCTIONS.includes(f));
+  return { ...g, databases: "*", functions: kept.length ? kept : ["browse"] };
+}
+
+/** A template's functions as a grant of this connection can use them. */
+function templateFunctions(g: GrantDraft, template: string[], connections: ConnectionSummary[]): string[] {
+  if (!isBrokerGrant(g, connections)) return [...template];
+  const kept = template.filter((f) => BROKER_FUNCTIONS.includes(f));
+  return kept.length ? kept : ["browse"];
+}
+
 export function validateRole(name: string, grants: GrantDraft[], connections: ConnectionSummary[]): string[] {
   const errors: string[] = [];
   if (!name.trim()) errors.push("A role needs a name.");
@@ -28,8 +48,10 @@ export function validateRole(name: string, grants: GrantDraft[], connections: Co
       return;
     }
     const conn = connections.find((c) => c.id === g.connection);
-    if (!parseDatabases(g.databases)) errors.push(`Grant ${n}: databases are * or a comma-separated list of names.`);
+    const broker = isBrokerDriver(conn?.driver);
+    if (!broker && !parseDatabases(g.databases)) errors.push(`Grant ${n}: databases are * or a comma-separated list of names.`);
     if (g.functions.length === 0) errors.push(`Grant ${n}: choose at least one function.`);
+    if (broker && g.functions.some((f) => !BROKER_FUNCTIONS.includes(f))) errors.push(`Grant ${n}: a message broker only uses browse and write.`);
     if (!g.profile) {
       errors.push(`Grant ${n}: choose a profile.`);
     } else if (conn && conn.profiles && !conn.profiles.some((p) => p.name === g.profile)) {
@@ -39,10 +61,11 @@ export function validateRole(name: string, grants: GrantDraft[], connections: Co
   return errors;
 }
 
-export function grantsFromDrafts(grants: GrantDraft[]): RoleGrant[] {
+export function grantsFromDrafts(grants: GrantDraft[], connections: ConnectionSummary[]): RoleGrant[] {
   return grants.map((g) => ({
     connection: g.connection,
-    databases: parseDatabases(g.databases) ?? [],
+    // A broker has no databases; the server wants "*" on every grant either way.
+    databases: isBrokerGrant(g, connections) ? ["*"] : parseDatabases(g.databases) ?? [],
     functions: [...g.functions],
     profile: g.profile,
   }));
@@ -59,7 +82,7 @@ export function RoleForm({ role, connections, templates, saving, listDatabases, 
   onCancel(): void;
 }) {
   const [name, setName] = useState(role?.name ?? "");
-  const [grants, setGrants] = useState<GrantDraft[]>(role ? role.grants.map(draftFromGrant) : []);
+  const [grants, setGrants] = useState<GrantDraft[]>(role ? role.grants.map((g) => normalizeDraft(draftFromGrant(g), connections)) : []);
   const [errors, setErrors] = useState<string[]>([]);
   const [dbs, setDbs] = useState<Record<number, { loading: boolean; databases?: string[]; error?: string }>>({});
 
@@ -73,12 +96,6 @@ export function RoleForm({ role, connections, templates, saving, listDatabases, 
 
   function updateGrant(index: number, patch: Partial<GrantDraft>) {
     setGrants(grants.map((g, i) => (i === index ? { ...g, ...patch } : g)));
-  }
-
-  function updateConnection(index: number, connectionId: string) {
-    const conn = connections.find((c) => c.id === connectionId);
-    updateGrant(index, { connection: connectionId, profile: conn?.profiles?.[0]?.name ?? "" });
-    clearDatabases(index);
   }
 
   function clearDatabases(index: number) {
@@ -120,20 +137,35 @@ export function RoleForm({ role, connections, templates, saving, listDatabases, 
     updateGrant(index, { functions });
   }
 
-  // A template is a function set only; it fills every grant, or the first one.
-  function applyTemplate(template: RoleTemplate) {
-    if (grants.length === 0) {
-      setGrants([{ ...blankGrant(), functions: [...template.functions] }]);
+  /** Whether a grant already names the connection: its box is ticked. */
+  const picked = (id: string) => grants.some((g) => g.connection === id);
+
+  /** Ticks a connection: it gets a grant of its own, starting with browse alone. */
+  function toggleConnection(connectionId: string, on: boolean) {
+    if (!on) {
+      setGrants(grants.filter((g) => g.connection !== connectionId));
       return;
     }
-    setGrants(grants.map((g) => ({ ...g, functions: [...template.functions] })));
+    if (grants.some((g) => g.connection === connectionId)) return;
+    const conn = connections.find((c) => c.id === connectionId);
+    setGrants([...grants, { connection: connectionId, databases: "*", functions: ["browse"], profile: conn?.profiles?.[0]?.name ?? "" }]);
+  }
+
+  // A template fills every grant, or the first one; a broker keeps the functions it can use.
+  function applyTemplate(template: RoleTemplate) {
+    if (grants.length === 0) {
+      const g = blankGrant();
+      setGrants([{ ...g, functions: templateFunctions(g, template.functions, connections) }]);
+      return;
+    }
+    setGrants(grants.map((g) => ({ ...g, functions: templateFunctions(g, template.functions, connections) })));
   }
 
   function submit(e: FormEvent) {
     e.preventDefault();
     const next = validateRole(name, grants, connections);
     setErrors(next);
-    if (next.length === 0) onSave(name.trim(), grantsFromDrafts(grants));
+    if (next.length === 0) onSave(name.trim(), grantsFromDrafts(grants, connections));
   }
 
   return (
@@ -151,50 +183,68 @@ export function RoleForm({ role, connections, templates, saving, listDatabases, 
         ))}
       </div>
 
+      <div className="dbadmin-grant-src">
+        <span className="dbadmin-grant-lbl">Connections this role may use</span>
+        <div className="dbadmin-connlist" role="group" aria-label="Connections this role may use">
+          {!connections.length ? <p className="dbadmin-hint">No connection on this server yet — add one under Connections.</p> : null}
+          {connections.some((c) => !isBrokerDriver(c.driver)) ? <div className="dbadmin-connlist-head">Databases</div> : null}
+          {connections.filter((c) => !isBrokerDriver(c.driver)).map((c) => (
+            <ConnCheck key={c.id} c={c} checked={picked(c.id)} onToggle={(on) => toggleConnection(c.id, on)} />
+          ))}
+          {connections.some((c) => isBrokerDriver(c.driver)) ? <div className="dbadmin-connlist-head">Message brokers</div> : null}
+          {connections.filter((c) => isBrokerDriver(c.driver)).map((c) => (
+            <ConnCheck key={c.id} c={c} checked={picked(c.id)} onToggle={(on) => toggleConnection(c.id, on)} />
+          ))}
+        </div>
+        {!grants.length && connections.length ? <p className="dbadmin-hint">Tick one or more connections — each gets its own grant below.</p> : null}
+      </div>
+
       {grants.map((g, i) => {
         const n = i + 1;
-        const profiles = connections.find((c) => c.id === g.connection)?.profiles ?? [];
+        const conn = connections.find((c) => c.id === g.connection);
+        const profiles = conn?.profiles ?? [];
+        const broker = isBrokerDriver(conn?.driver);
         return (
-          <fieldset key={i} className="dbadmin-grant">
-            <legend>Grant {n}</legend>
-            <label>Connection
-              <select aria-label={`Grant ${n} connection`} value={g.connection} onChange={(e) => updateConnection(i, e.target.value)}>
-                <option value="">Choose a connection…</option>
-                {connections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </label>
+          <fieldset key={`${i}-${g.connection}`} className="dbadmin-grant">
+            <legend>Grant {n}{conn ? ` · ${driverLabel(conn.driver)} · ${conn.name}` : " · choose a connection"}</legend>
             <label>Profile
               <select aria-label={`Grant ${n} profile`} value={g.profile} onChange={(e) => { updateGrant(i, { profile: e.target.value }); clearDatabases(i); }}>
                 <option value="">Choose a profile…</option>
                 {profiles.map((p) => <option key={p.name} value={p.name}>{p.name}{p.readOnly ? " (read only)" : ""}</option>)}
               </select>
             </label>
-            <label>Databases
-              <input aria-label={`Grant ${n} databases`} value={g.databases} placeholder="* or shop, billing" onChange={(e) => updateGrant(i, { databases: e.target.value })} />
-            </label>
-            <div className="dbadmin-dblist">
-              <button type="button" className="btn xs" disabled={!g.connection || dbs[i]?.loading} onClick={() => void loadDatabases(i)}>
-                {dbs[i]?.loading ? "Listing…" : "Choose databases…"}
-              </button>
-              {dbs[i]?.error ? <span className="dbadmin-hint">{dbs[i]?.error}</span> : null}
-              {dbs[i]?.databases ? (
-                <div className="dbadmin-checklist">
-                  <label className="dbadmin-check">
-                    <input type="checkbox" checked={g.databases.trim() === "*"} onChange={(e) => updateGrant(i, { databases: e.target.checked ? "*" : "" })} />
-                    All databases (*)
-                  </label>
-                  {dbs[i]?.databases?.map((db) => (
-                    <label key={db} className="dbadmin-check">
-                      <input type="checkbox" checked={g.databases.trim() !== "*" && namedDatabases(g.databases).includes(db)} onChange={(e) => setDatabase(i, db, e.target.checked)} />
-                      {db}
-                    </label>
-                  ))}
-                  {(dbs[i]?.databases?.length ?? 0) === 0 ? <span className="dbadmin-hint">No database listed — type the names above.</span> : null}
+            {broker ? (
+              <p className="dbadmin-note">A message broker holds no databases: this grant covers every topic, stream or queue the connection reaches. Browse lists them; Write publishes, creates and deletes.</p>
+            ) : (
+              <>
+                <label>Databases
+                  <input aria-label={`Grant ${n} databases`} value={g.databases} placeholder="* or shop, billing" onChange={(e) => updateGrant(i, { databases: e.target.value })} />
+                </label>
+                <div className="dbadmin-dblist">
+                  <button type="button" className="btn xs" disabled={!g.connection || dbs[i]?.loading} onClick={() => void loadDatabases(i)}>
+                    {dbs[i]?.loading ? "Listing…" : "Choose databases…"}
+                  </button>
+                  {dbs[i]?.error ? <span className="dbadmin-hint">{dbs[i]?.error}</span> : null}
+                  {dbs[i]?.databases ? (
+                    <div className="dbadmin-checklist">
+                      <label className="dbadmin-check">
+                        <input type="checkbox" checked={g.databases.trim() === "*"} onChange={(e) => updateGrant(i, { databases: e.target.checked ? "*" : "" })} />
+                        All databases (*)
+                      </label>
+                      {dbs[i]?.databases?.map((db) => (
+                        <label key={db} className="dbadmin-check">
+                          <input type="checkbox" checked={g.databases.trim() !== "*" && namedDatabases(g.databases).includes(db)} onChange={(e) => setDatabase(i, db, e.target.checked)} />
+                          {db}
+                        </label>
+                      ))}
+                      {(dbs[i]?.databases?.length ?? 0) === 0 ? <span className="dbadmin-hint">No database listed — type the names above.</span> : null}
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
-            </div>
+              </>
+            )}
             <div className="dbadmin-checklist" role="group" aria-label={`Grant ${n} functions`}>
-              {knownFunctions.map((fn) => (
+              {(broker ? knownFunctions.filter((fn) => BROKER_FUNCTIONS.includes(fn)) : knownFunctions).map((fn) => (
                 <label key={fn}>
                   <input type="checkbox" checked={g.functions.includes(fn)} onChange={(e) => toggleFunction(i, fn, e.target.checked)} />
                   {fn}
@@ -208,10 +258,6 @@ export function RoleForm({ role, connections, templates, saving, listDatabases, 
         );
       })}
 
-      <div className="dbadmin-actions">
-        <button type="button" className="btn sm" onClick={() => setGrants([...grants, blankGrant()])}>Add grant</button>
-      </div>
-
       {errors.length ? (
         <ul className="dbadmin-err" role="alert">
           {errors.map((e) => <li key={e}>{e}</li>)}
@@ -223,5 +269,24 @@ export function RoleForm({ role, connections, templates, saving, listDatabases, 
         <button type="button" className="btn" onClick={onCancel}>Cancel</button>
       </div>
     </form>
+  );
+}
+
+/** One connection in the role's list: its driver, its name and where it points; tick it to grant it. */
+function ConnCheck({ c, checked, onToggle }: { c: ConnectionSummary; checked: boolean; onToggle(on: boolean): void }) {
+  const broker = isBrokerDriver(c.driver);
+  const profiles = c.profiles?.length ?? 0;
+  return (
+    <label className={"dbadmin-connrow" + (checked ? " on" : "")}>
+      <input type="checkbox" checked={checked} onChange={(e) => onToggle(e.target.checked)} />
+      <span className={"dbadmin-connkind" + (broker ? " broker" : "")} title={broker ? "Message broker" : "Database"}>{driverLabel(c.driver)}</span>
+      <span className="dbadmin-conntext">
+        <b>{c.name}</b>
+        <span className="dbadmin-connsub mono">
+          {c.host ? `${c.host}${c.port ? ":" + c.port : ""}` : c.database || "—"}
+          {profiles ? ` · ${profiles} profile${profiles === 1 ? "" : "s"}` : ""}
+        </span>
+      </span>
+    </label>
   );
 }

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { adminApi } from "./api";
 import type { AdminApi, AdminRole, ConnectionSummary, RoleGrant, RoleTemplate, User } from "./api";
+import { driverLabel, isBrokerDriver } from "./api";
 import { Screen, ServerError } from "./parts";
 import { RoleForm } from "./RoleForm";
 
@@ -148,7 +149,7 @@ export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
       {roles === null && !loadError ? <p className="dbadmin-hint">Loading roles…</p> : null}
 
       {roles ? (
-        <table className="dbadmin-table">
+        <table className="dbadmin-table dbadmin-roles">
           <thead>
             <tr><th>Role</th><th>Grants</th><th>Assigned to</th><th>Actions</th></tr>
           </thead>
@@ -158,14 +159,20 @@ export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
                 <td>{role.name}</td>
                 <td>
                   <div className="dbadmin-grants">
-                    {role.grants.map((g, i) => (
-                      <span key={i} className="dbadmin-grantchip" title={g.functions.join(", ")}>
-                        <b>{connectionName(g.connection)}</b>
-                        <span className="dbadmin-grantdb">{g.databases.join(", ")}</span>
-                        <span className="dbadmin-grantprofile">{g.profile}</span>
-                        <span className="dbadmin-grantfns">{g.functions.join(" ")}</span>
-                      </span>
-                    ))}
+                    {role.grants.map((g, i) => {
+                      const conn = connections.find((c) => c.id === g.connection);
+                      const broker = isBrokerDriver(conn?.driver);
+                      return (
+                        <span key={i} className="dbadmin-grantchip" title={`${driverLabel(conn?.driver)} · ${g.functions.join(", ")}`}>
+                          <b>{connectionName(g.connection)}</b>
+                          {broker
+                            ? <span className="dbadmin-grantkind">{driverLabel(conn?.driver)}</span>
+                            : <span className="dbadmin-grantdb">{g.databases.join(", ")}</span>}
+                          <span className="dbadmin-grantprofile">{g.profile}</span>
+                          <span className="dbadmin-grantfns">{g.functions.join(" ")}</span>
+                        </span>
+                      );
+                    })}
                   </div>
                 </td>
                 <td>

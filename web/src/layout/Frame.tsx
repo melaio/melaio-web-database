@@ -69,7 +69,7 @@ export function Shell({ crumbs, actions, side, main, ctx, status, noCtx, noSide,
       <div className="main">{loading && <div className="loadbar" />}{main}</div>
       {!noCtx && <div className="ctx">{ctx}</div>}
       <div className="status">
-        <span className="dot" />Melaio Database
+        <span className="dot" />Web Database
         {status}
         <span className="spacer" />
         {me && <button className="btn ghost xs" title="End this session" onClick={() => void signOut(me.csrf)}>{me.email} · Sign out</button>}
@@ -96,7 +96,7 @@ export function WebNav() {
           <Icon name="shield" size={12} /><span>Administration</span>
         </a>
       )}
-      <span className="brandmark"><Icon name="database" size={11} />Melaio Database</span>
+      <span className="brandmark"><Icon name="database" size={11} />Web Database</span>
     </nav>
   );
 }

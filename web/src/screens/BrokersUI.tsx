@@ -11,6 +11,7 @@ import { Icon } from "../components/Icon";
 import { Select } from "../components/Select";
 import { askText, openMenu } from "../lib/menu";
 import { api, errMsg, isCancelled } from "../lib/ipc";
+import { isWebRuntime } from "../lib/util";
 import type { BrokerDriver, BrokerNode, KafkaTopic, KafkaTopicConfig, KafkaTopicInfo, VaultEntry } from "../lib/types";
 import { useApp } from "../store/shell";
 import { copyText, useVault } from "../store/conns";
@@ -177,9 +178,10 @@ function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose():
   const filePick = (k: string, label: string, ph: string) => (
     <label className="f"><span className="vault-lbl">{label}</span>
       <div className="dbx-row">
-        <input className="input mono grow" value={pv(k)} placeholder={ph} spellCheck={false} onChange={(x) => setP({ [k]: x.target.value || undefined })} />
-        <button type="button" className="btn sm" onClick={() => void api.dbPickFile().then((p) => { if (p) setP({ [k]: p }); }, () => undefined)}>Choose…</button>
+        <input className="input mono grow" value={pv(k)} placeholder={isWebRuntime() ? "the file's path on the server" : ph} spellCheck={false} onChange={(x) => setP({ [k]: x.target.value || undefined })} />
+        {!isWebRuntime() && <button type="button" className="btn sm" onClick={() => void api.dbPickFile().then((p) => { if (p) setP({ [k]: p }); }, () => undefined)}>Choose…</button>}
       </div>
+      {isWebRuntime() && <span className="hint">A path on the server running Melaio Database — not a file on this Mac.</span>}
     </label>
   );
   return (

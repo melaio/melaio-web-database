@@ -6,6 +6,17 @@ export type User = { id: string; email: string; isAdmin: boolean; disabled: bool
 export type UserListResponse = { users: User[] };
 export type InviteCreated = { invite: { email: string; expiresAt: string }; link: string };
 export type RoleGrant = { connection: string; databases: string[]; functions: string[]; profile: string };
+/** The drivers of message brokers: a connection of one of these is not a database. */
+export const BROKER_DRIVERS = ["kafka", "nats", "rabbitmq"] as const;
+export const isBrokerDriver = (driver?: string): boolean => !!driver && (BROKER_DRIVERS as readonly string[]).includes(driver);
+/** The functions a message broker uses: browse (topics, streams, queues…) and write (publish, create, delete). */
+export const BROKER_FUNCTIONS: string[] = ["browse", "write"];
+const DRIVER_LABELS: Record<string, string> = {
+  postgres: "PostgreSQL", mysql: "MySQL", sqlite: "SQLite", mongodb: "MongoDB", clickhouse: "ClickHouse",
+  redis: "Redis", elasticsearch: "Elasticsearch", s3: "S3", kafka: "Kafka", nats: "NATS", rabbitmq: "RabbitMQ",
+};
+/** A driver's name as the screens show it. */
+export const driverLabel = (driver?: string): string => (driver ? DRIVER_LABELS[driver] ?? driver : "");
 export type RoleAssignments = { users: { id: string; email: string }[] };
 export type AdminRole = { id: string; name: string; grants: RoleGrant[]; assignments: RoleAssignments };
 export type RoleTemplate = { name: string; functions: string[] };

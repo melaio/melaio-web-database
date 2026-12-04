@@ -39,9 +39,25 @@
 .dbadmin-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dbadmin-grant { display: grid; gap: 8px; margin: 0 0 10px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); }
 .dbadmin-grant legend { padding: 0 4px; color: var(--fg-2); font-size: var(--fs-xs); font-weight: 600; }
+.dbadmin-grant-src { display: grid; gap: 5px; }
+.dbadmin-form .dbadmin-grant-src, .dbadmin-form .dbadmin-grant { flex: 1 1 100%; }
+.dbadmin-grant-lbl { color: var(--fg-3); font-size: var(--fs-xs); }
+.dbadmin-connlist { display: grid; gap: 1px; max-height: 190px; overflow: auto; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-input); }
+.dbadmin-connlist-head { padding: 6px 6px 3px; color: var(--fg-3); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.dbadmin-connrow { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; color: var(--fg-2); cursor: pointer; }
+.dbadmin-connrow:hover { background: var(--bg-raised); }
+.dbadmin-connrow.on { background: var(--bg-raised); color: var(--fg); }
+.dbadmin-connrow input { flex: 0 0 auto; margin: 0; }
+.dbadmin-connkind { flex: 0 0 auto; max-width: 92px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; color: var(--fg-3); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dbadmin-connkind.broker { border-color: var(--brand); color: var(--brand); }
+.dbadmin-conntext { display: grid; min-width: 0; }
+.dbadmin-conntext b { font-size: var(--fs-sm); font-weight: 600; }
+.dbadmin-connsub { color: var(--fg-3); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dbadmin-grantkind { padding: 0 5px; border: 1px solid var(--border); border-radius: 999px; color: var(--fg-3); font-size: var(--fs-xs); }
 .dbadmin-checklist { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .dbadmin-checklist label { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-sm); color: var(--fg-2); }
 .dbadmin-screen input[type="checkbox"] { height: auto; }
+.dbadmin-screen input[type="radio"] { height: auto; padding: 0; }
 .dbadmin-form-wide { max-width: 760px; }
 .dbadmin-err li { margin: 0 0 2px; }
 .dbadmin-profile { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: end; padding-top: 8px; border-top: 1px dashed var(--border); }
@@ -108,6 +124,18 @@
 .dbadmin-grantdb { color: var(--fg-2); }
 .dbadmin-grantprofile { color: var(--fg-3); }
 .dbadmin-grantfns { color: var(--fg-3); font-family: var(--font-mono); }
+/* Roles table: a long grant must not widen the table (it clips overflow) and
+   push "Assigned to" and the actions out of reach — the columns keep their
+   share of the width and a chip wraps inside the Grants cell. */
+.dbadmin-table.dbadmin-roles { table-layout: fixed; }
+.dbadmin-roles th:nth-child(1) { width: 16%; }
+.dbadmin-roles th:nth-child(2) { width: 44%; }
+.dbadmin-roles th:nth-child(3) { width: 24%; }
+.dbadmin-roles th:nth-child(4) { width: 16%; }
+.dbadmin-roles td { min-width: 0; }
+.dbadmin-roles .dbadmin-grantchip { max-width: 100%; min-width: 0; flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
+.dbadmin-roles .dbadmin-grantchip > * { min-width: 0; }
+.dbadmin-roles .dbadmin-list li { min-width: 0; overflow-wrap: anywhere; }
 .dbadmin-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 10px; align-items: end; margin-bottom: 12px; }
 .dbadmin-filters label { display: grid; gap: 4px; color: var(--fg-3); font-size: var(--fs-xs); }
 .dbadmin-filteracts { grid-column: 1 / -1; justify-content: flex-end; }

@@ -240,14 +240,17 @@ function dispatch(method: string, a: any[]): Promise<any> {
     case "VaultSync": return Promise.resolve(null);
     case "VaultFolders": return Promise.resolve([]);
     case "VaultList":
-      // Only the connections this account holds a grant for: one with none
-      // would only answer "forbidden" when opened.
+      // An admin sees every connection; anyone else only those a role grants —
+      // one with no grant would only answer "forbidden" when opened.
       return Promise.all([
         http<any>("/api/connections", undefined, "GET"),
         http<any>("/api/me/permissions", undefined, "GET").catch(() => ({ permissions: [] })),
-      ]).then(([r, p]) => {
+        http<any>("/api/auth/me", undefined, "GET").catch(() => ({ isAdmin: false })),
+      ]).then(([r, p, me]) => {
+        const all = (r?.connections ?? []) as { id?: string }[];
+        if (me?.isAdmin) return all.map(vaultEntry);
         const mine = new Set<string>(((p?.permissions ?? []) as { connection?: string }[]).map((x) => String(x.connection ?? "")));
-        return ((r?.connections ?? []) as { id?: string }[]).filter((c) => mine.has(String(c.id ?? ""))).map(vaultEntry);
+        return all.filter((c) => mine.has(String(c.id ?? ""))).map(vaultEntry);
       });
     case "VaultSave": return vaultSave(a[0] ?? {});
     case "VaultDelete": return http(`/api/connections/${encodeURIComponent(a[0])}`, undefined, "DELETE");
