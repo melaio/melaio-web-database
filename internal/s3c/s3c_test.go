@@ -44,8 +44,9 @@ func minio(t *testing.T) (endpoint, user, pass string) {
 	}
 	first, _ := bufio.NewReader(strings.NewReader(string(port))).ReadString('\n')
 	endpoint = "http://" + strings.TrimSpace(first)
+	hc := &http.Client{Timeout: 2 * time.Second}
 	for end := time.Now().Add(60 * time.Second); ; {
-		if r, err := http.Get(endpoint + "/minio/health/live"); err == nil {
+		if r, err := hc.Get(endpoint + "/minio/health/live"); err == nil {
 			r.Body.Close()
 			if r.StatusCode == http.StatusOK {
 				break
@@ -53,6 +54,25 @@ func minio(t *testing.T) (endpoint, user, pass string) {
 		}
 		if time.Now().After(end) {
 			t.Fatalf("MinIO at %s didn't start", endpoint)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	// The health endpoint answers before the S3 API is initialized: until it
+	// is, requests fail with 503 XMinioServerNotInitialized. Wait for a real
+	// call so a test's first CreateBucket isn't the one that races.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cl, err := New(ctx, Config{Endpoint: endpoint, Region: DefaultRegion, PathStyle: true, AccessKey: user, SecretKey: pass})
+	if err != nil {
+		t.Fatalf("MinIO client: %v", err)
+	}
+	defer cl.Close()
+	for end := time.Now().Add(60 * time.Second); ; {
+		if _, err := cl.ListBuckets(ctx); err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("MinIO at %s never answered an S3 call", endpoint)
 		}
 		time.Sleep(300 * time.Millisecond)
 	}

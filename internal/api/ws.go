@@ -22,12 +22,16 @@ func (a *API) wsEvents(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 		writeError(w, http.StatusForbidden, "origin not allowed")
 		return
 	}
+	// Register before the handshake completes: once the client's Dial returns
+	// it may already trigger an operation, and an event published in that
+	// window must not be lost.
+	client := a.events.Add(s.user.ID)
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
+		a.events.Remove(s.user.ID, client)
 		return
 	}
 	defer c.CloseNow()
-	client := a.events.Add(s.user.ID)
 	defer a.events.Remove(s.user.ID, client)
 	tracked := a.conns.Track(s.user.ID, func() error {
 		return c.Close(websocket.StatusNormalClosure, "closed")
