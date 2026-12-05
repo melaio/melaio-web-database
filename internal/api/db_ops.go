@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Export, import, dump, compare, sync, alter and the data operations behind
 // them (US-DBS1.4.2). A request names a connection by id and a file by its

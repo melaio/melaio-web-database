@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package esc talks to Elasticsearch — and OpenSearch, which answers the same
 // REST API — one request at a time: basic auth, TLS, an optional path prefix

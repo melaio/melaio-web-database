@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package auth holds melaio-web-db's account primitives: argon2id password
 // hashing, random tokens, the login rate limiter and the live-WebSocket

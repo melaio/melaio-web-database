@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package api serves melaio-web-db's setup, login, session, invite, user and role
 // endpoints (FR-DBS1.2).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package web is melaio-web-db's HTTP front: the Go routes (/api, /auth, /setup,
 // /healthz, /ws) and the melaio-db-web SPA build for every other path.

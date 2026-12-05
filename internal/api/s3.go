@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // S3 endpoints (driver s3): the bucket and object browser, object metadata and
 // tags, and bucket management, over the s3c client and a saved connection.

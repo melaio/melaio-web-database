@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package broker opens and keeps the message-broker connections (Kafka, NATS,
 // RabbitMQ) the Database tool browses. One client per connection: opened on

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package matrix proves that every declared API-… enforces the access level
 // it declares, on SQLite and Postgres (US-DBS1.3.3 AC5, AC6).

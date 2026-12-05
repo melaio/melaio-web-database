@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package authz is the permission layer between an HTTP request and the
 // database: what a user's roles allow on a connection, database and function,

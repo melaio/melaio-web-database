@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Message brokers on the Database screen: a broker connection (Kafka, NATS,
 // RabbitMQ) is browsed like a database server — its topics, streams and

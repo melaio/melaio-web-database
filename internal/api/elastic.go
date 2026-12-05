@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Elasticsearch endpoints (driver elasticsearch): the REST API the Cluster,
 // Indices and Console pages send one request at a time.

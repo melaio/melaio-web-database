@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Command ssh-fixture is a test-only SSH server for the DBS2 Playwright
 // suite: it accepts any client, forwards direct-tcpip to the database and

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package secret seals the credentials melaio-web-db keeps for database
 // connections with AES-256-GCM under MASTER_KEY (FR-DBS1.3).

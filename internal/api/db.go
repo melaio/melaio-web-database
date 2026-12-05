@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // The Database tool's HTTP API (US-DBS1.4.1): each DB* method the desktop
 // calls over Wails has a POST /api/db/{action} route that checks

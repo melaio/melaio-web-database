@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package store is melaio-web-db's own data store: SQLite in DATA_DIR by
 // default, Postgres when DATABASE_URL is set. Both run the same migrations.

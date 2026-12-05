@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package oidc signs users in through an OpenID Connect provider with the
 // authorization-code flow, PKCE, state and nonce (US-DBS1.2.2).

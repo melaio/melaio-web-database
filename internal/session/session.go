@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package session keeps melaio-web-db's open databases and query-tab sessions.
 // Each belongs to one (user, connection, profile), an id used by another user

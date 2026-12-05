@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 #
 # ghcr.io/melaio/melaio-web-db: the Go server plus the static build of web/.
 #   docker build -t ghcr.io/melaio/melaio-web-db .
@@ -30,7 +30,7 @@ RUN CGO_ENABLED=1 go build -trimpath -tags "${BUILD_TAGS}" -ldflags "-s -w" -o /
 # --- runtime: distroless with glibc, non-root ---
 FROM gcr.io/distroless/base-debian12:nonroot
 LABEL org.opencontainers.image.source="https://github.com/melaio/melaio-web-database" \
-      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.title="Melaio Web Database"
 COPY --from=server /out/melaio-web-db /app/melaio-web-db
 COPY --from=web /src/dist /app/web

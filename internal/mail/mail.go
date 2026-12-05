@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package mail sends this server's email through an SMTP server: the invite
 // link. With no SMTP server configured the inviter copies the link instead.

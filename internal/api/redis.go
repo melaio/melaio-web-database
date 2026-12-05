@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Redis endpoints (driver redis): the key browser, the workbench, INFO and
 // Pub/Sub, over the redisc client and a saved connection.

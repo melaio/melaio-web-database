@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Saved recipes: a recipe is a configuration the user keeps on the server,
 // never what happened. Each user sees only their own (US-DBS1.4.2 AC6).

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 #
 # Local build and run (US-DBS3.2.1): `make run` builds the SPA and the server,
 # then serves both at http://localhost:8080 with data in ./data.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package audit records one row per request worth keeping: who called which
 // endpoint, on which connection, database and profile, with which function,

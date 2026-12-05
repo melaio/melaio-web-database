@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package ops keeps melaio-web-db's long data operations: reviewed plans bound to
 // one user and a digest, the runs started from them, progress counters,

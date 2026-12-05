@@ -1,7 +1,7 @@
 # Melaio Web Database
 
 [![CI](https://github.com/melaio/melaio-web-database/actions/workflows/ci.yml/badge.svg)](https://github.com/melaio/melaio-web-database/actions/workflows/ci.yml)
-[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Go 1.26](https://img.shields.io/badge/go-1.26-00ADD8.svg)](go.mod)
 
 Melaio Web Database is the self-hosted web UI and API behind Melaio's Database tool:
@@ -294,13 +294,14 @@ the maintainers and give us time to fix it before it is disclosed.
 
 Copyright © Melaio contributors.
 
-Melaio Web Database is free software under the [GNU Affero General Public License
-v3.0 only](LICENSE) (`AGPL-3.0-only`). If you run a modified version as a
-network service, you must offer its source code to its users. See
-[LICENSE](LICENSE) for the full text.
+Melaio Web Database is free software under the [Apache License 2.0](LICENSE)
+(`Apache-2.0`): use it, modify it and distribute it, including commercially and
+in closed-source products, as long as you keep the copyright and license
+notices. The license also grants patent rights. See [LICENSE](LICENSE) for the
+full text.
 
-The database drivers and operations are included under
-[`internal/dbc`](internal/dbc), licensed Apache-2.0 (see
+The database drivers and operations under
+[`internal/dbc`](internal/dbc) are licensed Apache-2.0 as well (see
 [`internal/dbc/LICENSE`](internal/dbc/LICENSE)).
 The web UI is the Melaio Database screen.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Package files keeps the files a request uploads (an import, a script) and
 // the files an operation writes (an export, a dump) under DATA_DIR/tmp. A file

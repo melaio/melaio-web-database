@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Seeding connections (SEED_CONNECTIONS_FILE): a deployment — or the demo —
 // declares its connections in a JSON file, and the server creates the ones it
