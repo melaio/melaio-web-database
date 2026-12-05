@@ -159,6 +159,22 @@ func TestAdminSeed(t *testing.T) {
 	wantErr(t, map[string]string{"MASTER_KEY": goodKey, "ADMIN_PASSWORD_FILE": "/x"}, "ADMIN_EMAIL", "together")
 }
 
+func TestSMTP(t *testing.T) {
+	c, err := Load(env(map[string]string{"MASTER_KEY": goodKey, "SMTP_HOST": "smtp.example.com", "SMTP_FROM": "no-reply@example.com"}), noFile)
+	if err != nil || !c.SMTPEnabled() || c.SMTPPort != 587 {
+		t.Fatalf("smtp defaults: %+v %v", c, err)
+	}
+	c, err = Load(env(map[string]string{"MASTER_KEY": goodKey, "SMTP_HOST": "smtp.example.com", "SMTP_PORT": "465", "SMTP_USER": "me@example.com", "SMTP_PASSWORD": "secret"}), noFile)
+	if err != nil || c.SMTPPort != 465 || c.SMTPFrom != "me@example.com" {
+		t.Fatalf("smtp from the login: %+v %v", c, err)
+	}
+	wantErr(t, map[string]string{"MASTER_KEY": goodKey, "SMTP_USER": "u"}, "SMTP_HOST")
+	wantErr(t, map[string]string{"MASTER_KEY": goodKey, "SMTP_HOST": "smtp.example.com", "SMTP_PASSWORD": "p"}, "SMTP_USER", "SMTP_PASSWORD")
+	wantErr(t, map[string]string{"MASTER_KEY": goodKey, "SMTP_HOST": "smtp.example.com", "SMTP_FROM": "nope"}, "SMTP_FROM")
+	wantErr(t, map[string]string{"MASTER_KEY": goodKey, "SMTP_HOST": "smtp.example.com", "SMTP_PORT": "0", "SMTP_FROM": "a@example.com"}, "SMTP_PORT")
+	wantErr(t, map[string]string{"MASTER_KEY": goodKey, "SMTP_HOST": "smtp.example.com", "SMTP_FROM": "a@example.com", "SMTP_PASSWORD_FILE": "/nonexistent/pw"}, "SMTP_PASSWORD_FILE")
+}
+
 func TestAuditRetention(t *testing.T) {
 	c, err := Load(env(map[string]string{"MASTER_KEY": goodKey}), noFile)
 	if err != nil || c.AuditRetentionDays != 365 {

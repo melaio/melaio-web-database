@@ -1,7 +1,7 @@
 // The window frame of this server's web UI: a toolbar with the breadcrumb of
 // what is open and the sidebar toggle, the sidebar, the screen, a status line.
 // (The desktop app's tab rail, split panes and tool panels are not here.)
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Icon, Logo } from "../components/Icon";
 import { useApp, type View } from "../store/shell";
 import { toggleTheme, useTheme } from "../lib/theme";
@@ -45,7 +45,6 @@ export function Shell({ crumbs, actions, side, main, ctx, status, noCtx, noSide,
   lead?: ReactNode; ownSide?: string; screen?: string; noToolbar?: boolean;
 }) {
   const [sideHidden, setSideHidden] = useState(false);
-  const me = useServerMe();
   return (
     <div className={"window" + (noCtx ? " no-ctx" : "") + (sideHidden || noSide ? " side-hidden" : "")} style={{ ["--h-tabs" as string]: "0px" }}>
       <div className="toolbar">
@@ -73,7 +72,6 @@ export function Shell({ crumbs, actions, side, main, ctx, status, noCtx, noSide,
         <span className="dot" />Web Database
         {status}
         <span className="spacer" />
-        {me && <button className="btn ghost xs" title="End this session" onClick={() => void signOut(me.csrf)}>Sign out</button>}
         <a className="credit" href="https://melaio.com" target="_blank" rel="noopener noreferrer" title="Melaio">Made by Melaio <Icon name="heart" size={11} /></a>
       </div>
     </div>
@@ -98,9 +96,50 @@ export function WebNav() {
           <Icon name="shield" size={12} /><span>Administration</span>
         </a>
       )}
-      <span className="brandmark"><Logo size={18} color="var(--header-fg-strong)" />Web Database</span>
-      <ThemeToggle />
+      <span className="nav-end">
+        <ThemeToggle />
+        <ServerMenu me={me} />
+      </span>
     </nav>
+  );
+}
+
+/** The logo at the right end, as in Melaio One: it opens the signed-in account and the way out. */
+function ServerMenu({ me }: { me: ServerMe | null | undefined }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const off = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", off, true);
+    window.addEventListener("keydown", off, true);
+    return () => { window.removeEventListener("pointerdown", off, true); window.removeEventListener("keydown", off, true); };
+  }, [open]);
+  return (
+    <div className="brandwrap" ref={box}>
+      <button type="button" className={"brandmark" + (open ? " open" : "")} title={me?.email || "Account"}
+        aria-label="Account and sign out" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <Logo size={18} color="var(--header-fg-strong)" /><span>Web Database</span>
+        <Icon name="chevD" size={11} />
+      </button>
+      {open && (
+        <div className="brand-menu" role="menu" aria-label="Account">
+          {me ? (
+            <>
+              <div className="bm-acct" title={me.email}>
+                <Icon name="user" size={13} /><span className="ellipsis">{me.email}</span>
+                {me.isAdmin && <span className="bm-role">Admin</span>}
+              </div>
+              <button type="button" role="menuitem" className="bm-item" onClick={() => void signOut(me.csrf)}><Icon name="logOut" size={13} />Sign out</button>
+            </>
+          ) : (
+            <div className="bm-acct"><Icon name="user" size={13} /><span className="ellipsis">Not signed in</span></div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

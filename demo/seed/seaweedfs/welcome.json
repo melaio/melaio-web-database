@@ -1,5 +1,5 @@
 {
-  "service": "Melaio Web DB demo",
+  "service": "Melaio Web Database demo",
   "bucket": "assets",
   "seeded": "2026-12-04",
   "note": "Sample object for screenshots of the S3 browser."

@@ -11,6 +11,7 @@ const FILES: Record<string, string> = {
   elasticsearch: "elasticsearch", "elastic-cloud": "elasticsearch",
   redis: "redis", questdb: "questdb",
   sqlite: "sqlite",
+  kafka: "kafka",
 };
 
 /** The logo's URL for a product id or a driver; undefined when there is none. */

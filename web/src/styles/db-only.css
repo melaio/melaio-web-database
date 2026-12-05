@@ -14,7 +14,8 @@
    open (the desktop app's tab rail is not here). One column, the screen takes
    the rest of the window. */
 .webshell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
-.webshell > .tabsbar { flex: none; padding-left: 10px; }
+/* The account menu drops below the bar: the desktop bar clips its tabs, this one must not clip the menu. */
+.webshell > .tabsbar { flex: none; padding-left: 10px; overflow: visible; }
 .webshell > .tabsbar .rtab { text-decoration: none; cursor: pointer; }
 .webshell-body { flex: 1; min-height: 0; overflow: hidden; }
 .webshell-body > .window { height: 100%; width: 100%; }
@@ -26,6 +27,21 @@
 
 /* Light / dark for every signed-in user: the same choice as the login page, kept
    in this browser (lib/theme.ts). It sits at the right end of the top bar. */
-.webshell > .tabsbar .theme-tgl { margin-left: 8px; align-self: center; flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-7); background: none; color: var(--header-fg); cursor: pointer; transition: color .12s, background .12s; }
+.webshell > .tabsbar .theme-tgl { margin-left: 0; align-self: center; flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-7); background: none; color: var(--header-fg); cursor: pointer; transition: color .12s, background .12s; }
 .webshell > .tabsbar .theme-tgl:hover { background: var(--header-hover); color: var(--header-fg-strong); }
 .webshell > .tabsbar .theme-tgl:focus-visible { outline: 2px solid var(--header-fg-strong); outline-offset: 1px; }
+
+/* The account: the logo closes the top bar, as in Melaio One, and opens the
+   menu with who is signed in and the way out. The theme switch sits just before it. */
+.webshell > .tabsbar .nav-end { display: flex; align-items: center; gap: 8px; margin-left: auto; align-self: center; }
+.webshell > .tabsbar .brandwrap { position: relative; display: flex; align-items: center; }
+.webshell > .tabsbar .brandmark { order: 0; margin: 0; align-self: center; display: flex; align-items: center; gap: 7px; border: 0; border-radius: var(--radius-9); padding: 0 8px 0 6px; background: transparent; color: var(--header-fg); font: inherit; font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; cursor: pointer; }
+.webshell > .tabsbar .brandmark:hover,
+.webshell > .tabsbar .brandmark.open { background: var(--header-hover); color: var(--header-fg-strong); }
+.webshell > .tabsbar .brand-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; display: flex; flex-direction: column; width: 264px; max-width: calc(100vw - 16px); padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-12); background: var(--bg-raised); box-shadow: var(--shadow-lg); animation: pop .12s ease-out; }
+.webshell > .tabsbar .brand-menu .bm-acct { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--border); color: var(--fg); font-size: var(--fs-sm); font-weight: 600; }
+.webshell > .tabsbar .brand-menu .bm-acct > .ellipsis { flex: 1; }
+.webshell > .tabsbar .brand-menu .bm-role { flex: none; margin-left: auto; padding: 0 6px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.webshell > .tabsbar .brand-menu .bm-item { display: flex; align-items: center; gap: 8px; width: 100%; height: calc(30 * var(--u)); padding: 0 10px; border: 0; border-radius: var(--radius-8); background: transparent; color: var(--fg); font: inherit; font-size: var(--fs-sm); font-weight: 600; text-align: left; cursor: pointer; }
+.webshell > .tabsbar .brand-menu .bm-item:hover { background: var(--bg-hover); }
+@media (max-width: 980px) { .webshell > .tabsbar .brandmark { gap: 6px; } .webshell > .tabsbar .brandmark > span { display: none; } }

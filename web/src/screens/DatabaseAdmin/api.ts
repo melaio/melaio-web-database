@@ -4,7 +4,7 @@
 
 export type User = { id: string; email: string; isAdmin: boolean; disabled: boolean; mustChangePassword?: boolean };
 export type UserListResponse = { users: User[] };
-export type InviteCreated = { invite: { email: string; expiresAt: string }; link: string };
+export type InviteCreated = { invite: { email: string; expiresAt: string }; link: string; emailSent?: boolean; emailError?: string };
 export type RoleGrant = { connection: string; databases: string[]; functions: string[]; profile: string };
 /** The drivers of message brokers: a connection of one of these is not a database. */
 export const BROKER_DRIVERS = ["kafka", "nats", "rabbitmq"] as const;
@@ -109,7 +109,7 @@ function auditQuery(filter: AuditFilter): string {
 }
 
 export type AdminApi = {
-  me(): Promise<{ user: User; isAdmin: boolean }>;
+  me(): Promise<{ user: User; isAdmin: boolean; mailConfigured: boolean }>;
   users(): Promise<UserListResponse>;
   createUser(input: { email: string; password: string; isAdmin: boolean }): Promise<User>;
   invite(email: string): Promise<InviteCreated>;
@@ -132,7 +132,7 @@ export type AdminApi = {
 };
 
 export const adminApi: AdminApi = {
-  me: () => req<{ user: User; isAdmin: boolean }>("API-AUTH-ME", "/api/auth/me"),
+  me: () => req<{ user: User; isAdmin: boolean; mailConfigured: boolean }>("API-AUTH-ME", "/api/auth/me"),
   users: () => req<UserListResponse>("API-USER-LIST", "/api/users"),
   createUser: (input) => req<{ user: User }>("API-USER-CREATE", "/api/users", "POST", input).then((r) => r.user),
   invite: (email) => req<InviteCreated>("API-USER-INVITE", "/api/users/invite", "POST", { email }),

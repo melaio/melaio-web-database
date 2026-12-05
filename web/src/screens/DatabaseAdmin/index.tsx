@@ -21,7 +21,7 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 export function DatabaseAdminScreen({ tab: initial = "users" }: { tab?: Tab } = {}) {
-  const [me, setMe] = useState<{ id: string; email: string; isAdmin: boolean } | null>(null);
+  const [me, setMe] = useState<{ id: string; email: string; isAdmin: boolean; mailConfigured: boolean } | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>(initial);
   const go = useApp((s) => s.go);
@@ -31,7 +31,7 @@ export function DatabaseAdminScreen({ tab: initial = "users" }: { tab?: Tab } = 
 
   useEffect(() => {
     adminApi.me()
-      .then((r) => setMe({ ...r.user, isAdmin: r.isAdmin }))
+      .then((r) => setMe({ ...r.user, isAdmin: r.isAdmin, mailConfigured: r.mailConfigured }))
       .catch((e) => setError(e instanceof Error ? e.message : "The account could not be read."));
   }, []);
 

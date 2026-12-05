@@ -126,7 +126,7 @@
 /* the arrow of a row whose click opens a list on the right (PostgreSQL, MongoDB): it opens the tree */
 .dbx-twist { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin: 0 -3px; border-radius: 4px; color: var(--fg-3); }
 .dbx-twist:hover { background: var(--bg-active); color: var(--fg); }
-.dbx-node:hover .dbx-more { opacity: 1; }
+.dbx-node:hover .dbx-more, .dbx-node.sel .dbx-more, .dbx-node:focus-within .dbx-more { opacity: 1; }
 .dbx-n { color: var(--fg-3); font-size: var(--fs-xs); font-weight: 400; font-variant-numeric: tabular-nums; margin-left: 4px; }
 .dbx-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
 .dbx-err { color: var(--danger); display: inline-flex; }

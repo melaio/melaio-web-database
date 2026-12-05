@@ -34,6 +34,15 @@ func spa(static fs.FS) http.Handler {
 			http.ServeFileFS(w, r, static, name)
 			return
 		}
+		// /join is the invite link: the page itself is join.html.
+		if name == "join" || name == "join/" {
+			target := "/join.html"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusFound)
+			return
+		}
 		if name != "" && name != "index.html" && isFile(static, name) {
 			w.Header().Set("Cache-Control", "no-cache")
 			http.ServeFileFS(w, r, static, name)

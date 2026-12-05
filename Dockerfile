@@ -31,7 +31,7 @@ RUN CGO_ENABLED=1 go build -trimpath -tags "${BUILD_TAGS}" -ldflags "-s -w" -o /
 FROM gcr.io/distroless/base-debian12:nonroot
 LABEL org.opencontainers.image.source="https://github.com/melaio/melaio-web-database" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
-      org.opencontainers.image.title="Melaio Web DB"
+      org.opencontainers.image.title="Melaio Web Database"
 COPY --from=server /out/melaio-web-db /app/melaio-web-db
 COPY --from=web /src/dist /app/web
 COPY --from=server --chown=65532:65532 /out/data /data

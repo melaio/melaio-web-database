@@ -3,13 +3,16 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/melaio/melaio-web-db/internal/auth"
 	"github.com/melaio/melaio-web-db/internal/store"
+	"github.com/melaio/melaio-web-db/internal/web"
 )
 
 // API-USER-LIST: GET /api/users
@@ -57,11 +60,25 @@ func (a *API) createInvite(w http.ResponseWriter, r *http.Request, s sessionCtx)
 	link := "/join?token=" + token
 	if o := a.cfg.PublicOrigin(); o != "" {
 		link = o + link
+	} else {
+		link = requestOrigin(r) + link
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
+	out := map[string]any{
 		"invite": map[string]any{"email": email, "expiresAt": expires.UTC().Format(time.RFC3339)},
 		"link":   link,
-	})
+	}
+	if a.mail != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), mailTimeout)
+		defer cancel()
+		if err := a.mail.Send(ctx, email, "You're invited to Melaio Web Database", inviteMessage(link, expires)); err != nil {
+			slog.Error("invite: cannot send the email", "email", email, "err", err)
+			out["emailSent"] = false
+			out["emailError"] = "The invite was created, but its email could not be sent. Copy the link and send it yourself."
+		} else {
+			out["emailSent"] = true
+		}
+	}
+	writeJSON(w, http.StatusCreated, out)
 }
 
 // API-USER-DISABLE: POST /api/users/{id}/disable
@@ -123,4 +140,26 @@ func (a *API) createUser(w http.ResponseWriter, r *http.Request, _ sessionCtx) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"user": userJSON(u)})
+}
+
+// requestOrigin is the origin the browser used, for an invite link when
+// PUBLIC_URL is unset.
+func requestOrigin(r *http.Request) string {
+	scheme := "http"
+	if web.IsHTTPS(r) {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+// inviteMessage is the text of the invite email.
+func inviteMessage(link string, expires time.Time) string {
+	return fmt.Sprintf(`You have been invited to Melaio Web Database.
+
+Open this link to choose your password. It works once and expires %s.
+
+%s
+
+If you did not expect this invite, you can ignore this email.
+`, expires.UTC().Format("2 January 2006 15:04 UTC"), link)
 }

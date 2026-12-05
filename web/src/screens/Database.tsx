@@ -1537,12 +1537,17 @@ function Scripts({ conns }: { conns: VaultEntry[] }) {
   const connOf = (id?: string) => (conns.some((c) => c.id === id) ? id : conns[0]?.id);
   const openScript = (s: DBScript) => { const c = connOf(s.conn); if (c) D.openScript(s.id, c); };
   const openDraft = (d: DBDraft) => { const c = connOf(d.conn); if (c) D.openDraft(d.id, c); };
+  /** Delete asks first: the server keeps no copy of a script once it goes. */
+  const removeScript = async (s: DBScript) => {
+    const ok = await useApp.getState().confirm({ title: `Delete the script “${s.name}”?`, body: "It goes from My scripts for good; an open tab keeps the SQL it shows.", ok: "Delete", danger: true });
+    if (ok) D.deleteScript(s.id);
+  };
   const scriptMenu = (s: DBScript, x: number, y: number) => openMenu(x, y, [
     { label: "Open", icon: "code", run: () => openScript(s) },
     { label: "Rename…", icon: "edit", run: () => void askText(x, y, "Rename the script", s.name, s.name).then((n) => { if (n?.trim()) D.renameScript(s.id, n.trim()); }) },
     { label: "Copy SQL", icon: "copy", run: () => void copyText(s.sql, "the SQL") },
     "-",
-    { label: "Delete", icon: "trash", danger: true, run: () => D.deleteScript(s.id) },
+    { label: "Delete", icon: "trash", danger: true, run: () => void removeScript(s) },
   ]);
   const draftMenu = (d: DBDraft, x: number, y: number) => openMenu(x, y, [
     { label: "Open", icon: "code", run: () => openDraft(d) },
@@ -1571,6 +1576,7 @@ function Scripts({ conns }: { conns: VaultEntry[] }) {
           <div key={s.id} className={"dbx-node script" + (onScreen?.scriptId === s.id ? " sel" : "")} title={oneLine(s.sql, 200)}
             onClick={() => openScript(s)} onContextMenu={(x) => { x.preventDefault(); scriptMenu(s, x.clientX, x.clientY); }}>
             <Icon name="file" size={12} /><span className="grow ellipsis">{s.name}</span>
+            <button className="btn ghost xs icon dbx-more" title={`Delete ${s.name}`} onClick={(e) => { e.stopPropagation(); void removeScript(s); }}><Icon name="trash" size={12} /></button>
           </div>
         ))}
       </>}

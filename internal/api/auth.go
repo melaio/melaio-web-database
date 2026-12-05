@@ -154,6 +154,7 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 func (a *API) me(w http.ResponseWriter, _ *http.Request, s sessionCtx) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user": userJSON(s.user), "isAdmin": s.user.IsAdmin, "csrfToken": s.session.CSRFToken,
+		"mailConfigured": a.mail != nil,
 	})
 }
 

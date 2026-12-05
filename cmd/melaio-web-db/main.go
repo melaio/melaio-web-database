@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Command melaio-web-db is the self-hosted Melaio Web DB server.
+// Command melaio-web-db is the self-hosted Melaio Web Database server.
 package main
 
 import (

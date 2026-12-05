@@ -1,4 +1,4 @@
-# Melaio Web DB.
+# Melaio Web Database.
 #
 #   cp .env.example .env
 #   openssl rand -base64 32        # paste it into MASTER_KEY= in .env

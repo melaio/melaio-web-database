@@ -3,6 +3,8 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -85,5 +87,62 @@ func TestCreateUser(t *testing.T) {
 	}
 	if w := e.request("GET", "/api/connections", nil, member, nil); w.Code != http.StatusOK {
 		t.Fatalf("after the change: %d %s", w.Code, w.Body)
+	}
+}
+
+type fakeMailer struct {
+	to, subject, body string
+	err               error
+}
+
+func (m *fakeMailer) Send(_ context.Context, to, subject, body string) error {
+	m.to, m.subject, m.body = to, subject, body
+	return m.err
+}
+
+func TestInviteEmailsTheLink(t *testing.T) {
+	e := newEnv(t, nil)
+	e.seedAdmin()
+	admin := e.loginOK("admin@example.com", goodPassword)
+	if me := decode(t, e.request("GET", "/api/auth/me", nil, admin, nil)); me["mailConfigured"] != false {
+		t.Fatalf("mail without SMTP: %v", me)
+	}
+	box := &fakeMailer{}
+	e.api.mail = box
+	w := e.request("POST", "/api/users/invite", map[string]string{"email": "person@example.com"}, admin, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("invite: %d %s", w.Code, w.Body)
+	}
+	out := decode(t, w)
+	if out["emailSent"] != true {
+		t.Fatalf("emailSent: %v", out)
+	}
+	link, _ := out["link"].(string)
+	if !strings.Contains(link, "/join?token=") {
+		t.Fatalf("link %q", link)
+	}
+	if box.to != "person@example.com" || !strings.Contains(box.body, link) {
+		t.Fatalf("mail to %q: %q", box.to, box.body)
+	}
+	if me := decode(t, e.request("GET", "/api/auth/me", nil, admin, nil)); me["mailConfigured"] != true {
+		t.Fatalf("mailConfigured: %v", me)
+	}
+}
+
+func TestInviteSurvivesMailFailure(t *testing.T) {
+	e := newEnv(t, nil)
+	e.seedAdmin()
+	admin := e.loginOK("admin@example.com", goodPassword)
+	e.api.mail = &fakeMailer{err: errors.New("relay refused")}
+	w := e.request("POST", "/api/users/invite", map[string]string{"email": "person@example.com"}, admin, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("invite: %d %s", w.Code, w.Body)
+	}
+	out := decode(t, w)
+	if out["emailSent"] != false || out["emailError"] == nil {
+		t.Fatalf("a failed email must still give the link: %v", out)
+	}
+	if link, _ := out["link"].(string); !strings.Contains(link, "token=") {
+		t.Fatalf("link %q", link)
 	}
 }

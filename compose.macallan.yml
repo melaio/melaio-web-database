@@ -1,4 +1,4 @@
-# Melaio Web DB on the external macallan-net network.
+# Melaio Web Database on the external macallan-net network.
 #
 #   export MASTER_KEY=$(openssl rand -base64 32)   # keep a copy
 #   docker compose -f compose.macallan.yml up -d
@@ -8,27 +8,30 @@ name: melaio-web-db
 
 services:
   melaio-web-db:
-    image: ghcr.io/melaio/melaio-web-db:1.0.0
-    container_name: melaio-web-db
+    image: ghcr.io/melaio/melaio-web-db:latest
+    container_name: web-db
     restart: unless-stopped
-    ports:
-      # Behind a reverse proxy, publish on loopback instead: "127.0.0.1:8083:8083".
-      - "8083:8083"
     environment:
       MASTER_KEY: "${MASTER_KEY:?set MASTER_KEY (openssl rand -base64 32)}"
       PUBLIC_URL: "${PUBLIC_URL:-http://localhost:8083}"
+      # Invite emails. Uncommented only when a mail server is set up.
+      # SMTP_HOST: smtp.example.com
+      # SMTP_PORT: "587"
+      # SMTP_FROM: no-reply@example.com
+      # SMTP_USER: no-reply@example.com
+      # SMTP_PASSWORD: ""
       # First admin, created only while the server has no user. The password
       # comes from a file readable by uid 65532 (chmod 0444).
       # ADMIN_EMAIL: admin@example.com
       # ADMIN_PASSWORD_FILE: /run/secrets/admin_password
     volumes:
-      - melaio-web-db-data:/data
+      - db-server-data:/data
       # - ./secrets/admin_password:/run/secrets/admin_password:ro
     networks:
       - macallan-net
 
 volumes:
-  melaio-web-db-data:
+  db-server-data:
 
 networks:
   macallan-net:

@@ -4,10 +4,7 @@ import { adminApi } from "./api";
 import type { AdminApi, AdminRole, InviteCreated, User } from "./api";
 import { Screen, ServerError } from "./parts";
 
-/** Set true to bring the invite-link flow back; the server keeps API-USER-INVITE. */
-const INVITES_ENABLED = false;
-
-export function UsersPanel({ me, api = adminApi }: { me: { id: string }; api?: AdminApi }) {
+export function UsersPanel({ me, api = adminApi }: { me: { id: string; mailConfigured: boolean }; api?: AdminApi }) {
   const [users, setUsers] = useState<User[] | null>(null);
   const [roles, setRoles] = useState<AdminRole[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -103,7 +100,9 @@ export function UsersPanel({ me, api = adminApi }: { me: { id: string }; api?: A
     }
     setInviting(true);
     try {
-      setInvite(await api.invite(email));
+      const created = await api.invite(email);
+      setInvite(created);
+      setNotice(created.emailSent ? `Invite emailed to ${created.invite.email}.` : "");
       setInviteEmail("");
       await load();
     } catch (err) {
@@ -147,7 +146,7 @@ export function UsersPanel({ me, api = adminApi }: { me: { id: string }; api?: A
         <button type="button" className="btn primary sm" onClick={openAdd}>Add user…</button>
       </header>
 
-      {INVITES_ENABLED ? (
+      {me.mailConfigured ? (
         <form className="dbadmin-form" onSubmit={(e) => { e.preventDefault(); void inviteNow(); }}>
           <label>Invite email
             <input aria-label="Invite email" type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
@@ -159,9 +158,12 @@ export function UsersPanel({ me, api = adminApi }: { me: { id: string }; api?: A
       {actionError ? <p className="dbadmin-err" role="alert">{actionError}</p> : null}
       {notice ? <p className="dbadmin-ok" role="status">{notice}</p> : null}
 
-      {INVITES_ENABLED && invite ? (
+      {me.mailConfigured && invite ? (
         <div className="dbadmin-invite">
-          <p>Invite for {invite.invite.email} expires {new Date(invite.invite.expiresAt).toLocaleString()}.</p>
+          <p>
+            {invite.emailSent ? `Invite emailed to ${invite.invite.email}` : `Invite for ${invite.invite.email}`} - it expires {new Date(invite.invite.expiresAt).toLocaleString()}.
+          </p>
+          {invite.emailError ? <p className="dbadmin-err" role="alert">{invite.emailError}</p> : null}
           <label>Invite link
             <input aria-label="Invite link" readOnly value={invite.link} onFocus={(e) => e.currentTarget.select()} />
           </label>

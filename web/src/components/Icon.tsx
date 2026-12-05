@@ -39,6 +39,7 @@ const P: Record<string, string> = {
   pen: "M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z", // Beesketch
   diagram: "M4 4h6v6H4zM14 14h6v6h-6zM10 7h4a3 3 0 0 1 3 3v4", // D2 board
   x: "M18 6 6 18M6 6l12 12",
+  logOut: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9", // sign out
   chevR: "m9 18 6-6-6-6",
   chevD: "m6 9 6 6 6-6",
   chevU: "m18 15-6-6-6 6",

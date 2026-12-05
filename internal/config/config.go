@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"os"
@@ -41,6 +42,13 @@ type Config struct {
 	AdminPasswordFile   string // ADMIN_PASSWORD_FILE: file holding that admin's password
 	SeedConnectionsFile string // SEED_CONNECTIONS_FILE: connections created at startup from this JSON file
 
+	SMTPHost        string // SMTP_HOST: mail server that sends invites; unset turns email off
+	SMTPPort        int    // SMTP_PORT, default 587; 465 uses TLS from the first byte
+	SMTPUser        string // SMTP_USER: login for that server, empty for a relay without one
+	SMTPPassword    string // SMTP_PASSWORD or SMTP_PASSWORD_FILE
+	SMTPFrom        string // SMTP_FROM: the address invites come from
+	SMTPTLSInsecure bool   // SMTP_TLS_INSECURE: accept a certificate that does not verify
+
 	OIDCIssuer         string   // OIDC_ISSUER: provider's issuer URL; OIDC is on when set
 	OIDCClientID       string   // OIDC_CLIENT_ID
 	OIDCClientSecret   string   // OIDC_CLIENT_SECRET
@@ -72,6 +80,38 @@ func Load(getenv func(string) string, readFile func(string) ([]byte, error)) (*C
 	c.AdminEmail = strings.TrimSpace(getenv("ADMIN_EMAIL"))
 	c.AdminPasswordFile = strings.TrimSpace(getenv("ADMIN_PASSWORD_FILE"))
 	c.SeedConnectionsFile = strings.TrimSpace(getenv("SEED_CONNECTIONS_FILE"))
+	c.SMTPHost = strings.TrimSpace(getenv("SMTP_HOST"))
+	c.SMTPPort = 587
+	if s := strings.TrimSpace(getenv("SMTP_PORT")); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > 65535 {
+			return nil, errors.New("SMTP_PORT must be a port number, 1 to 65535")
+		}
+		c.SMTPPort = n
+	}
+	c.SMTPUser = strings.TrimSpace(getenv("SMTP_USER"))
+	c.SMTPPassword = getenv("SMTP_PASSWORD")
+	if f := strings.TrimSpace(getenv("SMTP_PASSWORD_FILE")); f != "" {
+		if c.SMTPPassword != "" {
+			return nil, errors.New("SMTP_PASSWORD and SMTP_PASSWORD_FILE are both set: keep only one")
+		}
+		b, err := readFile(f)
+		if err != nil {
+			return nil, fmt.Errorf("SMTP_PASSWORD_FILE %q cannot be read (%v): point it to a readable file that holds the SMTP password", f, err)
+		}
+		c.SMTPPassword = strings.TrimRight(string(b), "\r\n")
+	}
+	c.SMTPFrom = strings.TrimSpace(getenv("SMTP_FROM"))
+	if s := strings.TrimSpace(getenv("SMTP_TLS_INSECURE")); s != "" {
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			return nil, errors.New("SMTP_TLS_INSECURE must be true or false")
+		}
+		c.SMTPTLSInsecure = b
+	}
+	if err := c.checkSMTP(); err != nil {
+		return nil, err
+	}
 	if (c.AdminEmail == "") != (c.AdminPasswordFile == "") {
 		return nil, errors.New("ADMIN_EMAIL and ADMIN_PASSWORD_FILE must be set together: ADMIN_EMAIL names the first admin and ADMIN_PASSWORD_FILE holds its password")
 	}
@@ -168,6 +208,36 @@ func (c *Config) OIDCRedirectURL() string {
 
 // OIDCEnabled reports whether an identity provider is configured.
 func (c *Config) OIDCEnabled() bool { return c.OIDCIssuer != "" }
+
+// checkSMTP keeps the mail settings together: a host, a login with its
+// password or neither, and the address invites come from.
+func (c *Config) checkSMTP() error {
+	if c.SMTPHost == "" {
+		if c.SMTPUser != "" || c.SMTPPassword != "" || c.SMTPFrom != "" {
+			return errors.New("SMTP_HOST is not set: set it to the mail server that sends invites, or leave every SMTP_* setting unset")
+		}
+		if c.SMTPTLSInsecure {
+			return errors.New("SMTP_TLS_INSECURE needs SMTP_HOST")
+		}
+		return nil
+	}
+	if (c.SMTPUser == "") != (c.SMTPPassword == "") {
+		return errors.New("SMTP_USER and SMTP_PASSWORD must be set together: leave both unset for a relay without a login")
+	}
+	if c.SMTPFrom == "" {
+		if c.SMTPUser == "" {
+			return errors.New("SMTP_FROM is not set: set it to the address invites are sent from, e.g. no-reply@example.com")
+		}
+		c.SMTPFrom = c.SMTPUser
+	}
+	if _, err := mail.ParseAddress(c.SMTPFrom); err != nil {
+		return fmt.Errorf("SMTP_FROM %q is not an email address, e.g. \"Melaio Web Database <no-reply@example.com>\"", c.SMTPFrom)
+	}
+	return nil
+}
+
+// SMTPEnabled reports whether a mail server is configured: invites are emailed.
+func (c *Config) SMTPEnabled() bool { return c.SMTPHost != "" }
 
 // checkOIDC keeps the three OIDC settings together and gives the provider a
 // callback URL to come back to.

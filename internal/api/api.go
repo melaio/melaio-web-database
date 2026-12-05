@@ -24,6 +24,7 @@ import (
 	"github.com/melaio/melaio-web-db/internal/config"
 	"github.com/melaio/melaio-web-db/internal/conn"
 	"github.com/melaio/melaio-web-db/internal/files"
+	"github.com/melaio/melaio-web-db/internal/mail"
 	"github.com/melaio/melaio-web-db/internal/ops"
 	"github.com/melaio/melaio-web-db/internal/secret"
 	dbsession "github.com/melaio/melaio-web-db/internal/session"
@@ -42,6 +43,7 @@ const (
 	inviteTTL   = 7 * 24 * time.Hour
 	minPassword = 10
 	maxBody     = 1 << 20
+	mailTimeout = 15 * time.Second
 )
 
 // API registers the account endpoints on the server and keeps the login
@@ -59,11 +61,17 @@ type API struct {
 	db          *dbsession.Registry
 	events      *ws.Hub
 	files       *files.Store
+	mail        Mailer
 	ops         *ops.Service
 	redisMu     sync.Mutex
 	redisSubs   map[string]*redisSub
 	stopSweep   chan struct{}
 	stopOnce    sync.Once
+}
+
+// Mailer sends one email; *mail.Mailer in the running server and a fake in a test.
+type Mailer interface {
+	Send(ctx context.Context, to, subject, body string) error
 }
 
 // New wires every endpoint. Dev builds add X-Api-Id per route ID.
@@ -93,6 +101,18 @@ func New(cfg *config.Config, st *store.Store, srv *web.Server) *API {
 		}
 	}
 	a.connections = conn.NewService(st, box, cfg.SQLiteRoot)
+	if cfg.SMTPEnabled() {
+		m, err := mail.New(mail.Config{
+			Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser,
+			Password: cfg.SMTPPassword, From: cfg.SMTPFrom, Insecure: cfg.SMTPTLSInsecure,
+		})
+		if err != nil {
+			slog.Error("mail: invites will give a link only", "err", err)
+		} else {
+			a.mail = m
+			slog.Info("mail: invites are emailed", "host", cfg.SMTPHost, "from", cfg.SMTPFrom)
+		}
+	}
 	a.brokers = broker.New(a.connections)
 	a.ops = ops.New(st, box)
 	srv.OnShutdown("db sessions", func(context.Context) error {

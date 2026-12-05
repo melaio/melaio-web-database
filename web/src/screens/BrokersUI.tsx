@@ -9,6 +9,7 @@ import "../styles/brokers.css";
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Select } from "../components/Select";
+import { dbIconUrl } from "../lib/dbicons";
 import { askText, openMenu } from "../lib/menu";
 import { api, errMsg, isCancelled } from "../lib/ipc";
 import { isWebRuntime } from "../lib/util";
@@ -60,8 +61,15 @@ export function BrokerEditorHost({ connectOnSave = true }: { connectOnSave?: boo
   return editing ? <ConnEditor draft={editing} onClose={() => useBrokers.getState().edit(undefined)} connectOnSave={connectOnSave} /> : null;
 }
 
-/** A broker's badge: its engine's letter on the engine's color (bk-drv in brokers.css), where a database shows its engine's glyph. */
-export const BrokerBadge = ({ d }: { d?: BrokerDriver }) => <span className={"bk-drv d-" + brokerOf(d).v} title={brokerOf(d).label}>{brokerOf(d).label[0]}</span>;
+/** A broker's badge: its logo (public/dbicons) when there is one, else its engine's letter on the engine's color (bk-drv in brokers.css), where a database shows its engine's glyph. */
+export const BrokerBadge = ({ d }: { d?: BrokerDriver }) => {
+  const b = brokerOf(d), src = dbIconUrl(b.v);
+  return (
+    <span className={"bk-drv d-" + b.v + (src ? " logo" : "")} title={b.label}>
+      {src ? <img src={src} alt="" aria-hidden="true" draggable={false} /> : b.label[0]}
+    </span>
+  );
+};
 
 // ---------------------------------------------------------------- the connection editor
 

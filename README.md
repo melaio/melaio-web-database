@@ -1,10 +1,10 @@
-# Melaio Web DB
+# Melaio Web Database
 
 [![CI](https://github.com/melaio/melaio-web-database/actions/workflows/ci.yml/badge.svg)](https://github.com/melaio/melaio-web-database/actions/workflows/ci.yml)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](LICENSE)
 [![Go 1.26](https://img.shields.io/badge/go-1.26-00ADD8.svg)](go.mod)
 
-Melaio Web DB is the self-hosted web UI and API behind Melaio's Database tool:
+Melaio Web Database is the self-hosted web UI and API behind Melaio's Database tool:
 browse, query, edit and move data across eight database engines, for a whole
 team, with roles and an audit log. Kafka, NATS and RabbitMQ come with it.
 
@@ -133,6 +133,8 @@ With the server up at <http://localhost:8083>:
    **Test connection** verifies the profile and lists the databases it sees.
 3. **Add the people.** Administration → **Users** → **Add user…** creates an
    account with a first password; its owner chooses a new one at first sign-in.
+   With `SMTP_HOST` set, **Invite** emails a one-time link instead: the person
+   chooses their own password, and the link stops working once used.
    A fresh account sees no database until a role grants one.
 4. **Make a role.** Administration → **Roles** → **New role**: start from
    `viewer`, `editor` or `admin`, then add one grant per connection — its
@@ -188,6 +190,13 @@ with a comment; the `docker-compose.yml` example above takes them under
 | `OIDC_CLIENT_SECRET` | | OIDC client secret. |
 | `OIDC_ALLOWED_DOMAINS` | | Comma-separated email domains (e.g. `example.com,corp.example`) that may get a new account at first OIDC login. Empty allows none: invite people first. |
 | `OIDC_ONLY` | `false` | `true` turns password sign-in off for everyone but the first admin. Needs the three OIDC settings. |
+| `SMTP_HOST` | | Host of the SMTP server that sends invites. Unset turns email off: **Users** shows no invite form, and `API-USER-INVITE` only returns the link. |
+| `SMTP_PORT` | `587` | SMTP port. `465` uses TLS from the first byte; any other port uses STARTTLS when the server offers it. |
+| `SMTP_USER` | | SMTP login, set with `SMTP_PASSWORD`; leave both empty for a relay without one. |
+| `SMTP_PASSWORD` | | SMTP password. |
+| `SMTP_PASSWORD_FILE` | | A file holding the SMTP password instead (e.g. a Docker secret). Set one of the two. |
+| `SMTP_FROM` | `SMTP_USER` | The `From:` address of invite emails, e.g. `no-reply@example.com`. |
+| `SMTP_TLS_INSECURE` | `false` | `true` accepts a certificate that does not verify, for an internal mail server with a self-signed one. |
 | `DATA_DIR` | `/data` | Folder of the SQLite file. |
 | `SQLITE_ROOT` | `/data/sqlite` | Folder a SQLite connection may open files under; a path outside it (`..` and symlinks included) is refused. |
 | `MAX_ROWS` | `10000` | The most rows one database answer carries; a longer result is cut and marked `truncated: true`. |
@@ -285,7 +294,7 @@ the maintainers and give us time to fix it before it is disclosed.
 
 Copyright © Melaio contributors.
 
-Melaio Web DB is free software under the [GNU Affero General Public License
+Melaio Web Database is free software under the [GNU Affero General Public License
 v3.0 only](LICENSE) (`AGPL-3.0-only`). If you run a modified version as a
 network service, you must offer its source code to its users. See
 [LICENSE](LICENSE) for the full text.
