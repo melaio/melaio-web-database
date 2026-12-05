@@ -3,11 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { adminApi } from "./api";
 import type { AdminApi, AdminRole, ConnectionSummary, RoleGrant, RoleTemplate, User } from "./api";
-import { driverLabel, isBrokerDriver } from "./api";
+import { driverLabel } from "./api";
 import { Screen, ServerError } from "./parts";
 import { RoleForm } from "./RoleForm";
-
-type Unassign = { role: AdminRole; id: string; name: string };
 
 export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
   const [roles, setRoles] = useState<AdminRole[] | null>(null);
@@ -20,8 +18,7 @@ export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
   const [editing, setEditing] = useState<AdminRole | null | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<AdminRole | null>(null);
-  const [unassigning, setUnassigning] = useState<Unassign | null>(null);
-  const [assigning, setAssigning] = useState<{ roleId: string; target: string } | null>(null);
+  const [adding, setAdding] = useState<{ role: AdminRole; picked: string[]; q: string } | null>(null);
   const [assignBusy, setAssignBusy] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -74,48 +71,32 @@ export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
     }
   }
 
-  /** Opens the assign dialog on a role (the first one, or the row's). */
-  function openAssign(roleId?: string) {
+  /** The users a role does not hold yet; disabled accounts stay out. */
+  const addable = (role: AdminRole) => users.filter((u) => !u.disabled && !role.assignments.users.some((a) => a.id === u.id));
+
+  function openAddUsers(role: AdminRole) {
     setActionError("");
-    setAssigning({ roleId: roleId ?? roles?.[0]?.id ?? "", target: "" });
+    setAdding({ role, picked: [], q: "" });
   }
 
-  async function assignNow() {
-    if (!assigning) return;
-    const role = roles?.find((r) => r.id === assigning.roleId);
-    const userId = assigning.target;
-    if (!role || !userId) {
-      setActionError("Choose a role and a user.");
-      return;
-    }
+  async function addUsersNow() {
+    if (!adding || adding.picked.length === 0) return;
+    const { role, picked } = adding;
     setAssignBusy(true);
     setActionError("");
     try {
-      await api.assignRole(role.id, { userId });
-      setNotice(`${role.name} assigned.`);
-      setAssigning(null);
+      for (const userId of picked) await api.assignRole(role.id, { userId });
+      setNotice(`${role.name}: ${picked.length} user${picked.length === 1 ? "" : "s"} added.`);
+      setAdding(null);
       await load();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "The role could not be assigned.");
+      setActionError(err instanceof Error ? err.message : "The users could not be added.");
     } finally {
       setAssignBusy(false);
     }
   }
 
-  async function unassignNow() {
-    if (!unassigning) return;
-    setBusy(true);
-    try {
-      await api.unassignRole(unassigning.role.id, { userId: unassigning.id });
-      setNotice(`${unassigning.role.name} unassigned from ${unassigning.name}.`);
-      setUnassigning(null);
-      await load();
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "The role could not be unassigned.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const addCandidates = adding ? addable(adding.role).filter((u) => u.email.toLowerCase().includes(adding.q.trim().toLowerCase())) : [];
 
   return (
     <Screen id="SCR-DBW-ADMIN-ROLES" className="dbadmin-panel">
@@ -125,7 +106,6 @@ export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
           <p className="dbadmin-note">Guardrails for this tool. The database user behind each profile is the real limit — give every purpose its own database user and connection.</p>
         </div>
         <div className="dbadmin-actions">
-          <button type="button" className="btn sm" disabled={!roles?.length} onClick={() => openAssign()}>Assign role…</button>
           <button type="button" className="btn primary sm" onClick={() => { setActionError(""); setEditing(null); }}>New role</button>
         </div>
       </header>
@@ -137,11 +117,14 @@ export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
         <RoleForm
           role={editing ?? undefined}
           connections={connections}
+          users={users}
           templates={templates}
           saving={saving}
           listDatabases={(id) => api.testConnection(id)}
           onSave={(name, grants) => void save(name, grants)}
           onCancel={() => setEditing(undefined)}
+          onAssign={async (roleId, userId) => { await api.assignRole(roleId, { userId }); await load(); }}
+          onUnassign={async (roleId, userId) => { await api.unassignRole(roleId, { userId }); await load(); }}
         />
       ) : null}
 
@@ -151,43 +134,29 @@ export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
       {roles ? (
         <table className="dbadmin-table dbadmin-roles">
           <thead>
-            <tr><th>Role</th><th>Grants</th><th>Assigned to</th><th>Actions</th></tr>
+            <tr><th>Role</th><th>Connections</th><th>Actions</th></tr>
           </thead>
           <tbody>
             {roles.map((role) => (
               <tr key={role.id}>
                 <td>{role.name}</td>
                 <td>
-                  <div className="dbadmin-grants">
+                  <div className="dbadmin-connlinks">
                     {role.grants.map((g, i) => {
                       const conn = connections.find((c) => c.id === g.connection);
-                      const broker = isBrokerDriver(conn?.driver);
                       return (
-                        <span key={i} className="dbadmin-grantchip" title={`${driverLabel(conn?.driver)} · ${g.functions.join(", ")}`}>
+                        <span key={i} className="dbadmin-connlink" title={`${g.profile} · ${g.databases.join(", ")} · ${g.functions.join(", ")}`}>
                           <b>{connectionName(g.connection)}</b>
-                          {broker
-                            ? <span className="dbadmin-grantkind">{driverLabel(conn?.driver)}</span>
-                            : <span className="dbadmin-grantdb">{g.databases.join(", ")}</span>}
-                          <span className="dbadmin-grantprofile">{g.profile}</span>
-                          <span className="dbadmin-grantfns">{g.functions.join(" ")}</span>
+                          <span className="dbadmin-connlink-driver">{driverLabel(conn?.driver)}</span>
                         </span>
                       );
                     })}
+                    {role.grants.length === 0 ? <span className="dbadmin-hint">No connection</span> : null}
                   </div>
                 </td>
                 <td>
-                  <ul className="dbadmin-list">
-                    {role.assignments.users.map((u) => (
-                      <li key={u.id}>
-                        {u.email}
-                        <button type="button" className="btn xs" aria-label={`Unassign ${role.name} from ${u.email}`} onClick={() => setUnassigning({ role, id: u.id, name: u.email })}>Remove</button>
-                      </li>
-                    ))}
-                    {role.assignments.users.length === 0 ? <li>—</li> : null}
-                  </ul>
-                </td>
-                <td>
                   <div className="dbadmin-actions">
+                    <button type="button" className="btn sm" onClick={() => openAddUsers(role)}>Add user</button>
                     <button type="button" className="btn sm" onClick={() => { setActionError(""); setEditing(role); }}>Edit</button>
                     <button type="button" className="btn sm" onClick={() => setDeleting(role)}>Delete</button>
                   </div>
@@ -199,24 +168,27 @@ export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
       ) : null}
       {roles && roles.length === 0 ? <p className="dbadmin-hint">No role yet.</p> : null}
 
-      {assigning ? (
+      {adding ? (
         <div className="dbadmin-dialog-bg">
-          <div className="dbadmin-dialog" role="dialog" aria-modal="true" aria-label="Assign a role">
-            <h3>Assign a role</h3>
-            <label>Role
-              <select value={assigning.roleId} onChange={(e) => setAssigning({ ...assigning, roleId: e.target.value })}>
-                {(roles ?? []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-              </select>
+          <div className="dbadmin-dialog dbadmin-user-dialog" role="dialog" aria-modal="true" aria-label={`Add users to ${adding.role.name}`}>
+            <h3>Add users to {adding.role.name}</h3>
+            <label>Search users
+              <input aria-label="Search users" value={adding.q} placeholder="Search by email" onChange={(e) => setAdding({ ...adding, q: e.target.value })} />
             </label>
-            <label>Assign to
-              <select value={assigning.target} onChange={(e) => setAssigning({ ...assigning, target: e.target.value })}>
-                <option value="">Choose a user…</option>
-                {users.map((u) => <option key={u.id} value={u.id}>{u.email}</option>)}
-              </select>
-            </label>
+            <div className="dbadmin-userpick" role="group" aria-label="Users to add">
+              {addCandidates.map((u) => (
+                <label key={u.id} className="dbadmin-check">
+                  <input type="checkbox" checked={adding.picked.includes(u.id)} onChange={(e) => setAdding({ ...adding, picked: e.target.checked ? [...adding.picked, u.id] : adding.picked.filter((id) => id !== u.id) })} />
+                  {u.email}
+                </label>
+              ))}
+              {addCandidates.length === 0 ? <span className="dbadmin-hint">{adding.q.trim() ? "No user matches that search." : "No user left to add: everyone already holds this role."}</span> : null}
+            </div>
             <div className="acts">
-              <button type="button" className="btn sm" disabled={assignBusy} onClick={() => setAssigning(null)}>Cancel</button>
-              <button type="button" className="btn primary sm" disabled={assignBusy || !assigning.roleId || !assigning.target} onClick={() => void assignNow()}>Assign</button>
+              <button type="button" className="btn sm" disabled={assignBusy} onClick={() => setAdding(null)}>Cancel</button>
+              <button type="button" className="btn primary sm" disabled={assignBusy || adding.picked.length === 0} onClick={() => void addUsersNow()}>
+                {assignBusy ? "Adding…" : `Add ${adding.picked.length || ""}`.trim()}
+              </button>
             </div>
           </div>
         </div>
@@ -235,18 +207,6 @@ export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
         </div>
       ) : null}
 
-      {unassigning ? (
-        <div className="dbadmin-dialog-bg">
-          <div className="dbadmin-dialog" role="dialog" aria-modal="true" aria-label={`Remove ${unassigning.role.name} from ${unassigning.name}`}>
-            <h3>Remove {unassigning.role.name} from {unassigning.name}?</h3>
-            <p>Takes effect on the next request; sessions that lose permission close.</p>
-            <div className="acts">
-              <button type="button" className="btn sm" disabled={busy} onClick={() => setUnassigning(null)}>Cancel</button>
-              <button type="button" className="btn primary sm" disabled={busy} onClick={() => void unassignNow()}>Remove role</button>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </Screen>
   );
 }

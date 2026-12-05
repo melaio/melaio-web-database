@@ -40,7 +40,7 @@ import { DeleteButton, Dialog, ErrLine, SecretInput } from "./ssh/parts";
 import { RedisNav, RedisWorkspace, redisViews } from "./Redis";
 import { ESNav, ESWorkspace } from "./Elastic";
 import { S3Nav, S3Workspace } from "./S3";
-import { BrokerBadge, BrokerEditorHost, BrokerHost, closeBroker } from "./BrokersUI";
+import { BrokerBadge, BrokerHost, closeBroker } from "./BrokersUI";
 import { brokerOf, driverOfEntry, useBrokers } from "../store/brokers";
 
 const BINARY = /bytea|blob|binary/i;
@@ -188,8 +188,6 @@ export function DatabaseScreen({ view }: { view: DBView }) {
     return () => { clearInterval(t); window.removeEventListener("focus", sync); document.removeEventListener("visibilitychange", sync); };
   }, []);
   const split = useDB((d) => d.split);
-  const editing = useDB((d) => d.editing);
-  const me = useServerMe();
   const dbConfig = useDB((d) => d.config);
   const grid = useMemo(() => dbGridConfig(dbConfig), [dbConfig]);
   const gridStyle = useMemo(() => gridCSS(grid), [grid]);
@@ -282,8 +280,6 @@ export function DatabaseScreen({ view }: { view: DBView }) {
   return (
     <>
       <Shell crumbs={[{ label: "Database" }, ...(conn ? [{ label: conn.name }] : []), ...(tab ? [{ label: tab.title }] : [])]} side={<DBSide />} main={main} noCtx ownSide="db" />
-      {editing && me?.isAdmin && <ConnEditor draft={editing} onClose={() => useDB.getState().edit(undefined)} />}
-      <BrokerEditorHost />
       <NewTableHost />
       <SchemaDiffHost />
       <DataSearchHost />
@@ -375,9 +371,6 @@ function ResultFind({ main, f, set, focus }: { main: React.RefObject<HTMLDivElem
   );
 }
 
-/** No type yet: the editor asks for it first. */
-const newConn = (): Partial<VaultEntry> => ({ kind: "db" });
-
 /** Folders nest as paths ("Production/EU"): the folder it's in ("" = top level), its own name, and whether g is f or inside it. */
 const folderParent = (f: string) => (f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "");
 const folderLeaf = (f: string) => f.slice(f.lastIndexOf("/") + 1);
@@ -414,13 +407,16 @@ function DBSide() {
     if (await ready(e)) useDB.getState().toggle(e.id, true);
   };
   // PostgreSQL, MongoDB: a click lists the databases on the right; the arrow opens the tree.
-  const browse = async (e: VaultEntry) => { if (await ready(e)) useDB.getState().openOverview(e.id); };
+  // The view opens first, so the pane shows the connection at once (Connecting…, then its databases).
+  const browse = (e: VaultEntry) => { useDB.getState().openOverview(e.id); void ready(e); };
   // Redis: a click opens its Browser (its pages show under it).
-  const openRedis = async (e: VaultEntry) => { if (await ready(e)) { useDB.getState().openRedis(e.id); useDB.getState().toggle(e.id, true); } };
+  const openRedis = (e: VaultEntry) => { useDB.getState().openRedis(e.id); void ready(e).then((ok) => { if (ok) useDB.getState().toggle(e.id, true); }); };
   // Elasticsearch: a click opens its Indices (its pages show under it).
-  const openES = async (e: VaultEntry, page?: ESPage) => { if (await ready(e)) { useDB.getState().openES(e.id, page); useDB.getState().toggle(e.id, true); } };
+  const openES = (e: VaultEntry, page?: ESPage) => { useDB.getState().openES(e.id, page); void ready(e).then((ok) => { if (ok) useDB.getState().toggle(e.id, true); }); };
   // S3: a click opens its Buckets workspace (its buckets show under it).
-  const openS3 = async (e: VaultEntry, bucket?: string) => { if (await ready(e)) { useDB.getState().openS3(e.id, bucket); useDB.getState().toggle(e.id, true); } };
+  const openS3 = (e: VaultEntry, bucket?: string) => { useDB.getState().openS3(e.id, bucket); void ready(e).then((ok) => { if (ok) useDB.getState().toggle(e.id, true); }); };
+  /** Connect a connection and show it: its view on the right, or — the engines without one (MySQL, ClickHouse, SQLite) — its tree. */
+  const openConn = (e: VaultEntry) => void (browses(e.driver) ? browse(e) : e.driver === "redis" ? openRedis(e) : e.driver === "elasticsearch" ? openES(e) : e.driver === "s3" ? openS3(e) : open(e));
   const twist = async (e: VaultEntry) => {
     const was = D.conns[e.id]?.status === "open";
     if (await ready(e)) useDB.getState().toggle(e.id, was ? !useDB.getState().expanded[e.id] : true);
@@ -430,7 +426,7 @@ function DBSide() {
     const r = (x.currentTarget as HTMLElement).getBoundingClientRect();
     const then = (fn: () => void) => () => void ready(e).then((ok) => { if (ok) fn(); });
     openMenu(r.left, r.bottom + 4, [
-      { label: "Connect", icon: "plug", run: () => void ready(e) },
+      { label: "Connect", icon: "plug", run: () => openConn(e) },
       "-",
       ...(browses(e.driver) ? [{ label: "Connect, then list the databases", icon: "database", run: () => void browse(e) }] : []),
       ...(e.driver === "redis" ? [{ label: "Connect, then open the Browser", icon: "key", run: () => void openRedis(e) }]
@@ -462,17 +458,12 @@ function DBSide() {
         on ? { label: "Disconnect", icon: "plug", run: () => closeBroker(e.id) } : { label: "Connect", icon: "plug", run: () => D.openBroker(e.id) },
         "-",
         { label: "Open in a Mini Window", icon: "maximize", title: "This connection alone, in a small window of its own, always on top", run: () => openMiniItem("db", `Database · ${e.name}`, { kind: "db" }, { kind: "db", tab: miniConnTab(e) }, { x: window.screenX + x, y: window.screenY + y }) },
-        ...(me?.isAdmin ? ([
-          "-",
-          { label: "Edit connection…", icon: "edit", run: () => useBrokers.getState().edit({ ...e }) },
-          { label: "Duplicate…", icon: "copy", run: () => useBrokers.getState().edit({ ...e, id: undefined, name: e.name + " copy", hasPassword: false }) },
-        ] as MenuEntry[]) : []),
       ]);
       return;
     }
     const on = D.conns[e.id]?.status === "open";
     openMenu(x, y, [
-      on ? { label: "Disconnect", icon: "plug", run: () => void D.disconnect(e.id) } : { label: "Connect", icon: "plug", run: () => void open(e) },
+      on ? { label: "Disconnect", icon: "plug", run: () => void D.disconnect(e.id) } : { label: "Connect", icon: "plug", run: () => openConn(e) },
       ...(e.driver === "redis" ? [{ label: "Browser", icon: "key", run: () => void openRedis(e) }, { label: "Workbench", icon: "terminal", run: () => D.openRedis(e.id, "workbench") }]
         : e.driver === "elasticsearch" ? [{ label: "Cluster", icon: "server", run: () => void openES(e, "cluster") }, { label: "Indices", icon: "rows", run: () => void openES(e) }, { label: "Console", icon: "terminal", run: () => void openES(e, "console") }]
         : e.driver === "s3" ? [{ label: "Buckets", icon: "box", run: () => void openS3(e) }]
@@ -484,11 +475,6 @@ function DBSide() {
       ...(on && dbNames(e)?.length ? [{ label: "Choose databases…", icon: "database", title: "Which of the server's databases show under this connection here", run: () => setPicking({ e, x, y }) }] : []),
       "-",
       { label: "Open in a Mini Window", icon: "maximize", title: "This connection alone, in a small window of its own, always on top", run: () => openMiniItem("db", `Database · ${e.name}`, { kind: "db" }, { kind: "db", tab: miniConnTab(e) }, { x: window.screenX + x, y: window.screenY + y }) },
-      ...(me?.isAdmin ? ([
-        "-",
-        { label: "Edit connection…", icon: "edit", run: () => D.edit({ ...e }) },
-        { label: "Duplicate…", icon: "copy", run: () => D.edit({ ...e, id: undefined, name: e.name + " copy", hasPassword: false }) },
-      ] as MenuEntry[]) : []),
     ]);
   };
   // Every folder, with the ones above it (a connection in "A/B" makes A show too).
@@ -537,10 +523,6 @@ function DBSide() {
     for (const e of conns.filter((c) => c.folder && inFolder(c.folder, f))) await moveTo(e, p);
   };
   const folderMenu = (f: string, x: number, y: number) => openMenu(x, y, [
-    ...(me?.isAdmin ? [
-      { label: "New connection here…", icon: "plus", run: () => D.edit({ ...newConn(), folder: f }) },
-      { label: "New broker here…", icon: "send", title: "Kafka, NATS or RabbitMQ", run: () => useBrokers.getState().edit({ kind: "broker", folder: f }) },
-    ] : []),
     { label: "New subfolder…", icon: "folder", title: "A folder inside this one", run: () => void newFolder(x, y, f) },
     { label: "Rename…", icon: "edit", run: () => void renameFolder(f, x, y) },
     "-",
@@ -622,7 +604,7 @@ function DBSide() {
       <div key={e.id}>
         <div className={"dbx-node conn" + (here === e.id ? " here" : "")} title={(D.config.hideAddr ? e.name : connLabel(e)) + (e.tunnelId ? " — through an SSH host" : "") + " · drag it onto a folder"} draggable
           onDragStart={(x) => { x.dataTransfer.setData("text/x-db-conn", e.id); x.dataTransfer.effectAllowed = "move"; }} onDragEnd={() => setOver(undefined)}
-          onClick={() => void (browses(e.driver) ? browse(e) : e.driver === "redis" ? openRedis(e) : e.driver === "elasticsearch" ? openES(e) : e.driver === "s3" ? openS3(e) : open(e))} onContextMenu={(x) => { x.preventDefault(); connMenu(e, x.clientX, x.clientY); }}>
+          onClick={() => openConn(e)} onContextMenu={(x) => { x.preventDefault(); connMenu(e, x.clientX, x.clientY); }}>
           {browses(e.driver) || e.driver === "redis" || e.driver === "elasticsearch" || e.driver === "s3" ? <Twist open={exp} onClick={() => void twist(e)} /> : <Icon name={exp ? "chevD" : "chevR"} size={10} />}
           <DriverIcon driver={e.driver} product={e.flavor} />
           <span className="grow ellipsis">{e.name}</span>
@@ -639,12 +621,12 @@ function DBSide() {
           )}
           {st?.status === "error" && (
             <span className="dbx-cta err" onClick={(x) => x.stopPropagation()}>
-              <button title={st.error} onClick={() => void ready(e)}><Icon name="alert" size={11} />Retry</button>
+              <button title={st.error} onClick={() => openConn(e)}><Icon name="alert" size={11} />Retry</button>
             </span>
           )}
           {(!st || st.status === "closed") && (
             <span className="dbx-cta" onClick={(x) => x.stopPropagation()}>
-              <button title="Connect (opens nothing)" onClick={() => void ready(e)}>Connect</button>
+              <button title="Connect — opens the connection's view" onClick={() => openConn(e)}>Connect</button>
               <button title="Connect, then open…" onClick={(x) => connectMenu(e, x)}><Icon name="chevD" size={10} /></button>
             </span>
           )}
@@ -665,25 +647,19 @@ function DBSide() {
       <div className="back static"><Icon name="database" size={14} /><b>Database</b><span className="spacer" />
         <button className="btn ghost xs icon" title="Data operations — runs the backend owns" onClick={() => openOperations()}><Icon name="history" size={13} /></button>
         <button className="btn ghost xs icon" title="New folder" onClick={(x) => void newFolder(x.clientX, x.clientY)}><Icon name="folder" size={13} /></button>
-        <button className="btn ghost xs icon" title="New database — CREATE DATABASE on a connection" onClick={(x) => {
-          const r = x.currentTarget.getBoundingClientRect(), list = conns.filter(canCreateDb);
-          if (!list.length) { useApp.getState().fail(new Error("No connection to create a database on — PostgreSQL, MySQL or ClickHouse, not read only")); return; }
-          if (list.length === 1) { void newDatabase(list[0], r.left, r.bottom + 4); return; }
-          openMenu(r.left, r.bottom + 4, list.map((e) => ({ label: e.name, icon: "database", run: () => void newDatabase(e, r.left, r.bottom + 4) })));
-        }}><Icon name="database" size={13} /></button>
-        {me?.isAdmin && <button className="btn ghost xs icon" title="New connection — a database or a message broker" onClick={(x) => {
-          const r = x.currentTarget.getBoundingClientRect();
-          openMenu(r.left, r.bottom + 4, [
-            { label: "Database connection…", icon: "database", title: "Pick the database, then its details", run: () => D.edit(newConn()) },
-            { label: "Message broker…", icon: "send", title: "Kafka, NATS or RabbitMQ", run: () => useBrokers.getState().edit({ kind: "broker" }) },
-          ]);
-        }}><Icon name="plus" size={13} /></button>}
+        {conns.some(canCreateDb) && (
+          <button className="btn ghost xs icon" title="New database — CREATE DATABASE on a connection" onClick={(x) => {
+            const r = x.currentTarget.getBoundingClientRect(), list = conns.filter(canCreateDb);
+            if (list.length === 1) { void newDatabase(list[0], r.left, r.bottom + 4); return; }
+            openMenu(r.left, r.bottom + 4, list.map((e) => ({ label: e.name, icon: "database", run: () => void newDatabase(e, r.left, r.bottom + 4) })));
+          }}><Icon name="database" size={13} /></button>
+        )}
       </div>
       {conns.length > 0 && <div className="dbx-filter"><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter tables…" /></div>}
       <div className={"dbx-tree" + (over === "" ? " drop" : "")} {...dropOn("")}>
         {folders.filter((f) => !folderParent(f)).map(folderNode)}
         {conns.filter((e) => !e.folder).map(node)}
-        {!conns.length && <div className="sshw-none" style={{ padding: 14 }}>{me?.isAdmin ? "No connections yet — add one with +." : "No connections yet — an admin adds them."}</div>}
+        {!conns.length && <div className="sshw-none" style={{ padding: 14 }}>{me?.isAdmin ? "No connections yet — add one under Administration → Connections." : "No connections yet — an admin adds them."}</div>}
         <Scripts conns={dbConns(all)} />
       </div>
       {picking && <DbPicker conn={picking.e} all={dbNames(picking.e) ?? []} x={picking.x} y={picking.y} onClose={() => setPicking(undefined)} />}
@@ -1316,7 +1292,6 @@ function DBTabs({ side, active: paneActive, onDrag }: { /** the split view's sid
   const D = useDB.getState();
   const tabs = side ? all.filter((t) => sideOf(t) === side) : all;
   const busy = useRunningTabs();
-  const me = useServerMe();
   const shown = side && split ? split[side] : active; // the tab this strip's side shows
   const [over, setOver] = useState<string>(); // where a dragged tab would go: before this tab ("": at the end)
   const strip = useRef<HTMLDivElement>(null);
@@ -1339,7 +1314,7 @@ function DBTabs({ side, active: paneActive, onDrag }: { /** the split view's sid
     // It opens on this side: this side comes into focus first.
     if (shown && shown !== active) D.activate(shown);
     const a = all.find((t) => t.id === shown), conn = (a?.kind !== "broker" ? a?.conn : undefined) ?? dbConns(list)[0]?.id;
-    if (conn) D.openQuery(conn, "", undefined, a?.database); else if (me?.isAdmin) D.edit(newConn());
+    if (conn) D.openQuery(conn, "", undefined, a?.database);
   };
   const isTab = (e: React.DragEvent) => e.dataTransfer.types.includes("text/x-db-tab");
   /** A tab dropped on this strip: into this side's group, before one of its tabs or at the end. */
@@ -1407,10 +1382,9 @@ function diagTarget(e: Partial<VaultEntry>, list: VaultEntry[]): string | undefi
   return `${m?.[1] || first}:${Number(m?.[2]) || e.port || driverOf(e.driver).port}`;
 }
 
-function Waiting({ st, conn, noEdit }: { st?: ConnState; conn: VaultEntry; /** no Edit connection (a query tab) */ noEdit?: boolean }) {
+function Waiting({ st, conn }: { st?: ConnState; conn: VaultEntry }) {
   const list = useVault((v) => v.list);
   const hideAddr = useDB((d) => !!d.config.hideAddr);
-  const me = useServerMe();
   const target = diagTarget(conn, list);
   if (!st || st.status === "closed") return (
     <div className="dbx-wait">
@@ -1426,7 +1400,6 @@ function Waiting({ st, conn, noEdit }: { st?: ConnState; conn: VaultEntry; /** n
       <div className="bq-row" style={{ marginTop: 8 }}>
         <button className="btn sm" onClick={() => void useDB.getState().connect(conn.id)}><Icon name="refresh" size={12} />Try again</button>
         {target && <button className="btn sm ghost" title="Network diagnosis is only in the Melaio desktop app" onClick={() => useApp.getState().notify("Network diagnosis is only in the Melaio desktop app.")}><Icon name="route" size={12} />Diagnose network</button>}
-        {!noEdit && me?.isAdmin && <button className="btn sm ghost" onClick={() => useDB.getState().edit({ ...conn })}><Icon name="edit" size={12} />Edit connection…</button>}
       </div>
     </div>
   );
@@ -1579,7 +1552,7 @@ function Scripts({ conns }: { conns: VaultEntry[] }) {
   ]);
   return (
     <div className="dbx-scripts">
-      <div className="dbx-node folder" title="Queries saved with ⌘S in a query tab, and drafts — what you typed and didn't save" onClick={() => D.toggle("scripts", !open)}>
+      <div className="dbx-node folder" title="Queries saved with ⌘S in a query tab — kept on the server for your account — and drafts, what you typed and didn't save" onClick={() => D.toggle("scripts", !open)}>
         <Icon name={open ? "chevD" : "chevR"} size={10} /><Icon name="code" size={12} /><span className="grow">My scripts</span><span className="dbx-n">{scripts.length}</span>
       </div>
       {open && <>
@@ -2010,23 +1983,26 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
     if (first) setCell({ r, c: first });
     wrap.current?.scrollTo({ top: 0 });
   };
-  /** Sorts by a column: a click cycles it alone (asc, desc, off); ⇧-click adds it after the columns already sorting. */
-  const sortBy = (c: string, desc?: boolean, add = false) => guard(() => {
+  /** A click adds the column to the sort (ascending) or turns its direction; ⇧-click sorts by it alone; the menu replaces, removes or clears. */
+  const sortBy = (c: string, desc?: boolean, only = false) => guard(() => {
     setOffset(0);
     setOrder((o) => {
       const at = o.findIndex((t) => t.col === c);
-      if (desc !== undefined) return at < 0 ? (add ? [...o, { col: c, desc }] : [{ col: c, desc }]) : o.map((t, i) => (i === at ? { col: c, desc } : t));
-      if (at < 0) return add ? [...o, { col: c, desc: false }] : [{ col: c, desc: false }];
-      if (!o[at].desc) return o.map((t, i) => (i === at ? { col: c, desc: true } : t));
-      return o.filter((_, i) => i !== at);
+      if (desc !== undefined) {
+        if (only) return [{ col: c, desc }];
+        return at < 0 ? [...o, { col: c, desc }] : o.map((t, i) => (i === at ? { col: c, desc } : t));
+      }
+      if (only) return [{ col: c, desc: at >= 0 && o.length === 1 ? !o[at].desc : false }];
+      if (at < 0) return [...o, { col: c, desc: false }];
+      return o.map((t, i) => (i === at ? { col: c, desc: !t.desc } : t));
     });
   })();
   const headMenu = (e: React.MouseEvent, c: string) => {
     e.preventDefault();
     openMenu(e.clientX, e.clientY, [
-      { label: "Sort ascending", icon: "chevU", run: () => sortBy(c, false) },
-      { label: "Sort descending", icon: "chevD", run: () => sortBy(c, true) },
-      ...(order.some((t) => t.col === c) ? [] : [{ label: "Add to the sort", icon: "plus", title: "After the columns already sorting — ⇧-clicking the header does the same", run: () => sortBy(c, false, true) }]),
+      { label: "Sort only by this column — ascending", icon: "chevU", run: () => sortBy(c, false, true) },
+      { label: "Sort only by this column — descending", icon: "chevD", run: () => sortBy(c, true, true) },
+      ...(order.some((t) => t.col === c) ? [{ label: "Remove from the sort", run: () => guard(() => { setOffset(0); setOrder((o) => o.filter((t) => t.col !== c)); })() }] : []),
       ...(order.length ? [{ label: order.length > 1 ? "Clear the sort" : "Clear sort", run: () => guard(() => { setOffset(0); setOrder([]); })() }] : []),
       "-",
       ...(conn.driver !== "mongodb" && !BINARY.test(typeOf(c)) && !COMPLEX.test(typeOf(c)) ? [{ label: "Filter by its values…", icon: "filter", title: "The column's values with their counts — keep or leave out the ones you pick", run: () => guard(() => setValues(c))() }] : []),
@@ -2066,7 +2042,9 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
     }
     if (canEdit(c) && !gone) {
       items.push("-", { label: "Edit", icon: "edit", run: () => setCell({ r, c }) });
-      if (info.columns.find((x) => x.name === c)?.nullable) items.push({ label: "Set NULL", icon: "circle", run: () => setValue(r, c, null) });
+      // Always offered: a column that can't take NULL says so when Save runs — more telling than a missing item.
+      const colNotNull = info.columns.find((x) => x.name === c)?.nullable === false;
+      items.push({ label: "Set NULL", icon: "circle", title: colNotNull ? "The column is NOT NULL — Save will refuse it" : "Write NULL into this column", run: () => setValue(r, c, null) });
       // A new row's value can go again: the column is left out of the INSERT, so the database fills it (its default, an auto-generated id…).
       const j = r.startsWith("n") ? +r.slice(1) : -1;
       if (j >= 0 && added[j]?.[c] !== undefined) {
@@ -2306,7 +2284,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
             </span></th>{shown.map((name) => {
               const type = typeOf(name) || res.columns.find((x) => x.name === name)?.type || "", rule = ruled.why[name], at = order.findIndex((t) => t.col === name);
               return (
-                <th key={name} className={at >= 0 ? "sorted" : undefined} onClick={(e) => sortBy(name, undefined, e.shiftKey)} onContextMenu={(e) => headMenu(e, name)} title={`${name} — ${type} · click to sort, ⇧-click adds another sort, right-click for more${rule && (rule.place === "first" || rule.place === "last") ? `\nPlaced ${rule.place} by the column rule “${rule.pattern}”` : ""}`}>
+                <th key={name} className={at >= 0 ? "sorted" : undefined} onClick={(e) => sortBy(name, undefined, e.shiftKey)} onContextMenu={(e) => headMenu(e, name)} title={`${name} — ${type} · click adds it to the sort, ⇧-click sorts by it alone, right-click for more${rule && (rule.place === "first" || rule.place === "last") ? `\nPlaced ${rule.place} by the column rule “${rule.pattern}”` : ""}`}>
                   <span className="dbx-th">{rule && (rule.place === "first" || rule.place === "last") && <span className="dbx-ruled">{rule.place === "first" ? "⇤" : "⇥"}</span>}{keyCols.includes(name) && <span className="dbx-key"><Icon name="key" size={10} /></span>}{name}<span className="dbx-type">{type}</span>{at >= 0 && <span className="dbx-sortb">{order.length > 1 ? `${at + 1} ` : ""}{order[at].desc ? "DESC" : "ASC"}</span>}
                     {blurred.includes(name) && <BlurEye seen={seen.cols.includes(name)} onClick={() => toggleSeen(name)} />}</span>
                   <span className="dbx-colrs" title="Drag to resize — double-click to fit" onPointerDown={cw.startResize(name)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); cw.fit(name); }} />
@@ -5980,12 +5958,11 @@ function QueryPage({ tab }: { tab: DBTab }) {
     const cur = S.tabs.find((x) => x.id === tab.id);
     if (!cur || !(cur.sql ?? "").trim()) return;
     const sc = cur.scriptId ? S.scripts.find((s) => s.id === cur.scriptId) : undefined;
-    if (sc && !asNew) { S.saveScript(tab.id); useApp.getState().notify(`Saved ${sc.name}`); return; }
+    if (sc && !asNew) { if (await S.saveScript(tab.id)) useApp.getState().notify(`Saved ${sc.name}`); return; }
     const b = qbox.current?.getBoundingClientRect();
     const name = (await askText((b?.left ?? 200) + 24, (b?.top ?? 120) + 24, asNew ? "Save as a new script" : "Save the script as", "Monthly revenue", sc?.name ?? (/^Query \d+$/.test(cur.title) ? "" : cur.title)))?.trim();
     if (!name) return;
-    S.saveScript(tab.id, name);
-    useApp.getState().notify(`Saved ${name} in My scripts`);
+    if (await S.saveScript(tab.id, name)) useApp.getState().notify(`Saved ${name} in My scripts`);
   };
   if (!conn) return <Gone />;
   const empty = !(tab.sql ?? "").trim();
@@ -6003,7 +5980,7 @@ function QueryPage({ tab }: { tab: DBTab }) {
           {dml && <button className="btn ghost xs icon dbx-preview" disabled={st?.status !== "open" || !!running} title="Preview changes — the rows the UPDATE or DELETE at the caret (or selected) would touch, with the new values beside them; nothing changes" onClick={() => void preview()}><Icon name="eye" size={13} /></button>}
           <span className="dbx-tool-sep" />
           {conn.driver !== "mongodb" && <button className="btn ghost xs icon" disabled={empty} title="Format the SQL — the selection, or all of it (⇧⌥F)" onClick={() => fmt.current()}><Icon name="code" size={13} /></button>}
-          <button className="btn ghost xs icon" disabled={empty} title={script ? `Save ${script.name} (⌘S) — ⇧⌘S saves a copy` : "Save in My scripts (⌘S)"} onClick={() => void saveScript()}>
+          <button className="btn ghost xs icon" disabled={empty} title={script ? `Save ${script.name} (⌘S) — ⇧⌘S saves a copy` : "Save in My scripts — kept on the server (⌘S)"} onClick={() => void saveScript()}>
             <Icon name="file" size={13} />{script && script.sql !== tab.sql && <span className="dbx-tool-dot" />}
           </button>
           <button className="btn ghost xs icon" title="AI: available in the Melaio desktop app" onClick={() => useApp.getState().notify("AI is available in the Melaio desktop app.")}><Icon name="sparkle" size={13} /></button>
@@ -6023,7 +6000,7 @@ function QueryPage({ tab }: { tab: DBTab }) {
             onChange={(v) => { void api.dbEndSession(tab.conn, tab.id).catch(() => undefined); D.patchTab(tab.id, { database: v }); setResults(undefined); }} />
         )}
       </div>
-      {st?.status !== "open" && <Waiting st={st} conn={conn} noEdit />}
+      {st?.status !== "open" && <Waiting st={st} conn={conn} />}
       <div className="dbx-q" ref={qbox} style={{ gridTemplateRows: `minmax(60px, ${split}%) 6px minmax(0, 1fr)` }}>
         <div className="dbx-qtop">
           <SqlEditor value={tab.sql ?? ""} onChange={(v) => D.patchTab(tab.id, { sql: v })} driver={conn.driver} tables={tables} columnsOf={conn.driver === "mongodb" ? undefined : columnsOf} problem={problem}
@@ -6250,20 +6227,23 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
   useEffect(() => { gwrap.current?.scrollTo({ top: 0 }); }, [r]);
   const widthReset = useMemo(() => ({ r, fontSize: grid.fontSize }), [r, grid.fontSize]);
   const cw = useColWidths(widthReset, (n, max) => { const j = +n, c = r.columns[j]; return guessWidth(c?.name ?? "", c?.type ?? "", r.rows.slice(0, 80).map((x) => cellText(x[j] ?? null)), max ?? (plan ? 1600 : 360), grid.fontSize); });
-  /** A click cycles the column alone (asc, desc, off); ⇧-click adds it after the columns already sorting. */
-  const sortBy = (j: number, desc?: boolean, add = false) => setSort((s) => {
+  /** A click adds the column to the sort (ascending) or turns its direction; ⇧-click sorts by it alone; the menu replaces, removes or clears. */
+  const sortBy = (j: number, desc?: boolean, only = false) => setSort((s) => {
     const at = s.findIndex((t) => t.j === j);
-    if (desc !== undefined) return at < 0 ? (add ? [...s, { j, desc }] : [{ j, desc }]) : s.map((t, k) => (k === at ? { j, desc } : t));
-    if (at < 0) return add ? [...s, { j, desc: false }] : [{ j, desc: false }];
-    if (!s[at].desc) return s.map((t, k) => (k === at ? { j, desc: true } : t));
-    return s.filter((_, k) => k !== at);
+    if (desc !== undefined) {
+      if (only) return [{ j, desc }];
+      return at < 0 ? [...s, { j, desc }] : s.map((t, k) => (k === at ? { j, desc } : t));
+    }
+    if (only) return [{ j, desc: at >= 0 && s.length === 1 ? !s[at].desc : false }];
+    if (at < 0) return [...s, { j, desc: false }];
+    return s.map((t, k) => (k === at ? { j, desc: !t.desc } : t));
   });
   const headMenu = (e: React.MouseEvent, j: number) => {
     e.preventDefault();
     openMenu(e.clientX, e.clientY, [
-      { label: "Sort ascending", icon: "chevU", run: () => sortBy(j, false) },
-      { label: "Sort descending", icon: "chevD", run: () => sortBy(j, true) },
-      ...(sort.some((t) => t.j === j) ? [] : [{ label: "Add to the sort", icon: "plus", title: "After the columns already sorting — ⇧-clicking the header does the same", run: () => sortBy(j, false, true) }]),
+      { label: "Sort only by this column — ascending", icon: "chevU", run: () => sortBy(j, false, true) },
+      { label: "Sort only by this column — descending", icon: "chevD", run: () => sortBy(j, true, true) },
+      ...(sort.some((t) => t.j === j) ? [{ label: "Remove from the sort", run: () => setSort((s) => s.filter((t) => t.j !== j)) }] : []),
       ...(sort.length ? [{ label: sort.length > 1 ? "Clear the sort" : "Original order", run: () => setSort([]) }] : []),
       "-",
       { label: "Fit the column", run: () => cw.fit(String(j)) },
@@ -6310,7 +6290,7 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
             <table className={"dbx-grid fixed" + (plan ? " pre" : "")} style={{ width: 52 + r.columns.reduce((s, _, j) => s + cw.width(String(j)), 0) }}>
               <colgroup><col style={{ width: 52 }} />{r.columns.map((_, j) => <col key={j} style={{ width: cw.width(String(j)) }} />)}<col /></colgroup>
               <thead><tr><th className="rn">#</th>{r.columns.map((c, j) => (
-                <th key={j} className={sort.some((t) => t.j === j) ? "sorted" : undefined} title={`${c.name} — ${c.type} · click to sort, ⇧-click adds another sort, right-click for more`} onClick={(e) => sortBy(j, undefined, e.shiftKey)} onContextMenu={(e) => headMenu(e, j)}>
+                <th key={j} className={sort.some((t) => t.j === j) ? "sorted" : undefined} title={`${c.name} — ${c.type} · click adds it to the sort, ⇧-click sorts by it alone, right-click for more`} onClick={(e) => sortBy(j, undefined, e.shiftKey)} onContextMenu={(e) => headMenu(e, j)}>
                   <span className="dbx-th">{c.name}<span className="dbx-type">{c.type}</span>{sort.findIndex((t) => t.j === j) >= 0 && <span className="dbx-sortb">{sort.length > 1 ? `${sort.findIndex((t) => t.j === j) + 1} ` : ""}{sort[sort.findIndex((t) => t.j === j)].desc ? "DESC" : "ASC"}</span>}
                     {blurred.includes(c.name) && <BlurEye seen={seen.cols.includes(c.name)} onClick={() => toggleSeen(j)} />}</span>
                   <span className="dbx-colrs" title="Drag to resize — double-click to fit" onPointerDown={cw.startResize(String(j))} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); cw.fit(String(j)); }} />
@@ -6425,11 +6405,7 @@ function Start() {
         </div>
         <span className="spacer" />
         <button className="btn ghost sm" title={hideAddr ? "Show the connections' hosts and ports" : "Blur the connections' hosts and ports (screen sharing)"} onClick={() => D.setHideAddr(!hideAddr)}><Icon name="eye" size={12} />{hideAddr ? "Show addresses" : "Hide addresses"}</button>
-        {me?.isAdmin && <>
-          <button className="btn sm" title="Kafka, NATS, RabbitMQ" onClick={() => useBrokers.getState().edit({ kind: "broker" })}><Icon name="send" size={12} />New broker…</button>
-          <button className="btn ghost sm" title="This server: users, roles, connections and audit (admins)" onClick={() => useApp.getState().go({ kind: "dbadmin" })}><Icon name="shield" size={12} />Administration</button>
-          <button className="btn primary sm" onClick={() => D.edit(newConn())}><Icon name="plus" size={12} />New connection</button>
-        </>}
+        {me?.isAdmin && <button className="btn ghost sm" title="This server: users, roles, connections and audit (admins)" onClick={() => useApp.getState().go({ kind: "dbadmin" })}><Icon name="shield" size={12} />Administration</button>}
       </div>
       <div className="dbx-start-metrics">
         <div className="dbx-start-metric"><Icon name="plug" size={14} /><span>Open</span><b>{fmtCount(openCount)}</b></div>
@@ -6438,7 +6414,7 @@ function Start() {
         <div className="dbx-start-metric"><Icon name="history" size={14} /><span>Recent</span><b>{fmtCount(history.length)}</b></div>
       </div>
       <div className="sshw-scroll">
-        {!conns.length && <div className="sshw-empty"><Icon name="database" size={22} /><div><b>No connections yet.</b>{me?.isAdmin ? " Add a database — on this Mac, on a server, or behind an SSH host you keep in the Vault." : " An admin adds database connections; the ones your roles allow appear here."}</div>{me?.isAdmin && <button className="btn primary sm" onClick={() => D.edit(newConn())}>New connection</button>}</div>}
+        {!conns.length && <div className="sshw-empty"><Icon name="database" size={22} /><div><b>No connections yet.</b>{me?.isAdmin ? " Add one under Administration → Connections." : " An admin adds database connections; the ones your roles allow appear here."}</div></div>}
         {conns.length > 0 && (
           <div className="card vault-card">
             {conns.map((e) => (
@@ -6461,7 +6437,6 @@ function Start() {
                         <button className="btn sm" onClick={() => D.openOverview(e.id)}><Icon name="database" size={12} />View</button>
                       </>
                     : <button className="btn sm" onClick={() => D.openQuery(e.id)}><Icon name="code" size={12} />New query</button>}
-                  {me?.isAdmin && <button className="btn ghost sm icon" title="Edit" onClick={() => D.edit({ ...e })}><Icon name="edit" size={12} /></button>}
                 </div>
               </div>
             ))}
@@ -6589,14 +6564,13 @@ function ProductIcon({ p }: { p: DBProduct }) {
     : <span className="dbx-drv big dbx-mono" style={{ background: p.color }}>{p.mono}</span>;
 }
 
-/** New connection, first step: the databases by category (a count each), searchable; those marked soon are shown, not offered. */
+/** New connection, first step: the databases by category (a count each), searchable. */
 function EnginePicker({ current, onPick, onClose }: { current?: string; onPick(p: DBProduct): void; onClose(): void }) {
   const [cat, setCat] = useState<DBCategory | "all">("all");
   const [q, setQ] = useState("");
   const needle = q.trim().toLowerCase();
   const matches = (p: DBProduct) => !needle || `${p.label} ${p.blurb} ${p.id}`.toLowerCase().includes(needle);
-  const shown = DB_PRODUCTS.filter((p) => (cat === "all" || p.cats.includes(cat)) && matches(p))
-    .sort((a, b) => Number(!!a.soon) - Number(!!b.soon)); // the ones offered first
+  const shown = DB_PRODUCTS.filter((p) => (cat === "all" || p.cats.includes(cat)) && matches(p));
   const count = (c: DBCategory | "all") => DB_PRODUCTS.filter((p) => (c === "all" || p.cats.includes(c)) && matches(p)).length;
   return (
     <Dialog wide plain className="dbx-picker-dlg" title="New connection" sub="Pick the database — the next step asks only what it needs, with its usual settings filled in." onClose={onClose}
@@ -6611,10 +6585,9 @@ function EnginePicker({ current, onPick, onClose }: { current?: string; onPick(p
           <input className="input" autoFocus value={q} placeholder="Search — Postgres, Supabase, Redis, Atlas…" spellCheck={false} onChange={(x) => setQ(x.target.value)} />
           <div className="dbx-picks">
             {shown.map((p) => (
-              <button type="button" key={p.id} className={"dbx-pick" + (current === p.id ? " on" : "") + (p.soon ? " soon" : "")} disabled={p.soon}
-                title={p.soon ? "Needs a driver of its own — not in Melaio yet" : p.label} onClick={() => onPick(p)}>
+              <button type="button" key={p.id} className={"dbx-pick" + (current === p.id ? " on" : "")} title={p.label} onClick={() => onPick(p)}>
                 <ProductIcon p={p} />
-                <span className="dbx-pick-t"><b>{p.label}{p.soon && <span className="chip sm">soon</span>}</b><span className="faint">{p.blurb}</span></span>
+                <span className="dbx-pick-t"><b>{p.label}</b><span className="faint">{p.blurb}</span></span>
               </button>
             ))}
             {!shown.length && <div className="faint">Nothing matches “{q.trim()}”.</div>}
@@ -6625,7 +6598,7 @@ function EnginePicker({ current, onPick, onClose }: { current?: string; onPick(p
   );
 }
 
-function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose(): void }) {
+export function ConnEditor({ draft, onClose, connectOnSave = true }: { draft: Partial<VaultEntry>; onClose(): void; /** Connect after saving (the Database screen); Administration passes false. */ connectOnSave?: boolean }) {
   const hosts = byKind(useVault((v) => v.list), "ssh");
   const addrCls = useDB((d) => d.config.hideAddr) ? "input mono dbx-addr-hidden" : "input mono";
   const [e, setE] = useState<Partial<VaultEntry>>({ ...draft, kind: "db" });
@@ -6746,7 +6719,7 @@ function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose():
       if (draft.id && moved) await D.disconnect(s.id); // the next use connects as saved
       useApp.getState().notify(`${draft.id ? "Saved" : "Added"} ${s.name}`);
       onClose();
-      void D.connect(s.id);
+      if (connectOnSave) void D.connect(s.id);
     } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
   };
   const pick = async () => { const p = await api.dbPickFile().catch(() => ""); if (p) set({ database: p, name: e.name || p.split("/").pop() }); };

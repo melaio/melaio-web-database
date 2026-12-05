@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	auditDefaultLimit = 200
+	auditDefaultLimit = 100
 	auditMaxLimit     = 5000
 	auditExportLimit  = 10000
 )

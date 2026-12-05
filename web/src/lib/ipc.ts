@@ -42,7 +42,7 @@ import type { ForgeNote } from "./types";
 import type { BenchPlan, BenchReq, BenchTask, EfficiencyReport, EfficiencyReq, Experiment, ExperimentDecision, ExperimentReq, IngestStatus, Insight, InsightsReq, SetupChange, SetupTimeline, SetupTimelineReq } from "./types";
 import type { DocAITemplates, DocAIStartReq, DocAIRun, DocAIActReq, DocAIPlan, DocAIPlanReq, DocAIStaleDoc, DocAIStyle } from "./docai-types";
 import type { DBDashStats, DBLockRow, DBScriptReq, DBScriptRes, DBSession, DBTableSize } from "./types";
-import type { DBAIReq, DBAIRes, DBAskEvent, DBColRule, DBEditReq, DBExportReq, DBExportRes, DBHistoryEntry, DBInfo, DBPlan, DBResult, DBRowsReq, DBSchema, DBSchemaDiff, DBSchemaObject, DBSearchReq, DBSearchRes, DBStmt, DBSyncReq, DBTableDraft, DBTableInfo } from "./types";
+import type { DBAIReq, DBAIRes, DBAskEvent, DBColRule, DBEditReq, DBExportReq, DBExportRes, DBHistoryEntry, DBInfo, DBPlan, DBResult, DBRowsReq, DBSavedScript, DBSchema, DBSchemaDiff, DBSchemaObject, DBSearchReq, DBSearchRes, DBStmt, DBSyncReq, DBTableDraft, DBTableInfo } from "./types";
 import type { DBAnalyzeMaskReq, DBAnalyzeMaskRes, DBAnalyzeSeedReq, DBAnalyzeSeedRes, DBAnalyzeSubsetReq, DBAnalyzeSubsetRes, DBAnalyzeTransferReq, DBAnalyzeTransferRes, DBCompareReq, DBCompareRes, DBDumpReq, DBDumpRes, DBExportMaskReq, DBExportMaskRes, DBImportOpts, DBImportPreview, DBImportReq, DBImportRes, DBMaskKeyReq, DBMaskKeyRes, DBMaskPreview, DBOperationRun, DBPreviewMaskReq, DBPreviewSubsetReq, DBRecipe, DBRecipeFile, DBRecipeImportReq, DBRecipeImportRes, DBSeedExportReq, DBSeedPreview, DBStartOperationReq, DBSubsetPreview, DBTransferReq, DBTransferRes } from "./types";
 import type { ESRequest, ESResponse, RedisCmdReq, RedisExecRes, RedisInfo, RedisKeyReq, RedisKeyValue, RedisScanReq, RedisScanRes, RedisSubState, RedisValue, S3Bucket, S3BucketList, S3CopyReq, S3DeleteReq, S3Drop, S3Event, S3ListReq, S3MetaReq, S3ObjectHead, S3ObjectList, S3Preview, S3PresignReq, S3RenameReq, S3TagsReq, S3TransferReq } from "./types";
 import type { NetReport, NetReq, NetRoute } from "./types";
@@ -1167,6 +1167,12 @@ export interface Api {
   dbExportRecipe(id: string): Promise<DBRecipeFile>;
   /** Saves a recipe file, remapping its connection ids; missing lists the ones this machine has no vault entry for. */
   dbImportRecipe(req: DBRecipeImportReq): Promise<DBRecipeImportRes>;
+  /** My scripts, kept on the server for the signed-in account (API-DB-SCRIPT-LIST), the newest change first. */
+  dbScripts(): Promise<DBSavedScript[]>;
+  /** Saves one (API-DB-SCRIPT-SAVE): an id the account doesn't have yet creates it, otherwise it updates it. */
+  dbSaveScript(s: DBSavedScript): Promise<DBSavedScript>;
+  /** Removes one (API-DB-SCRIPT-DELETE). */
+  dbDeleteScript(id: string): Promise<void>;
   /** How many days a finished run's report is kept. */
   dbOperationRetention(): Promise<number>;
   /** Changes it (1 to 3650 days). */
@@ -2499,6 +2505,9 @@ const wailsApi: Api = {
   dbDeleteRecipe: (id) => call<void>("DBDeleteRecipe", id).catch(dbErr),
   dbExportRecipe: (id) => call<DBRecipeFile>("DBExportRecipe", id).catch(dbErr),
   dbImportRecipe: (q) => call<DBRecipeImportRes>("DBImportRecipe", q).catch(dbErr),
+  dbScripts: () => call<DBSavedScript[] | null>("DBScripts").then((x) => x ?? []).catch(dbErr),
+  dbSaveScript: (s) => call<DBSavedScript>("DBSaveScript", s).catch(dbErr),
+  dbDeleteScript: (id) => call<void>("DBDeleteScript", id).catch(dbErr),
   dbOperationRetention: () => call<number>("DBOperationRetention"),
   dbSetOperationRetention: (d) => call<number>("DBSetOperationRetention", d),
   dbCompare: (q, sig) => callC<DBCompareRes>(sig, "DBCompare", q).then((r) => ({ ...r, columns: r.columns ?? [], added: r.added ?? [], removed: r.removed ?? [], modified: (r.modified ?? []).map((m) => ({ ...m, changes: m.changes ?? [] })) })).catch(dbErr),

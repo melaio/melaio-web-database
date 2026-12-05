@@ -20,7 +20,7 @@ export function AuditPanel({ api = adminApi }: { api?: AdminApi }) {
   const [result, setResult] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [limit, setLimit] = useState("200");
+  const [limit, setLimit] = useState("100");
   const [days, setDays] = useState("");
   const [retentionError, setRetentionError] = useState("");
   const [retentionNotice, setRetentionNotice] = useState("");
@@ -29,7 +29,7 @@ export function AuditPanel({ api = adminApi }: { api?: AdminApi }) {
   const loadInitial = useCallback(async () => {
     setError("");
     try {
-      setEntries(await api.audit({ limit: 200 }));
+      setEntries(await api.audit({ limit: 100 }));
     } catch (err) {
       setError(message(err, "The audit log could not be loaded."));
     }
@@ -163,7 +163,7 @@ export function AuditPanel({ api = adminApi }: { api?: AdminApi }) {
                 <td>{e.database}</td>
                 <td>{e.function}</td>
                 <td>{e.profile}</td>
-                <td className="dbadmin-stmt">{e.statement}</td>
+                <td className="dbadmin-stmt" title={e.statement}><span>{e.statement}</span></td>
                 <td>{e.result}</td>
                 <td>{e.rows}</td>
                 <td>{e.durationMs}</td>

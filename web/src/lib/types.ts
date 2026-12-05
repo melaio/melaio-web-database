@@ -1450,6 +1450,8 @@ export interface DBExportRes { rows: number; ms: number; cut?: string }
 export interface DBEdit { op: "update" | "insert" | "delete"; key?: Record<string, DBValue>; values?: Record<string, DBValue>; /** the row as it was (an update's, a delete's): for the SQL that undoes the save */ old?: Record<string, DBValue> }
 /** A run of a query tab or a grid's save, kept in the app's database. rollback: the SQL that undoes a save; source: where it came from. */
 export interface DBHistoryEntry { id?: string; conn: string; database?: string; sql: string; at: number; ms?: number; error?: string; affected?: number; rollback?: string; source?: "editor" | "grid" | "ai" | "mcp" | "structure" | "sync" | "import" | "script" }
+/** A query the account saved on the server (API-DB-SCRIPT-*): where it runs, and when it last changed (Unix ms). */
+export interface DBSavedScript { id: string; name: string; sql: string; conn?: string; database?: string; updated: number }
 /** A column rule, kept in the app's database: columns named like pattern (* matches anything) go first or last in the Data grid, or are hidden or blurred until picked. */
 export interface DBColRule { pattern: string; place: "first" | "last" | "hide" | "blur" }
 export type DBImportFormat = "csv" | "tsv" | "json" | "jsonl" | "xlsx";

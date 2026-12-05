@@ -2,6 +2,15 @@
 <html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // The light or dark look this browser last chose (src/lib/theme.ts), before the first paint.
+      (() => {
+        try {
+          const saved = localStorage.getItem("melaio.theme") || localStorage.getItem("melaio.login.theme");
+          if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
+        } catch { /* private mode: the dark look */ }
+      })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>Web Database</title>

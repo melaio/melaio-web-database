@@ -25,6 +25,9 @@ services:
       - .env
     volumes:
       - melaio-web-db-data:/data
+      # The demo's connections; SEED_CONNECTIONS_FILE=/seed/connections.json in
+      # .env turns them on (they are created only while their name is new).
+      - ./demo/seed:/seed:ro
       # ADMIN_PASSWORD_FILE and MASTER_KEY_FILE read a mounted file; it must be
       # readable by uid 65532, the image's nonroot user (chmod 0444).
       # - ./secrets/admin_password:/run/secrets/admin_password:ro

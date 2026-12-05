@@ -4,14 +4,13 @@
 const BASE = (import.meta.env.BASE_URL ?? "/") + "dbicons/";
 
 const FILES: Record<string, string> = {
-  postgres: "postgres", mysql: "mysql", mariadb: "mariadb", mssql: "sqlserver", oracle: "oracle",
+  postgres: "postgres", mysql: "mysql", mariadb: "mariadb",
   cockroachdb: "cockroachdb", tidb: "tidb", "tidb-cloud": "tidb", oceanbase: "oceanbase",
   clickhouse: "clickhouse", "clickhouse-cloud": "clickhouse", redshift: "redshift", doris: "doris", starrocks: "starrocks",
-  snowflake: "snowflake", bigquery: "bigquery",
   mongodb: "mongodb", "mongodb-atlas": "mongodb",
   elasticsearch: "elasticsearch", "elastic-cloud": "elasticsearch",
-  redis: "redis", cassandra: "cassandra", dynamodb: "dynamodb", questdb: "questdb",
-  sqlite: "sqlite", duckdb: "duckdb", libsql: "turso.png",
+  redis: "redis", questdb: "questdb",
+  sqlite: "sqlite",
 };
 
 /** The logo's URL for a product id or a driver; undefined when there is none. */

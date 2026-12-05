@@ -62,6 +62,60 @@ services:
       - ./seed/mongo:/docker-entrypoint-initdb.d:ro
     networks: [app]
 
+  demo-clickhouse:
+    image: clickhouse/clickhouse-server:24
+    container_name: demo-clickhouse
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: analytics
+    ports: ["59000:9000", "58123:8123"]
+    volumes:
+      - demo-clickhouse:/var/lib/clickhouse
+      - ./seed/clickhouse:/docker-entrypoint-initdb.d:ro
+    networks: [app]
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  demo-elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+    container_name: demo-elasticsearch
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports: ["59200:9200"]
+    volumes:
+      - demo-elasticsearch:/usr/share/elasticsearch/data
+    networks: [app]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  demo-elasticsearch-seed:
+    image: curlimages/curl:8.10.1
+    container_name: demo-elasticsearch-seed
+    depends_on: [demo-elasticsearch]
+    restart: "no"
+    entrypoint:
+      - sh
+      - -c
+      - |
+        until curl -fsS -o /dev/null http://demo-elasticsearch:9200/; do sleep 2; done
+        curl -fsS -X PUT http://demo-elasticsearch:9200/products -H 'Content-Type: application/json' \
+          -d '{"mappings":{"properties":{"sku":{"type":"keyword"},"name":{"type":"text"},"category":{"type":"keyword"},"price":{"type":"double"},"stock":{"type":"integer"},"created":{"type":"date"}}}}' >/dev/null || true
+        curl -fsS -X PUT http://demo-elasticsearch:9200/orders -H 'Content-Type: application/json' \
+          -d '{"mappings":{"properties":{"order":{"type":"integer"},"customer":{"type":"keyword"},"country":{"type":"keyword"},"status":{"type":"keyword"},"total":{"type":"double"},"placed_at":{"type":"date"}}}}' >/dev/null || true
+        curl -fsS -X POST 'http://demo-elasticsearch:9200/_bulk?refresh=true' -H 'Content-Type: application/x-ndjson' --data-binary @/seed/01-seed.ndjson >/dev/null
+    volumes:
+      - ./seed/elasticsearch:/seed:ro
+    networks: [app]
+
   demo-redis:
     image: redis:7-alpine
     container_name: demo-redis
@@ -176,6 +230,8 @@ volumes:
   demo-pg:
   demo-mysql:
   demo-mongo:
+  demo-clickhouse:
+  demo-elasticsearch:
   demo-redis:
   demo-seaweedfs:
   demo-kafka:

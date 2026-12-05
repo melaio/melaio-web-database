@@ -119,34 +119,34 @@ func (a *API) endpoints() []endpoint {
 	return []endpoint{
 		// API-SYS-SETUP
 		{web.Route{ID: "API-SYS-SETUP", Pattern: "POST /api/setup", Access: web.AccessPublic}, http.HandlerFunc(a.setup)},
-		// API-SYS-SETUP-STATUS
-		{web.Route{ID: "API-SYS-SETUP-STATUS", Pattern: "GET /api/setup", Access: web.AccessPublic}, http.HandlerFunc(a.setupStatus)},
+		// API-SYS-SETUP-STATUS: polled by the login page
+		{web.Route{ID: "API-SYS-SETUP-STATUS", Pattern: "GET /api/setup", Access: web.AccessPublic, Quiet: true}, http.HandlerFunc(a.setupStatus)},
 		// API-AUTH-LOGIN
 		{web.Route{ID: "API-AUTH-LOGIN", Pattern: "POST /api/auth/login", Access: web.AccessPublic}, http.HandlerFunc(a.login)},
 		// API-AUTH-LOGOUT
 		{web.Route{ID: "API-AUTH-LOGOUT", Pattern: "POST /api/auth/logout", Access: web.AccessUser}, a.guarded(true, a.logout)},
-		// API-AUTH-ME
-		{web.Route{ID: "API-AUTH-ME", Pattern: "GET /api/auth/me", Access: web.AccessUser}, a.guarded(false, a.me)},
+		// API-AUTH-ME: read on every app load
+		{web.Route{ID: "API-AUTH-ME", Pattern: "GET /api/auth/me", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.me)},
 		// API-AUTH-PASSWORD
 		{web.Route{ID: "API-AUTH-PASSWORD", Pattern: "POST /api/auth/password", Access: web.AccessUser}, a.guarded(true, a.changePassword)},
 		// API-AUTH-ACCEPT-INVITE
 		{web.Route{ID: "API-AUTH-ACCEPT-INVITE", Pattern: "POST /api/auth/accept-invite", Access: web.AccessPublic}, http.HandlerFunc(a.acceptInvite)},
 		// API-AUTH-OIDC-INFO: whether the login page shows its OIDC button
-		{web.Route{ID: "API-AUTH-OIDC-INFO", Pattern: "GET /api/auth/oidc", Access: web.AccessPublic}, http.HandlerFunc(a.oidcInfo)},
+		{web.Route{ID: "API-AUTH-OIDC-INFO", Pattern: "GET /api/auth/oidc", Access: web.AccessPublic, Quiet: true}, http.HandlerFunc(a.oidcInfo)},
 		// API-AUTH-OIDC-START
 		{web.Route{ID: "API-AUTH-OIDC-START", Pattern: "GET /auth/oidc/start", Access: web.AccessPublic}, http.HandlerFunc(a.oidcStart)},
 		// API-AUTH-OIDC-CALLBACK
 		{web.Route{ID: "API-AUTH-OIDC-CALLBACK", Pattern: "GET /auth/oidc/callback", Access: web.AccessPublic}, http.HandlerFunc(a.oidcCallback)},
 		// API-USER-INVITE
 		{web.Route{ID: "API-USER-INVITE", Pattern: "POST /api/users/invite", Access: web.AccessAdmin}, a.guarded(true, a.createInvite)},
-		// API-USER-LIST
-		{web.Route{ID: "API-USER-LIST", Pattern: "GET /api/users", Access: web.AccessAdmin}, a.guarded(false, a.listUsers)},
+		// API-USER-LIST: read-only screen data
+		{web.Route{ID: "API-USER-LIST", Pattern: "GET /api/users", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.listUsers)},
 		// API-USER-CREATE
 		{web.Route{ID: "API-USER-CREATE", Pattern: "POST /api/users", Access: web.AccessAdmin}, a.guarded(true, a.createUser)},
 		// API-USER-DISABLE
 		{web.Route{ID: "API-USER-DISABLE", Pattern: "POST /api/users/{id}/disable", Access: web.AccessAdmin}, a.guarded(true, a.disableUser)},
-		// API-CONN-LIST
-		{web.Route{ID: "API-CONN-LIST", Pattern: "GET /api/connections", Access: web.AccessUser}, a.guarded(false, a.listConnections)},
+		// API-CONN-LIST: read-only screen data
+		{web.Route{ID: "API-CONN-LIST", Pattern: "GET /api/connections", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.listConnections)},
 		// API-CONN-SAVE: create and update
 		{web.Route{ID: "API-CONN-SAVE", Pattern: "POST /api/connections", Access: web.AccessAdmin}, a.guarded(true, a.createConnection)},
 		{web.Route{ID: "API-CONN-SAVE", Pattern: "PUT /api/connections/{id}", Access: web.AccessAdmin}, a.guarded(true, a.updateConnection)},
@@ -157,10 +157,10 @@ func (a *API) endpoints() []endpoint {
 		// API-CONN-PROBE: the editor's Test connection, before the connection is saved
 		{web.Route{ID: "API-CONN-PROBE", Pattern: "POST /api/connections/probe", Access: web.AccessAdmin}, a.guarded(true, a.probeConnection)},
 		// API-CONN-HOSTKEY: list and accept
-		{web.Route{ID: "API-CONN-HOSTKEY", Pattern: "GET /api/connections/{id}/host-keys", Access: web.AccessAdmin}, a.guarded(false, a.listHostKeys)},
+		{web.Route{ID: "API-CONN-HOSTKEY", Pattern: "GET /api/connections/{id}/host-keys", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.listHostKeys)},
 		{web.Route{ID: "API-CONN-HOSTKEY", Pattern: "POST /api/connections/{id}/host-keys", Access: web.AccessAdmin}, a.guarded(true, a.acceptHostKey)},
 		// API-ROLE-LIST
-		{web.Route{ID: "API-ROLE-LIST", Pattern: "GET /api/roles", Access: web.AccessAdmin}, a.guarded(false, a.listRoles)},
+		{web.Route{ID: "API-ROLE-LIST", Pattern: "GET /api/roles", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.listRoles)},
 		// API-ROLE-SAVE: create and update
 		{web.Route{ID: "API-ROLE-SAVE", Pattern: "POST /api/roles", Access: web.AccessAdmin}, a.guarded(true, a.createRole)},
 		{web.Route{ID: "API-ROLE-SAVE", Pattern: "PUT /api/roles/{id}", Access: web.AccessAdmin}, a.guarded(true, a.updateRole)},
@@ -180,11 +180,11 @@ func (a *API) endpoints() []endpoint {
 		// API-DB-REDIS-EXEC: the workbench
 		{web.Route{ID: "API-DB-REDIS-EXEC", Pattern: "POST /api/db/redis/exec", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.redisExec)},
 		// API-DB-REDIS-SUBSCRIBE: Pub/Sub listeners
-		{web.Route{ID: "API-DB-REDIS-SUBSCRIBE", Pattern: "POST /api/db/redis/subscribe", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.redisSubscribe)},
+		{web.Route{ID: "API-DB-REDIS-SUBSCRIBE", Pattern: "POST /api/db/redis/subscribe", Access: web.AccessFunction, Function: string(authz.Browse), Quiet: true}, a.guarded(true, a.redisSubscribe)},
 		// API-DB-REDIS-MESSAGES
-		{web.Route{ID: "API-DB-REDIS-MESSAGES", Pattern: "POST /api/db/redis/messages", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.redisMessages)},
+		{web.Route{ID: "API-DB-REDIS-MESSAGES", Pattern: "POST /api/db/redis/messages", Access: web.AccessFunction, Function: string(authz.Browse), Quiet: true}, a.guarded(true, a.redisMessages)},
 		// API-DB-REDIS-UNSUBSCRIBE
-		{web.Route{ID: "API-DB-REDIS-UNSUBSCRIBE", Pattern: "POST /api/db/redis/unsubscribe", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.redisUnsubscribe)},
+		{web.Route{ID: "API-DB-REDIS-UNSUBSCRIBE", Pattern: "POST /api/db/redis/unsubscribe", Access: web.AccessFunction, Function: string(authz.Browse), Quiet: true}, a.guarded(true, a.redisUnsubscribe)},
 		// API-DB-S3-BUCKETS: the bucket and object browser
 		{web.Route{ID: "API-DB-S3-BUCKETS", Pattern: "POST /api/db/s3/buckets", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.s3Buckets)},
 		// API-DB-S3-CHECK-BUCKET
@@ -215,12 +215,14 @@ func (a *API) endpoints() []endpoint {
 		{web.Route{ID: "API-DB-S3-CREATE-BUCKET", Pattern: "POST /api/db/s3/create-bucket", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.s3CreateBucket)},
 		// API-DB-S3-DELETE-BUCKET
 		{web.Route{ID: "API-DB-S3-DELETE-BUCKET", Pattern: "POST /api/db/s3/delete-bucket", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.s3DeleteBucket)},
+		// API-DB-ES-REQUEST: one REST request behind the Cluster, Indices and Console pages
+		{web.Route{ID: "API-DB-ES-REQUEST", Pattern: "POST /api/db/es/request", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.esRequest)},
 		// API-PERM-ME
-		{web.Route{ID: "API-PERM-ME", Pattern: "GET /api/me/permissions", Access: web.AccessUser}, a.guarded(false, a.myPermissions)},
-		// API-AUDIT-LIST
-		{web.Route{ID: "API-AUDIT-LIST", Pattern: "GET /api/audit", Access: web.AccessAdmin}, a.guarded(false, a.listAudit)},
+		{web.Route{ID: "API-PERM-ME", Pattern: "GET /api/me/permissions", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.myPermissions)},
+		// API-AUDIT-LIST: reading the log must not grow it
+		{web.Route{ID: "API-AUDIT-LIST", Pattern: "GET /api/audit", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.listAudit)},
 		// API-AUDIT-EXPORT
-		{web.Route{ID: "API-AUDIT-EXPORT", Pattern: "GET /api/audit/export.csv", Access: web.AccessAdmin}, a.guarded(false, a.exportAudit)},
+		{web.Route{ID: "API-AUDIT-EXPORT", Pattern: "GET /api/audit/export.csv", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.exportAudit)},
 		// API-BROKER-OP: every broker operation, by the client method's name
 		{web.Route{ID: "API-BROKER-OP", Pattern: "POST /api/broker/{op}", Access: web.AccessUser}, a.guarded(true, a.brokerOp)},
 		// API-BROKER-TEST: a connection being edited (admin only)
@@ -232,7 +234,7 @@ func (a *API) endpoints() []endpoint {
 		// API-DB-CLOSE
 		{web.Route{ID: "API-DB-CLOSE", Pattern: "POST /api/db/close", Access: web.AccessUser}, a.guarded(true, a.dbClose)},
 		// API-DB-OPEN-IDS: the connections this user has open
-		{web.Route{ID: "API-DB-OPEN-IDS", Pattern: "POST /api/db/open-ids", Access: web.AccessUser}, a.guarded(true, a.dbOpenIDs)},
+		{web.Route{ID: "API-DB-OPEN-IDS", Pattern: "POST /api/db/open-ids", Access: web.AccessUser, Quiet: true}, a.guarded(true, a.dbOpenIDs)},
 		// API-DB-DATABASES
 		{web.Route{ID: "API-DB-DATABASES", Pattern: "POST /api/db/databases", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.dbDatabases)},
 		// API-DB-TREE
@@ -259,32 +261,32 @@ func (a *API) endpoints() []endpoint {
 		{web.Route{ID: "API-DB-PLAN-EDITS", Pattern: "POST /api/db/plan-edits", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.dbPlanEdits)},
 		// API-DB-PREVIEW-DML
 		{web.Route{ID: "API-DB-PREVIEW-DML", Pattern: "POST /api/db/preview-dml", Access: web.AccessFunction, Function: string(authz.Write)}, a.guarded(true, a.dbPreviewDML)},
-		// API-DB-CLASSIFY
-		{web.Route{ID: "API-DB-CLASSIFY", Pattern: "POST /api/db/classify", Access: web.AccessFunction, Function: string(authz.Query)}, a.guarded(true, a.dbClassify)},
-		// API-DB-HISTORY
-		{web.Route{ID: "API-DB-HISTORY", Pattern: "POST /api/db/history", Access: web.AccessUser}, a.guarded(true, a.dbHistory)},
-		// API-DB-COL-RULES
-		{web.Route{ID: "API-DB-COL-RULES", Pattern: "POST /api/db/col-rules", Access: web.AccessUser}, a.guarded(true, a.dbColRules)},
-		// API-DB-ACTIVITY
-		{web.Route{ID: "API-DB-ACTIVITY", Pattern: "POST /api/db/activity", Access: web.AccessFunction, Function: string(authz.Monitor)}, a.guarded(true, a.dbActivity)},
+		// API-DB-CLASSIFY: local parsing, no database call
+		{web.Route{ID: "API-DB-CLASSIFY", Pattern: "POST /api/db/classify", Access: web.AccessFunction, Function: string(authz.Query), Quiet: true}, a.guarded(true, a.dbClassify)},
+		// API-DB-HISTORY: read from the audit itself
+		{web.Route{ID: "API-DB-HISTORY", Pattern: "POST /api/db/history", Access: web.AccessUser, Quiet: true}, a.guarded(true, a.dbHistory)},
+		// API-DB-COL-RULES: grid preferences, no database call
+		{web.Route{ID: "API-DB-COL-RULES", Pattern: "POST /api/db/col-rules", Access: web.AccessUser, Quiet: true}, a.guarded(true, a.dbColRules)},
+		// API-DB-ACTIVITY: the monitor auto-refreshes these while open
+		{web.Route{ID: "API-DB-ACTIVITY", Pattern: "POST /api/db/activity", Access: web.AccessFunction, Function: string(authz.Monitor), Quiet: true}, a.guarded(true, a.dbActivity)},
 		// API-DB-LOCKS
-		{web.Route{ID: "API-DB-LOCKS", Pattern: "POST /api/db/locks", Access: web.AccessFunction, Function: string(authz.Monitor)}, a.guarded(true, a.dbLocks)},
+		{web.Route{ID: "API-DB-LOCKS", Pattern: "POST /api/db/locks", Access: web.AccessFunction, Function: string(authz.Monitor), Quiet: true}, a.guarded(true, a.dbLocks)},
 		// API-DB-DASHBOARD
-		{web.Route{ID: "API-DB-DASHBOARD", Pattern: "POST /api/db/dashboard", Access: web.AccessFunction, Function: string(authz.Monitor)}, a.guarded(true, a.dbDashboard)},
+		{web.Route{ID: "API-DB-DASHBOARD", Pattern: "POST /api/db/dashboard", Access: web.AccessFunction, Function: string(authz.Monitor), Quiet: true}, a.guarded(true, a.dbDashboard)},
 		// API-DB-TOP-TABLES
-		{web.Route{ID: "API-DB-TOP-TABLES", Pattern: "POST /api/db/top-tables", Access: web.AccessFunction, Function: string(authz.Monitor)}, a.guarded(true, a.dbTopTables)},
+		{web.Route{ID: "API-DB-TOP-TABLES", Pattern: "POST /api/db/top-tables", Access: web.AccessFunction, Function: string(authz.Monitor), Quiet: true}, a.guarded(true, a.dbTopTables)},
 		// API-DB-TERMINATE
 		{web.Route{ID: "API-DB-TERMINATE", Pattern: "POST /api/db/terminate", Access: web.AccessFunction, Function: string(authz.Terminate)}, a.guarded(true, a.dbTerminate)},
 		// API-DB-EXPORT
 		{web.Route{ID: "API-DB-EXPORT", Pattern: "POST /api/db/export", Access: web.AccessFunction, Function: string(authz.Export)}, a.guarded(true, a.dbExport)},
 		// API-DB-EXPORT-PROGRESS
-		{web.Route{ID: "API-DB-EXPORT-PROGRESS", Pattern: "POST /api/db/export-progress", Access: web.AccessUser}, a.guarded(true, a.dbExportProgress)},
+		{web.Route{ID: "API-DB-EXPORT-PROGRESS", Pattern: "POST /api/db/export-progress", Access: web.AccessUser, Quiet: true}, a.guarded(true, a.dbExportProgress)},
 		// API-DB-IMPORT-PREVIEW
 		{web.Route{ID: "API-DB-IMPORT-PREVIEW", Pattern: "POST /api/db/import-preview", Access: web.AccessFunction, Function: string(authz.Import)}, a.guarded(true, a.dbImportPreview)},
 		// API-DB-IMPORT
 		{web.Route{ID: "API-DB-IMPORT", Pattern: "POST /api/db/import", Access: web.AccessFunction, Function: string(authz.Import)}, a.guarded(true, a.dbImport)},
 		// API-DB-IMPORT-PROGRESS
-		{web.Route{ID: "API-DB-IMPORT-PROGRESS", Pattern: "POST /api/db/import-progress", Access: web.AccessUser}, a.guarded(true, a.dbImportProgress)},
+		{web.Route{ID: "API-DB-IMPORT-PROGRESS", Pattern: "POST /api/db/import-progress", Access: web.AccessUser, Quiet: true}, a.guarded(true, a.dbImportProgress)},
 		// API-DB-DUMP
 		{web.Route{ID: "API-DB-DUMP", Pattern: "POST /api/db/dump", Access: web.AccessFunction, Function: string(authz.Dump)}, a.guarded(true, a.dbDump)},
 		// API-DB-RUN-SCRIPT
@@ -327,16 +329,16 @@ func (a *API) endpoints() []endpoint {
 		{web.Route{ID: "API-DB-START-OPERATION", Pattern: "POST /api/db/start-operation", Access: web.AccessFunction, Function: string(authz.DataOps)}, a.guarded(true, a.dbStartOperation)},
 		// API-DB-START-SEED-OPERATION
 		{web.Route{ID: "API-DB-START-SEED-OPERATION", Pattern: "POST /api/db/start-seed-operation", Access: web.AccessFunction, Function: string(authz.DataOps)}, a.guarded(true, a.dbStartSeedOperation)},
-		// API-DB-OPERATION
-		{web.Route{ID: "API-DB-OPERATION", Pattern: "POST /api/db/operation", Access: web.AccessUser}, a.guarded(true, a.dbOperation)},
+		// API-DB-OPERATION: the progress poll
+		{web.Route{ID: "API-DB-OPERATION", Pattern: "POST /api/db/operation", Access: web.AccessUser, Quiet: true}, a.guarded(true, a.dbOperation)},
 		// API-DB-CANCEL-OPERATION
 		{web.Route{ID: "API-DB-CANCEL-OPERATION", Pattern: "POST /api/db/cancel-operation", Access: web.AccessUser}, a.guarded(true, a.dbCancelOperation)},
 		// API-DB-OPERATION-RUNS
-		{web.Route{ID: "API-DB-OPERATION-RUNS", Pattern: "POST /api/db/operation-runs", Access: web.AccessUser}, a.guarded(true, a.dbOperationRuns)},
+		{web.Route{ID: "API-DB-OPERATION-RUNS", Pattern: "POST /api/db/operation-runs", Access: web.AccessUser, Quiet: true}, a.guarded(true, a.dbOperationRuns)},
 		// API-DB-RECIPE-LIST
-		{web.Route{ID: "API-DB-RECIPE-LIST", Pattern: "GET /api/db/recipes", Access: web.AccessUser}, a.guarded(false, a.dbRecipeList)},
+		{web.Route{ID: "API-DB-RECIPE-LIST", Pattern: "GET /api/db/recipes", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.dbRecipeList)},
 		// API-DB-RECIPE-GET
-		{web.Route{ID: "API-DB-RECIPE-GET", Pattern: "GET /api/db/recipes/{id}", Access: web.AccessUser}, a.guarded(false, a.dbRecipeGet)},
+		{web.Route{ID: "API-DB-RECIPE-GET", Pattern: "GET /api/db/recipes/{id}", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.dbRecipeGet)},
 		// API-DB-RECIPE-SAVE
 		{web.Route{ID: "API-DB-RECIPE-SAVE", Pattern: "POST /api/db/recipes", Access: web.AccessUser}, a.guarded(true, a.dbRecipeSave)},
 		// API-DB-RECIPE-DUPLICATE
@@ -346,18 +348,24 @@ func (a *API) endpoints() []endpoint {
 		// API-DB-RECIPE-DELETE
 		{web.Route{ID: "API-DB-RECIPE-DELETE", Pattern: "DELETE /api/db/recipes/{id}", Access: web.AccessUser}, a.guarded(true, a.dbRecipeDelete)},
 		// API-DB-RECIPE-EXPORT
-		{web.Route{ID: "API-DB-RECIPE-EXPORT", Pattern: "GET /api/db/recipes/{id}/export", Access: web.AccessUser}, a.guarded(false, a.dbRecipeExport)},
+		{web.Route{ID: "API-DB-RECIPE-EXPORT", Pattern: "GET /api/db/recipes/{id}/export", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.dbRecipeExport)},
 		// API-DB-RECIPE-IMPORT
 		{web.Route{ID: "API-DB-RECIPE-IMPORT", Pattern: "POST /api/db/recipes/import", Access: web.AccessUser}, a.guarded(true, a.dbRecipeImport)},
+		// API-DB-SCRIPT-LIST: My scripts, the signed-in account's own
+		{web.Route{ID: "API-DB-SCRIPT-LIST", Pattern: "GET /api/db/scripts", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.dbScriptList)},
+		// API-DB-SCRIPT-SAVE
+		{web.Route{ID: "API-DB-SCRIPT-SAVE", Pattern: "POST /api/db/scripts", Access: web.AccessUser}, a.guarded(true, a.dbScriptSave)},
+		// API-DB-SCRIPT-DELETE
+		{web.Route{ID: "API-DB-SCRIPT-DELETE", Pattern: "DELETE /api/db/scripts/{id}", Access: web.AccessUser}, a.guarded(true, a.dbScriptDelete)},
 		// API-DB-OPERATION-RETENTION
-		{web.Route{ID: "API-DB-OPERATION-RETENTION", Pattern: "GET /api/db/operation-retention", Access: web.AccessAdmin}, a.guarded(false, a.dbOperationRetention)},
+		{web.Route{ID: "API-DB-OPERATION-RETENTION", Pattern: "GET /api/db/operation-retention", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.dbOperationRetention)},
 		{web.Route{ID: "API-DB-OPERATION-RETENTION", Pattern: "PUT /api/db/operation-retention", Access: web.AccessAdmin}, a.guarded(true, a.dbOperationRetention)},
 		// API-FILE-UPLOAD
 		{web.Route{ID: "API-FILE-UPLOAD", Pattern: "POST /api/files", Access: web.AccessUser}, a.guarded(true, a.fileUpload)},
 		// API-FILE-DOWNLOAD
 		{web.Route{ID: "API-FILE-DOWNLOAD", Pattern: "GET /api/files/{id}", Access: web.AccessUser}, a.guarded(false, a.fileDownload)},
-		// API-WS-EVENTS
-		{web.Route{ID: "API-WS-EVENTS", Pattern: "GET /ws", Access: web.AccessUser}, a.guarded(false, a.wsEvents)},
+		// API-WS-EVENTS: the handshake alone says nothing about what was done
+		{web.Route{ID: "API-WS-EVENTS", Pattern: "GET /ws", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.wsEvents)},
 	}
 }
 

@@ -1,8 +1,9 @@
 // This server's web app: the Database workspace and its administration.
 import { lazy, memo, Suspense, useEffect, useState, type ComponentType } from "react";
 import { useApp, type View } from "./store/shell";
+import { useDB } from "./store/db";
 import { followAddress } from "./lib/route";
-import { WebNav } from "./layout/Frame";
+import { WebNav, useServerMe } from "./layout/Frame";
 import { MustChangePassword } from "./components/MustChangePassword";
 
 const screen = <M extends Record<K, ComponentType<any>>, K extends keyof M>(load: () => Promise<M>, name: K) => lazy(() => load().then((m) => ({ default: m[name] })));
@@ -76,6 +77,9 @@ export function App() {
   const view = useApp((s) => s.view);
   // The address follows the screen: a link, a reload and Back land on it.
   useEffect(() => followAddress((v) => useApp.setState({ view: v })), []);
+  const me = useServerMe();
+  // My scripts and drafts follow the account, not the browser.
+  useEffect(() => { if (me?.email) useDB.getState().adoptUser(me.email); }, [me?.email]);
   const content = screenOf(view);
   return (
     <>

@@ -228,6 +228,8 @@ func dbMatrixBody(apiID, connID string) any {
 	case "API-DB-TERMINATE":
 		base["pid"] = 1
 		return base
+	case "API-DB-ES-REQUEST":
+		return map[string]any{"connection": connID, "method": "GET", "path": "/"}
 	}
 	return map[string]any{"connection": connID}
 }
@@ -437,7 +439,13 @@ func runMatrix(t *testing.T, st *store.Store) {
 			if w := e.call(method, path, body, nil); w.Code == http.StatusUnauthorized || w.Code == http.StatusForbidden {
 				t.Errorf("%s public: status %d", rt.ID, w.Code)
 			}
-			if after := auditCount(t, st, rt.ID, ""); after != before+1 {
+			after := auditCount(t, st, rt.ID, "")
+			if rt.Quiet {
+				// A quiet route reads or polls: a successful call writes no row.
+				if after != before {
+					t.Errorf("%s public quiet: audit rows %d -> %d", rt.ID, before, after)
+				}
+			} else if after != before+1 {
 				t.Errorf("%s public: audit rows %d -> %d", rt.ID, before, after)
 			}
 		case web.AccessUser:

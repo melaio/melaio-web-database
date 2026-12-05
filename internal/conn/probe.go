@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/melaio/melaio-web-db/internal/dbc"
+	"github.com/melaio/melaio-web-db/internal/esc"
 )
 
 // emptyPayloadSHA is SHA-256 of an empty body, the payload hash of every
@@ -164,54 +165,58 @@ func redisReply(rd *bufio.Reader) (any, error) {
 	return nil, fmt.Errorf("unknown Redis reply %q", line)
 }
 
+// elasticSpec is where probeElastic and the API's requests reach the cluster:
+// the endpoint, its TLS, a proxy's prefix and the SSH tunnel's dialer.
+func elasticSpec(c Connection, p Profile, dial dbc.DialFunc) esc.Spec {
+	q, _ := url.ParseQuery(strings.TrimPrefix(strings.TrimSpace(c.Params), "?"))
+	return esc.Spec{
+		Endpoint:   schemeOf(c) + "://" + c.Addr(),
+		Prefix:     q.Get("prefix"),
+		User:       p.User,
+		Password:   p.Secret,
+		Insecure:   q.Get("insecure") == "true",
+		CAFile:     q.Get("ca"),
+		ServerName: q.Get("servername"),
+		Dial:       dial,
+	}
+}
+
 // probeElastic answers GET / and lists the indices as databases.
 func probeElastic(ctx context.Context, c Connection, p Profile, dial dbc.DialFunc) (string, []string, error) {
-	base := schemeOf(c) + "://" + c.Addr()
-	cl := probeClient(dial, 20*time.Second)
-	get := func(path string) (*http.Response, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
-		if err != nil {
-			return nil, err
-		}
-		if p.User != "" || p.Secret != "" {
-			req.SetBasicAuth(p.User, p.Secret)
-		}
-		return cl.Do(req)
-	}
-	resp, err := get("/")
+	cl, err := esc.Open(elasticSpec(c, p, dial))
 	if err != nil {
 		return "", nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", nil, fmt.Errorf("the Elasticsearch endpoint answered %s", resp.Status)
+	defer cl.Close()
+	info, err := cl.Request(ctx, http.MethodGet, "/", nil)
+	if err != nil {
+		return "", nil, err
 	}
-	var info struct {
-		Cluster string `json:"cluster_name"`
+	if info.Status != http.StatusOK {
+		return "", nil, fmt.Errorf("the Elasticsearch endpoint answered %d %s", info.Status, http.StatusText(info.Status))
+	}
+	var got struct {
 		Version struct {
 			Number string `json:"number"`
 		} `json:"version"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+	if err := json.Unmarshal([]byte(info.Body), &got); err != nil {
 		return "", nil, fmt.Errorf("reading the Elasticsearch answer: %w", err)
 	}
 	dbs := []string{}
-	if r, err := get("/_cat/indices?format=json&h=index"); err == nil {
-		defer r.Body.Close()
-		if r.StatusCode == http.StatusOK {
-			var rows []struct {
-				Index string `json:"index"`
-			}
-			if json.NewDecoder(r.Body).Decode(&rows) == nil {
-				for _, row := range rows {
-					if row.Index != "" {
-						dbs = append(dbs, row.Index)
-					}
+	if r, err := cl.Request(ctx, http.MethodGet, "/_cat/indices?format=json&h=index", nil); err == nil && r.Status == http.StatusOK {
+		var rows []struct {
+			Index string `json:"index"`
+		}
+		if json.Unmarshal([]byte(r.Body), &rows) == nil {
+			for _, row := range rows {
+				if row.Index != "" {
+					dbs = append(dbs, row.Index)
 				}
 			}
 		}
 	}
-	return info.Version.Number, dbs, nil
+	return got.Version.Number, dbs, nil
 }
 
 // probeS3 signs a ListBuckets and lists the buckets as databases.

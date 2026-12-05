@@ -119,6 +119,14 @@ func run() int {
 			return 1
 		}
 	}
+	if cfg.SeedConnectionsFile != "" {
+		n, err := accounts.SeedConnections(ctx, cfg.SeedConnectionsFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "melaio-web-db: cannot seed connections from SEED_CONNECTIONS_FILE: %v\n", err)
+		} else if n > 0 {
+			log.Info("connections: seeded", "count", n, "file", cfg.SeedConnectionsFile)
+		}
+	}
 
 	// The audit log only grows; a daily job drops rows past the retention window.
 	purgeAudit(ctx, st, cfg.AuditRetentionDays)

@@ -13,9 +13,12 @@ import "./styles/responsive.css";
 import "./styles/db-only.css";
 import { App } from "./DatabaseApp";
 import { useApp } from "./store/shell";
+import { applyTheme } from "./lib/theme";
 
 // The web build runs in a browser, not the app's window: no traffic lights.
 document.documentElement.dataset.runtime = "web";
+// index.html has already picked the saved look; this keeps <html> in step with the store.
+applyTheme();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

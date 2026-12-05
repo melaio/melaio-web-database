@@ -1,7 +1,6 @@
 // The databases the New connection picker offers, by category: the engines
 // Melaio talks to, and the products built on them (Supabase is PostgreSQL,
-// PlanetScale is MySQL…) with their usual settings filled in. Those marked
-// soon need a driver of their own — shown, not offered yet.
+// PlanetScale is MySQL…) with their usual settings filled in.
 import type { DBDriver } from "./types";
 
 export type DBCategory = "relational" | "cloud" | "distributed" | "analytics" | "document" | "keyvalue" | "object" | "timeseries" | "embedded";
@@ -18,11 +17,11 @@ export const DB_CATEGORIES: { id: DBCategory; label: string }[] = [
   { id: "embedded", label: "Embedded & files" },
 ];
 
-/** A database to pick: the engine it speaks (none: soon), what's filled in (port, params, user, database), host: the placeholder
+/** A database to pick: the engine it speaks, what's filled in (port, params, user, database), host: the placeholder
  *  of a cloud service's host (the field starts empty), tip: a line under the editor's title, mono / color: its badge. */
 export interface DBProduct {
   id: string; label: string; driver?: DBDriver; cats: DBCategory[]; blurb: string; mono: string; color: string;
-  port?: number; params?: Record<string, string>; user?: string; database?: string; host?: string; tip?: string; soon?: boolean;
+  port?: number; params?: Record<string, string>; user?: string; database?: string; host?: string; tip?: string;
 }
 
 const PG_REQ = { sslmode: "require" };
@@ -33,8 +32,6 @@ export const DB_PRODUCTS: DBProduct[] = [
   { id: "mysql", label: "MySQL", driver: "mysql", cats: ["relational"], mono: "MY", color: "#c77d1a", blurb: "MySQL 5.7 and 8 — local or hosted." },
   { id: "mariadb", label: "MariaDB", driver: "mysql", cats: ["relational"], mono: "MA", color: "#1f305f", blurb: "MariaDB over the MySQL protocol." },
   { id: "greenplum", label: "Greenplum", driver: "postgres", cats: ["relational", "analytics"], mono: "GP", color: "#2b8a3e", database: "postgres", blurb: "MPP warehouse on PostgreSQL — connect to the coordinator." },
-  { id: "mssql", label: "SQL Server", cats: ["relational"], mono: "MS", color: "#a91d22", soon: true, blurb: "Microsoft SQL Server and Azure SQL — needs its own driver." },
-  { id: "oracle", label: "Oracle", cats: ["relational"], mono: "OR", color: "#c74634", soon: true, blurb: "Oracle Database — needs its own driver." },
 
   // Cloud SQL
   { id: "supabase", label: "Supabase", driver: "postgres", cats: ["cloud"], mono: "SB", color: "#249361", user: "postgres", database: "postgres", params: PG_REQ, host: "db.<project>.supabase.co",
@@ -79,8 +76,6 @@ export const DB_PRODUCTS: DBProduct[] = [
     blurb: "PostgreSQL protocol — queries run; some structure details may be missing." },
   { id: "doris", label: "Apache Doris", driver: "mysql", cats: ["analytics"], mono: "DR", color: "#5b5bd6", port: 9030, user: "root", blurb: "Real-time analytics over the MySQL protocol (FE port 9030)." },
   { id: "starrocks", label: "StarRocks", driver: "mysql", cats: ["analytics"], mono: "SR", color: "#1c64f2", port: 9030, user: "root", blurb: "Analytics over the MySQL protocol (FE port 9030)." },
-  { id: "snowflake", label: "Snowflake", cats: ["analytics", "cloud"], mono: "SF", color: "#29b5e8", soon: true, blurb: "Cloud warehouse — needs its own driver." },
-  { id: "bigquery", label: "BigQuery", cats: ["analytics", "cloud"], mono: "BQ", color: "#4285f4", soon: true, blurb: "Google's warehouse — needs its own driver." },
 
   // Document & search
   { id: "mongodb", label: "MongoDB", driver: "mongodb", cats: ["document"], mono: "MG", color: "#13aa52", blurb: "A server, a replica set or a sharded cluster." },
@@ -114,8 +109,6 @@ export const DB_PRODUCTS: DBProduct[] = [
     blurb: "Serverless Redis — TLS on." },
   { id: "elasticache", label: "Amazon ElastiCache", driver: "redis", cats: ["keyvalue", "cloud"], mono: "EC", color: "#dd6b10", host: "<cluster>.<id>.cache.amazonaws.com",
     blurb: "Redis / Valkey on AWS.", tip: "It lives in a VPC: reach it through an SSH host there. With in-transit encryption, turn TLS on." },
-  { id: "cassandra", label: "Cassandra / ScyllaDB", cats: ["keyvalue", "distributed"], mono: "CA", color: "#1287b1", soon: true, blurb: "Wide-column stores (CQL) — needs its own driver." },
-  { id: "dynamodb", label: "DynamoDB", cats: ["keyvalue", "cloud"], mono: "DY", color: "#4053d6", soon: true, blurb: "AWS key-value — needs its own driver." },
 
   // Time series & streaming
   { id: "timescaledb", label: "TimescaleDB", driver: "postgres", cats: ["timeseries"], mono: "TS", color: "#fdb515", blurb: "Time series on PostgreSQL." },
@@ -125,8 +118,6 @@ export const DB_PRODUCTS: DBProduct[] = [
 
   // Embedded & files
   { id: "sqlite", label: "SQLite", driver: "sqlite", cats: ["embedded"], mono: "SL", color: "#0f8a6b", blurb: "A database file on this Mac." },
-  { id: "duckdb", label: "DuckDB", cats: ["embedded", "analytics"], mono: "DK", color: "#e8b10e", soon: true, blurb: "In-process analytics — needs its own driver." },
-  { id: "libsql", label: "libSQL / Turso", cats: ["embedded", "cloud"], mono: "TU", color: "#4ff8d2", soon: true, blurb: "SQLite over the network — needs its own driver." },
 ];
 
 /** A connection's product: its flavor, else its engine's own entry. */

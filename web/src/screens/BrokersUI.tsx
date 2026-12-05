@@ -46,7 +46,6 @@ export function BrokerHost({ tab }: { tab: DBTab }) {
           <ErrLine err={st.error} />
           <div className="bk-row">
             <button className="btn" onClick={() => void useBrokers.getState().connect(conn.id)}><Icon name="refresh" size={12} />Retry</button>
-            <button className="btn ghost" onClick={() => useBrokers.getState().edit({ ...conn })}><Icon name="edit" size={12} />Edit connection</button>
           </div>
         </div>
       </div>
@@ -56,9 +55,9 @@ export function BrokerHost({ tab }: { tab: DBTab }) {
 }
 
 /** The broker connection editor, when one is open (shown by the Database tool). */
-export function BrokerEditorHost() {
+export function BrokerEditorHost({ connectOnSave = true }: { connectOnSave?: boolean }) {
   const editing = useBrokers((b) => b.editing);
-  return editing ? <ConnEditor draft={editing} onClose={() => useBrokers.getState().edit(undefined)} /> : null;
+  return editing ? <ConnEditor draft={editing} onClose={() => useBrokers.getState().edit(undefined)} connectOnSave={connectOnSave} /> : null;
 }
 
 /** A broker's badge: its engine's letter on the engine's color (bk-drv in brokers.css), where a database shows its engine's glyph. */
@@ -68,7 +67,7 @@ export const BrokerBadge = ({ d }: { d?: BrokerDriver }) => <span className={"bk
 
 const SASL: [string, string][] = [["", "None"], ["plain", "PLAIN"], ["scram-sha-256", "SCRAM-SHA-256"], ["scram-sha-512", "SCRAM-SHA-512"]];
 
-function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose(): void }) {
+function ConnEditor({ draft, onClose, connectOnSave = true }: { draft: Partial<VaultEntry>; onClose(): void; /** Open its tab after saving (the Database screen); Administration passes false. */ connectOnSave?: boolean }) {
   const [e, setE] = useState<Partial<VaultEntry>>({ ...draft, kind: "broker" });
   const [picking, setPicking] = useState(!draft.id && !draft.driver); // a new connection starts with its broker
   const [pw, setPw] = useState<string>();
@@ -76,6 +75,7 @@ function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose():
   const [err, setErr] = useState<string>();
   const [test, setTest] = useState<{ ok?: string; err?: string; busy?: boolean }>();
   const d = brokerOf(driverOfEntry(e));
+  const hideAddr = useDB((s) => !!s.config.hideAddr);
   const set = (p: Partial<VaultEntry>) => { setE((x) => ({ ...x, ...p })); setTest(undefined); };
   const params = new URLSearchParams(e.params ?? "");
   const pv = (k: string) => params.get(k) ?? "";
@@ -107,7 +107,7 @@ function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose():
       if (draft.id && moved) await useBrokers.getState().disconnect(s.id); // the next use connects as saved
       done(`${draft.id ? "Saved" : "Added"} ${s.name}`);
       onClose();
-      useDB.getState().openBroker(s.id);
+      if (connectOnSave) useDB.getState().openBroker(s.id);
     } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
   };
 
@@ -151,7 +151,7 @@ function ConnEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onClose():
       </>}>
       <label className="f"><span className="vault-lbl">Name</span><input className="input" autoFocus value={e.name ?? ""} placeholder={`Staging ${d.label}`} onChange={(x) => set({ name: x.target.value })} /></label>
       <div className="dbx-row">
-        <label className="f grow"><span className="vault-lbl">{kafka ? "Bootstrap servers" : rabbit ? "Hosts" : "Servers"}</span><input className="input mono" value={e.host ?? ""} placeholder={nats ? "localhost — or nats1:4222,nats2:4222" : rabbit ? "localhost — or rabbit1,rabbit2 (tried in turn)" : "localhost — or broker1:9092,broker2:9092"} spellCheck={false} onChange={(x) => set({ host: x.target.value })} /></label>
+        <label className="f grow"><span className="vault-lbl">{kafka ? "Bootstrap servers" : rabbit ? "Hosts" : "Servers"}</span><input className={"input mono" + (hideAddr ? " dbx-addr-hidden" : "")} value={e.host ?? ""} placeholder={nats ? "localhost — or nats1:4222,nats2:4222" : rabbit ? "localhost — or rabbit1,rabbit2 (tried in turn)" : "localhost — or broker1:9092,broker2:9092"} spellCheck={false} onChange={(x) => set({ host: x.target.value })} /></label>
         <label className="f dbx-port"><span className="vault-lbl">Port</span><input className="input mono" inputMode="numeric" value={e.port ?? ""} placeholder={String(d.port)} onChange={(x) => set({ port: Number(x.target.value.replace(/\D/g, "")) || undefined })} /></label>
       </div>
       <div className="hint">Several {nats ? "servers" : "brokers"}: host:port, comma-separated; the port is for the ones written without one.</div>

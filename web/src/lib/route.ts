@@ -4,9 +4,9 @@
 // button all land on the same screen.
 import type { View } from "../store/shell";
 
-export type AdminTab = "users" | "roles" | "audit";
+export type AdminTab = "users" | "roles" | "connections" | "audit";
 
-const ADMIN_TABS: readonly string[] = ["users", "roles", "audit"];
+const ADMIN_TABS: readonly string[] = ["users", "roles", "connections", "audit"];
 
 const adminTab = (s: string): AdminTab | undefined => (ADMIN_TABS.includes(s) ? (s as AdminTab) : undefined);
 

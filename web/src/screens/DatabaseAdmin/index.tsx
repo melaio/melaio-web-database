@@ -7,14 +7,16 @@ import { useApp } from "../../store/shell";
 import { adminApi } from "./api";
 import { Screen } from "./parts";
 import { AuditPanel } from "./AuditPanel";
+import { ConnectionsPanel } from "./ConnectionsPanel";
 import { RolesPanel } from "./RolesPanel";
 import { UsersPanel } from "./UsersPanel";
 
-type Tab = "users" | "roles" | "audit";
+type Tab = "users" | "roles" | "connections" | "audit";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "users", label: "Users" },
   { id: "roles", label: "Roles" },
+  { id: "connections", label: "Connections" },
   { id: "audit", label: "Audit" },
 ];
 
@@ -54,6 +56,7 @@ export function DatabaseAdminScreen({ tab: initial = "users" }: { tab?: Tab } = 
           <main className="dbadmin-body">
             {tab === "users" ? <UsersPanel me={me} /> : null}
             {tab === "roles" ? <RolesPanel /> : null}
+            {tab === "connections" ? <ConnectionsPanel /> : null}
             {tab === "audit" ? <AuditPanel /> : null}
           </main>
         </>

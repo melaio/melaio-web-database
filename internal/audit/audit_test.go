@@ -37,6 +37,17 @@ func TestFinishDerivesResult(t *testing.T) {
 	}
 }
 
+func TestQuietKeepsOnlyFailures(t *testing.T) {
+	rec := NewRecorder()
+	rec.SetQuiet(true)
+	if rec.Keep(rec.Finish(200, "")) {
+		t.Fatal("a successful quiet request kept a row")
+	}
+	if !rec.Keep(rec.Finish(403, "")) {
+		t.Fatal("a denied quiet request dropped its row")
+	}
+}
+
 func TestRecorderFields(t *testing.T) {
 	rec := NewRecorder()
 	rec.SetRoute("API-TEST", "query")

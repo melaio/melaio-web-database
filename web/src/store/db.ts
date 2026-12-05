@@ -5,7 +5,7 @@
 // what ran stay across restarts.
 import { create } from "zustand";
 import { api, errMsg } from "../lib/ipc";
-import type { DBColRule, DBDriver, DBHistoryEntry, DBInfo, DBSchema, DBSort, VaultEntry } from "../lib/types";
+import type { DBColRule, DBDriver, DBHistoryEntry, DBInfo, DBSavedScript, DBSchema, DBSort, VaultEntry } from "../lib/types";
 import { useApp, type View } from "./shell";
 import { useVault } from "./conns";
 import { brokerOf } from "./brokers";
@@ -171,8 +171,8 @@ export type ESPage = "cluster" | "indices" | "console";
 /** A column rule: columns named like pattern (* matches anything) go first or last in the Data grid, or are hidden until picked. */
 export type ColRule = DBColRule;
 
-/** One of My scripts: a query saved with ⌘S. */
-export interface DBScript { id: string; name: string; sql: string; conn?: string; database?: string; updated: number }
+/** One of My scripts: a query saved with ⌘S, kept on the server (API-DB-SCRIPT-*). */
+export type DBScript = DBSavedScript;
 /** A query closed with SQL nobody saved: kept to reopen. */
 export interface DBDraft { id: string; title: string; sql: string; conn: string; database?: string; scriptId?: string; at: number }
 
@@ -205,6 +205,9 @@ export const dbGridConfig = (config?: DBConfig): Required<DBGridConfig> => {
 };
 
 const KEY = "melaio:db";
+/** Drafts belong to the signed-in account, not the browser (scripts live on the server). */
+const userKey = (email: string) => `${KEY}:user:${email.trim().toLowerCase()}`;
+let scriptsOwner = "";
 type Kept = { open?: boolean; last?: DBView; tabs?: DBTab[]; active?: string; split?: DBSplit; history?: DBRun[]; config?: DBConfig; colRules?: ColRule[]; folders?: string[]; scripts?: DBScript[]; drafts?: DBDraft[]; links?: Record<string, string[]>; shownDbs?: Record<string, string[]> };
 const kept: Kept = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}") as Kept; } catch { return {}; } })();
 /** A kept split view stands when each side still shows one of its own tabs; else the tabs come back as one group. */
@@ -311,15 +314,21 @@ interface DBState {
   /** Connection folders made in the list (one with connections in it shows even when it isn't here). */
   folders: string[];
   setFolders(f: string[]): void;
-  /** My scripts: queries saved with ⌘S. */
+  /** My scripts: queries saved with ⌘S, kept on the server for the account (API-DB-SCRIPT-*). */
   scripts: DBScript[];
-  /** Queries closed with SQL nobody saved (newest first). */
+  /** Queries closed with SQL nobody saved (newest first), kept in this browser. */
   drafts: DBDraft[];
-  /** Saves a query tab's SQL: into its script, or (a new name) as a new script the tab then edits. */
-  saveScript(tabId: string, name?: string): DBScript | undefined;
+  /** Loads the signed-in account's own scripts (the server) and drafts (this browser). */
+  adoptUser(email: string): void;
+  /** Reads the account's scripts (API-DB-SCRIPT-LIST); legacy: the scripts this browser kept before they moved to the server. */
+  loadScripts(legacy?: DBScript[]): Promise<void>;
+  /** Saves a query tab's SQL on the server (API-DB-SCRIPT-SAVE): into its script, or (a new name) as a new script the tab then edits. */
+  saveScript(tabId: string, name?: string): Promise<DBScript | undefined>;
   /** Opens a script in a query tab (the one editing it, when there is one) on conn. */
   openScript(id: string, conn: string): void;
+  /** Renames it (API-DB-SCRIPT-SAVE). */
   renameScript(id: string, name: string): void;
+  /** Removes it (API-DB-SCRIPT-DELETE). */
   deleteScript(id: string): void;
   /** Reopens a closed query as a tab on conn. */
   openDraft(id: string, conn: string): void;
@@ -535,22 +544,14 @@ export const useDB = create<DBState>((set, get) => ({
     // sort is stable: tabs of one connection keep their order.
     set({ tabs: [...get().tabs].sort((a, b) => rank(a) - rank(b) || name(a).localeCompare(name(b)) || a.conn.localeCompare(b.conn)) });
   },
-  history: kept.history ?? [],
+  history: [],
   addHistory: (h) => {
     set({ history: [h, ...get().history].slice(0, 500) });
     void api.dbAddHistory(h).then((saved) => set({ history: get().history.map((x) => (x === h ? saved : x)) }), () => undefined);
   },
   async loadHistory() {
     try {
-      let list = await api.dbHistory("", 500);
-      // The history this window kept (localStorage) before it moved to the app's database: moved over once.
-      if (kept.history?.length) {
-        if (!list.length) {
-          for (const h of [...kept.history].reverse()) await api.dbAddHistory({ ...h, source: h.source ?? "editor" }).catch(() => undefined);
-          list = await api.dbHistory("", 500);
-        }
-        kept.history = undefined;
-      }
+      const list = await api.dbHistory("", 500);
       set({ history: list });
     } catch { /* keeps what it has */ }
   },
@@ -581,21 +582,52 @@ export const useDB = create<DBState>((set, get) => ({
   },
   folders: kept.folders ?? [],
   setFolders: (folders) => set({ folders: [...new Set(folders)] }),
-  scripts: kept.scripts ?? [],
-  drafts: kept.drafts ?? [],
-  saveScript(tabId, name) {
-    const t = get().tabs.find((x) => x.id === tabId);
-    if (!t || t.kind !== "query") return undefined;
-    const old = t.scriptId ? get().scripts.find((s) => s.id === t.scriptId) : undefined;
-    const now = Date.now();
-    if (old && (!name || name === old.name)) {
-      const s = { ...old, sql: t.sql ?? "", conn: t.conn, database: t.database, updated: now };
-      set({ scripts: get().scripts.map((x) => (x.id === s.id ? s : x)) });
-      return s;
+  scripts: [],
+  drafts: [],
+  adoptUser(email) {
+    const user = email.trim().toLowerCase();
+    if (!user || user === scriptsOwner) return;
+    scriptsOwner = user;
+    let mine: Kept = {};
+    try { mine = JSON.parse(localStorage.getItem(userKey(user)) || "{}") as Kept; } catch { /* private mode */ }
+    // Scripts are read from the server (loadScripts); drafts stay in this browser.
+    set({ scripts: [], drafts: mine.drafts ?? [] });
+    void get().loadScripts(mine.scripts ?? []);
+  },
+  async loadScripts(legacy = []) {
+    const owner = scriptsOwner;
+    let list: DBScript[];
+    try {
+      list = await api.dbScripts();
+      // The scripts this browser kept before they moved to the server: moved over once.
+      if (!list.length && legacy.length) {
+        for (const s of [...legacy].reverse()) await api.dbSaveScript(s).catch(() => undefined); // one already there, or refused: the rest still move
+        list = await api.dbScripts();
+        const there = new Set(list.map((s) => s.id));
+        list = [...list, ...legacy.filter((s) => !there.has(s.id))]; // on screen still, ⌘S saves them again
+      }
+    } catch (e) {
+      useApp.getState().fail(e);
+      list = legacy;
     }
-    const s: DBScript = { id: "s" + newId(), name: name || t.title, sql: t.sql ?? "", conn: t.conn, database: t.database, updated: now };
-    set({ scripts: [s, ...get().scripts], tabs: get().tabs.map((x) => (x.id === tabId ? { ...x, scriptId: s.id, title: s.name } : x)) });
-    return s;
+    if (scriptsOwner === owner) set({ scripts: list });
+  },
+  async saveScript(tabId, name) {
+    const t = get().tabs.find((x) => x.id === tabId);
+    if (!t || t.kind !== "query" || !(t.sql ?? "").trim()) return undefined;
+    const old = t.scriptId ? get().scripts.find((s) => s.id === t.scriptId) : undefined;
+    const next: DBScript = old && (!name || name === old.name)
+      ? { ...old, sql: t.sql ?? "", conn: t.conn, database: t.database }
+      : { id: "s" + newId(), name: name || t.title, sql: t.sql ?? "", conn: t.conn, database: t.database, updated: 0 };
+    try {
+      const s = await api.dbSaveScript(next);
+      if (old) set({ scripts: get().scripts.map((x) => (x.id === s.id ? s : x)) });
+      else set({ scripts: [s, ...get().scripts], tabs: get().tabs.map((x) => (x.id === tabId ? { ...x, scriptId: s.id, title: s.name } : x)) });
+      return s;
+    } catch (e) {
+      useApp.getState().fail(e);
+      return undefined;
+    }
   },
   openScript(id, conn) {
     const s = get().scripts.find((x) => x.id === id);
@@ -606,10 +638,15 @@ export const useDB = create<DBState>((set, get) => ({
     set({ tabs: [...get().tabs, { id: tid, conn, kind: "query", database: s.conn === conn ? s.database : undefined, sql: s.sql, title: s.name, scriptId: id }], active: tid });
   },
   renameScript(id, name) {
-    set({ scripts: get().scripts.map((s) => (s.id === id ? { ...s, name } : s)), tabs: get().tabs.map((t) => (t.scriptId === id ? { ...t, title: name } : t)) });
+    const s = get().scripts.find((x) => x.id === id);
+    if (!s) return;
+    const next = { ...s, name };
+    set({ scripts: get().scripts.map((x) => (x.id === id ? next : x)), tabs: get().tabs.map((t) => (t.scriptId === id ? { ...t, title: name } : t)) });
+    void api.dbSaveScript(next).then((saved) => set({ scripts: get().scripts.map((x) => (x.id === id ? saved : x)) }), (e) => useApp.getState().fail(e));
   },
   deleteScript(id) {
     set({ scripts: get().scripts.filter((s) => s.id !== id), tabs: get().tabs.map((t) => (t.scriptId === id ? { ...t, scriptId: undefined } : t)) });
+    void api.dbDeleteScript(id).catch((e) => useApp.getState().fail(e));
   },
   openDraft(id, conn) {
     const d = get().drafts.find((x) => x.id === id);
@@ -640,6 +677,11 @@ useDB.subscribe((s, p) => {
 useDB.subscribe((s, p) => {
   if (s.detached) return; // a mini window's tab isn't part of the tabs the windows share
   // The history isn't kept here any more: it's in the app's database (loadHistory).
-  if (s.open === p.open && s.last === p.last && s.tabs === p.tabs && s.active === p.active && s.split === p.split && s.config === p.config && s.colRules === p.colRules && s.folders === p.folders && s.scripts === p.scripts && s.drafts === p.drafts && s.links === p.links && s.shownDbs === p.shownDbs) return;
-  try { localStorage.setItem(KEY, JSON.stringify({ open: s.open, last: s.last, tabs: s.tabs, active: s.active, split: s.split, history: kept.history, config: s.config, colRules: s.colRules, folders: s.folders, scripts: s.scripts, drafts: s.drafts, links: s.links, shownDbs: s.shownDbs } satisfies Kept)); } catch { /* private mode */ }
+  if (s.open === p.open && s.last === p.last && s.tabs === p.tabs && s.active === p.active && s.split === p.split && s.config === p.config && s.colRules === p.colRules && s.folders === p.folders && s.drafts === p.drafts && s.links === p.links && s.shownDbs === p.shownDbs) return;
+  try {
+    // Browser-level UI state stays shared; drafts go to the account's own key.
+    // Scripts are on the server (API-DB-SCRIPT-*), never in this browser.
+    localStorage.setItem(KEY, JSON.stringify({ open: s.open, last: s.last, tabs: s.tabs, active: s.active, split: s.split, config: s.config, colRules: s.colRules, folders: s.folders, links: s.links, shownDbs: s.shownDbs } satisfies Kept));
+    if (scriptsOwner) localStorage.setItem(userKey(scriptsOwner), JSON.stringify({ drafts: s.drafts } satisfies Kept));
+  } catch { /* private mode */ }
 });

@@ -9,7 +9,7 @@
   // Apply the saved theme before the first paint, so the page never flashes the wrong one.
   (() => {
     try {
-      const saved = localStorage.getItem("melaio.login.theme");
+      const saved = localStorage.getItem("melaio.theme") || localStorage.getItem("melaio.login.theme");
       document.documentElement.dataset.theme = saved === "light" || saved === "dark" ? saved : "dark";
     } catch {
       document.documentElement.dataset.theme = "dark";
@@ -344,7 +344,7 @@
     return raw.startsWith("/") && !raw.startsWith("//") ? raw : "/";
   })();
 
-  // Light or dark: the last choice made here, or the app's dark look.
+  // Light or dark: the last choice made here or in the app, or the dark look.
   const root = document.documentElement;
   const themeBtn = $("theme-toggle");
   const syncThemeBtn = () => {
@@ -355,7 +355,7 @@
   themeBtn.addEventListener("click", () => {
     const theme = root.dataset.theme === "dark" ? "light" : "dark";
     root.dataset.theme = theme;
-    try { localStorage.setItem("melaio.login.theme", theme); } catch { /* private mode */ }
+    try { localStorage.setItem("melaio.theme", theme); } catch { /* private mode */ }
     syncThemeBtn();
   });
   syncThemeBtn();

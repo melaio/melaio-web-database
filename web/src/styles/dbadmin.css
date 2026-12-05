@@ -7,6 +7,9 @@
 .dbadmin-tabs button { height: 26px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--fg-2); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .dbadmin-tabs button[aria-selected="true"] { background: var(--bg-raised); border-color: var(--border); color: var(--fg); font-weight: 600; }
 .dbadmin-body { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+/* A panel is a Screen of its own; inside the body it must grow with its
+   content, so the body scrolls instead of the panel clipping it. */
+.dbadmin-body > .dbadmin-screen { height: auto; min-height: 0; overflow: visible; }
 .dbadmin-panel h2 { margin: 0; font-size: var(--fs); }
 .dbadmin-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .dbadmin-row .dbadmin-search { margin-left: auto; max-width: 280px; }
@@ -63,7 +66,6 @@
 .dbadmin-conntext { display: grid; gap: 1px; flex: 1 1 auto; min-width: 0; }
 .dbadmin-conntext b { min-width: 0; overflow: hidden; font-size: var(--fs-sm); font-weight: 600; line-height: 15px; white-space: nowrap; text-overflow: ellipsis; }
 .dbadmin-connsub { min-width: 0; overflow: hidden; color: var(--fg-3); font-size: var(--fs-xs); line-height: 14px; white-space: nowrap; text-overflow: ellipsis; }
-.dbadmin-grantkind { padding: 0 5px; border: 1px solid var(--border); border-radius: 999px; color: var(--fg-3); font-size: var(--fs-xs); }
 .dbadmin-checklist { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .dbadmin-checklist label { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-sm); color: var(--fg-2); }
 .dbadmin-screen input[type="checkbox"] { height: auto; }
@@ -72,7 +74,10 @@
 .dbadmin-err li { margin: 0 0 2px; }
 .dbadmin-profile { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: end; padding-top: 8px; border-top: 1px dashed var(--border); }
 .dbadmin-check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--fg-2); }
-.dbadmin-stmt { max-width: 360px; word-break: break-word; font-family: var(--font-mono); font-size: var(--fs-xs); }
+/* One line per statement: a full 8 KB SQL text wrapped a row to hundreds of
+   lines and made the panel crawl. The title shows the whole statement. */
+.dbadmin-stmt { max-width: 420px; font-family: var(--font-mono); font-size: var(--fs-xs); }
+.dbadmin-stmt span { display: block; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dbadmin-hostkey, .dbadmin-test, .dbadmin-retention { margin: 14px 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-panel); }
 .dbadmin-hostkey h3, .dbadmin-test h3, .dbadmin-retention h3 { margin: 0 0 6px; font-size: var(--fs); }
 .dbadmin-hostkey code { word-break: break-all; }
@@ -129,24 +134,26 @@
 .dbadmin-table { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .dbadmin-table th { position: sticky; top: 0; z-index: 1; background: var(--bg-panel); }
 .dbadmin-table td { vertical-align: middle; }
-.dbadmin-grants { display: flex; flex-wrap: wrap; gap: 6px; }
-.dbadmin-grantchip { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-raised); font-size: var(--fs-xs); white-space: nowrap; }
-.dbadmin-grantchip b { font-weight: 600; color: var(--fg); }
-.dbadmin-grantdb { color: var(--fg-2); }
-.dbadmin-grantprofile { color: var(--fg-3); }
-.dbadmin-grantfns { color: var(--fg-3); font-family: var(--font-mono); }
-/* Roles table: a long grant must not widen the table (it clips overflow) and
-   push "Assigned to" and the actions out of reach — the columns keep their
-   share of the width and a chip wraps inside the Grants cell. */
-.dbadmin-table.dbadmin-roles { table-layout: fixed; }
-.dbadmin-roles th:nth-child(1) { width: 16%; }
-.dbadmin-roles th:nth-child(2) { width: 44%; }
-.dbadmin-roles th:nth-child(3) { width: 24%; }
-.dbadmin-roles th:nth-child(4) { width: 16%; }
-.dbadmin-roles td { min-width: 0; }
-.dbadmin-roles .dbadmin-grantchip { max-width: 100%; min-width: 0; flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
-.dbadmin-roles .dbadmin-grantchip > * { min-width: 0; }
-.dbadmin-roles .dbadmin-list li { min-width: 0; overflow-wrap: anywhere; }
+/* A role's connections and a connection's roles: plain text lists, no chips or borders. */
+.dbadmin-connlinks { display: grid; gap: 2px; min-width: 0; }
+.dbadmin-connlink { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--fs-sm); }
+.dbadmin-connlink b { min-width: 0; overflow: hidden; font-weight: 600; color: var(--fg); white-space: nowrap; text-overflow: ellipsis; }
+.dbadmin-connlink-driver { flex: 0 0 auto; color: var(--fg-3); font-size: var(--fs-xs); }
+.dbadmin-conncell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dbadmin-conncell .dbadmin-connlink { flex: 1 1 auto; }
+.dbadmin-connroles { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.dbadmin-connrole { min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-sm); }
+/* Roles and Connections tables: fixed columns so a long value clips inside its
+   cell instead of pushing the actions out of reach. */
+.dbadmin-table.dbadmin-roles, .dbadmin-table.dbadmin-conns { table-layout: fixed; }
+.dbadmin-roles th:nth-child(1) { width: 20%; }
+.dbadmin-roles th:nth-child(2) { width: 64%; }
+.dbadmin-roles th:nth-child(3) { width: 16%; }
+.dbadmin-conns th:nth-child(1) { width: 34%; }
+.dbadmin-conns th:nth-child(2) { width: 12%; }
+.dbadmin-conns th:nth-child(3) { width: 38%; }
+.dbadmin-conns th:nth-child(4) { width: 16%; }
+.dbadmin-roles td, .dbadmin-conns td { min-width: 0; }
 .dbadmin-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 10px; align-items: end; margin-bottom: 12px; }
 .dbadmin-filters label { display: grid; gap: 4px; color: var(--fg-3); font-size: var(--fs-xs); }
 .dbadmin-filteracts { grid-column: 1 / -1; justify-content: flex-end; }
@@ -157,3 +164,28 @@
   .dbadmin-panel-head .dbadmin-actions { margin-left: 0; }
   .dbadmin-filteracts { justify-content: flex-start; }
 }
+
+/* The role form's own tabs: Connections and Users. */
+.dbadmin-form .dbadmin-role-tabs, .dbadmin-form .dbadmin-role-tab { flex: 1 1 100%; }
+.dbadmin-role-tabs { display: flex; gap: 4px; margin: 2px 0 6px; border-bottom: 1px solid var(--border); }
+.dbadmin-role-tabs button { height: 26px; padding: 0 12px; border: 1px solid transparent; border-bottom: none; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--fg-2); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.dbadmin-role-tabs button.on { background: var(--bg-raised); border-color: var(--border); color: var(--fg); font-weight: 600; }
+.dbadmin-role-tab { display: grid; align-content: start; gap: 8px; }
+/* The role form's add, assign, save and cancel buttons sit on the right. */
+.dbadmin-roleform .dbadmin-actions { justify-content: flex-end; }
+.dbadmin-roleform > .dbadmin-actions { flex: 1 1 100%; }
+/* The roles table's Actions column follows them. */
+.dbadmin-roles th:last-child { text-align: right; }
+.dbadmin-roles td:last-child .dbadmin-actions { justify-content: flex-end; }
+.dbadmin-grantlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.dbadmin-grantrow { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; background: var(--bg-raised); }
+.dbadmin-grantrow:hover { background: var(--bg-input); }
+.dbadmin-grantname { display: grid; gap: 1px; flex: 1 1 auto; min-width: 0; }
+.dbadmin-grantname b { overflow: hidden; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.dbadmin-grantmeta { overflow: hidden; color: var(--fg-3); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
+.dbadmin-grantrow .dbadmin-actions { flex: 0 0 auto; }
+.dbadmin-grant-dialog { width: min(560px, 94vw); }
+.dbadmin-grant-dialog .dbadmin-checklist { max-height: 160px; overflow-y: auto; }
+/* The Add user dialog: a searchable, scrollable list of user checkboxes. */
+.dbadmin-user-dialog { width: min(520px, 94vw); }
+.dbadmin-userpick { display: grid; align-content: start; gap: 2px; max-height: 240px; overflow-y: auto; padding: 4px 6px; border: 1px solid var(--border); border-radius: var(--radius); }

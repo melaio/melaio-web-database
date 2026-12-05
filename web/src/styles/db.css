@@ -162,8 +162,6 @@
 .dbx-pick:hover, .dbx-pick.on { border-color: var(--brand); background: var(--brand-softer); }
 .dbx-pick-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--fs-sm); line-height: 1.35; }
 .dbx-pick-t b { display: flex; align-items: center; gap: 6px; }
-.dbx-pick.soon { opacity: .55; cursor: default; }
-.dbx-pick.soon:hover { border-color: var(--border); background: var(--bg-main); }
 /* Import connections (Navicat, DBeaver) */
 .dbx-imp { max-height: 50vh; overflow: auto; }
 .dbx-imp .vault-row { cursor: pointer; }
@@ -172,8 +170,10 @@
 .dbx-imp-skip summary { cursor: pointer; }
 .dbx-imp-skip ul { margin: 6px 0 0; padding-left: 18px; }
 .dbx-mono { font-weight: 700; font-size: calc(12 * var(--u)); letter-spacing: -.02em; }
-.dialog.wide.dbx-picker-dlg { width: min(980px, calc(100vw - 32px)); }
-.dialog.wide.dbx-picker-dlg .db { max-height: 78vh; }
+/* The New connection picker keeps clear of the browser's bottom edge: the
+   dialog is capped to the viewport and its list scrolls inside. */
+.dialog.wide.dbx-picker-dlg { width: min(980px, calc(100vw - 32px)); max-height: calc(100vh - 12vh - 32px); display: flex; flex-direction: column; }
+.dialog.wide.dbx-picker-dlg .db { max-height: none; flex: 1 1 auto; min-height: 0; }
 .dbx-picker { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 14px; min-height: 420px; }
 .dbx-picker-cats { display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--border); padding-right: 10px; }
 .dbx-picker-cats button { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--fg-2); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
@@ -590,7 +590,12 @@
 .dbx-node + .dbx-node { margin-top: 1px; }
 .dbx-node:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
 .dbx-node.conn { margin-top: 3px; padding-block: 6px; }
-.dbx-node.conn.here, .dbx-node.here, .dbx-node.sel { background: color-mix(in srgb, var(--brand) 11%, var(--bg-main)); box-shadow: inset 2px 0 0 var(--brand); }
+/* The path the tab on screen works in (connection › database › schema) reads as
+   a soft tint; only the item itself takes the stronger tint and a brand icon.
+   A left bar on every level stacked at different indents and looked uneven. */
+.dbx-node.conn.here, .dbx-node.here { background: var(--brand-softer); }
+.dbx-node.sel { background: var(--brand-soft); }
+.dbx-node.sel > svg { color: var(--brand); }
 .dbx-node.obj { color: var(--fg-2); }
 .dbx-node.obj.sel { color: var(--fg); font-weight: 600; }
 .dbx-folder-in { margin-left: 10px; padding-left: 6px; border-left-style: dashed; }

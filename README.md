@@ -20,9 +20,6 @@ team, with roles and an audit log. Kafka, NATS and RabbitMQ come with it.
 
 [Features](#features) · [Quick start](#quick-start) · [Configuration](#configuration) · [Contributing](#contributing) · [License](#license)
 
-> **Status: early development.** The API and the stored schema can still change
-> between releases.
-
 ## Features
 
 **Connections and engines**
@@ -185,6 +182,7 @@ with a comment; the `docker-compose.yml` example above takes them under
 | `TRUST_PROXY` | | IPs or CIDRs of your reverse proxy, comma separated. `X-Forwarded-For/Proto/Host` are ignored from anyone else. |
 | `ADMIN_EMAIL` | | Email of the first admin, created at startup only while the server has no user. Set together with `ADMIN_PASSWORD_FILE`. |
 | `ADMIN_PASSWORD_FILE` | | File holding that admin's password (e.g. a Docker secret). |
+| `SEED_CONNECTIONS_FILE` | | A JSON file of connections (`{"connections":[…]}`); at startup the server creates the ones it doesn't have yet, by name, and leaves an existing one as it is. The demo's is `demo/seed/connections.json`. |
 | `OIDC_ISSUER` | | Issuer URL of the OpenID Connect provider. Set it with the two below to turn on OIDC sign-in. |
 | `OIDC_CLIENT_ID` | | OIDC client id. |
 | `OIDC_CLIENT_SECRET` | | OIDC client secret. |

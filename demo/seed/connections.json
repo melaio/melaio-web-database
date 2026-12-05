@@ -1,0 +1,73 @@
+{
+  "connections": [
+    {
+      "name": "Shop — PostgreSQL",
+      "driver": "postgres",
+      "host": "demo-postgres",
+      "port": 5432,
+      "database": "shop",
+      "profiles": [
+        { "name": "demo", "user": "demo", "secret": "demo" },
+        { "name": "demo_ro", "user": "demo_ro", "secret": "demo_ro", "readOnly": true }
+      ]
+    },
+    {
+      "name": "CRM — MySQL",
+      "driver": "mysql",
+      "host": "demo-mysql",
+      "port": 3306,
+      "database": "crm",
+      "profiles": [
+        { "name": "demo", "user": "demo", "secret": "demo" },
+        { "name": "demo_ro", "user": "demo_ro", "secret": "demo_ro", "readOnly": true }
+      ]
+    },
+    {
+      "name": "Catalog — MongoDB",
+      "driver": "mongodb",
+      "host": "demo-mongo",
+      "port": 27017,
+      "database": "catalog",
+      "params": "authSource=admin",
+      "profiles": [{ "name": "demo", "user": "demo", "secret": "demo" }]
+    },
+    {
+      "name": "Analytics — ClickHouse",
+      "driver": "clickhouse",
+      "host": "demo-clickhouse",
+      "port": 9000,
+      "database": "analytics",
+      "profiles": [{ "name": "default", "user": "default", "secret": "" }]
+    },
+    {
+      "name": "Search — Elasticsearch",
+      "driver": "elasticsearch",
+      "host": "demo-elasticsearch",
+      "port": 9200,
+      "profiles": [{ "name": "default", "user": "", "secret": "" }]
+    },
+    {
+      "name": "Sessions — Redis",
+      "driver": "redis",
+      "host": "demo-redis",
+      "port": 6379,
+      "database": "0",
+      "profiles": [{ "name": "none", "user": "", "secret": "" }]
+    },
+    {
+      "name": "Assets — SeaweedFS",
+      "driver": "s3",
+      "host": "demo-seaweedfs",
+      "port": 8333,
+      "params": "pathStyle=true&region=us-east-1",
+      "profiles": [{ "name": "demo", "user": "demo", "secret": "demodemo" }]
+    },
+    {
+      "name": "Orders — Kafka",
+      "driver": "kafka",
+      "host": "demo-kafka",
+      "port": 9092,
+      "profiles": [{ "name": "none", "user": "", "secret": "" }]
+    }
+  ]
+}

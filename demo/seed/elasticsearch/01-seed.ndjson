@@ -1,0 +1,54 @@
+{"index":{"_index":"products","_id":"KB-001"}}
+{"sku":"KB-001","name":"Mechanical keyboard","category":"Accessories","price":89.00,"stock":42,"created":"2026-11-18T09:00:00Z"}
+{"index":{"_index":"products","_id":"MS-002"}}
+{"sku":"MS-002","name":"Wireless mouse","category":"Accessories","price":35.00,"stock":120,"created":"2026-11-18T09:05:00Z"}
+{"index":{"_index":"products","_id":"MN-003"}}
+{"sku":"MN-003","name":"27-inch monitor","category":"Displays","price":249.00,"stock":18,"created":"2026-11-19T10:00:00Z"}
+{"index":{"_index":"products","_id":"MN-004"}}
+{"sku":"MN-004","name":"34-inch ultrawide","category":"Displays","price":519.00,"stock":7,"created":"2026-11-19T10:05:00Z"}
+{"index":{"_index":"products","_id":"LP-005"}}
+{"sku":"LP-005","name":"Laptop stand","category":"Desk","price":42.00,"stock":64,"created":"2026-11-20T08:30:00Z"}
+{"index":{"_index":"products","_id":"CH-006"}}
+{"sku":"CH-006","name":"Ergonomic chair","category":"Desk","price":329.00,"stock":12,"created":"2026-11-20T08:35:00Z"}
+{"index":{"_index":"products","_id":"DK-007"}}
+{"sku":"DK-007","name":"Standing desk","category":"Desk","price":459.00,"stock":9,"created":"2026-11-21T14:00:00Z"}
+{"index":{"_index":"products","_id":"HD-008"}}
+{"sku":"HD-008","name":"USB-C hub","category":"Adapters","price":59.00,"stock":75,"created":"2026-11-22T11:20:00Z"}
+{"index":{"_index":"products","_id":"CB-009"}}
+{"sku":"CB-009","name":"USB-C cable 2 m","category":"Adapters","price":12.00,"stock":300,"created":"2026-11-22T11:25:00Z"}
+{"index":{"_index":"products","_id":"WC-010"}}
+{"sku":"WC-010","name":"HD webcam","category":"Audio & video","price":79.00,"stock":31,"created":"2026-11-24T16:40:00Z"}
+{"index":{"_index":"products","_id":"HP-011"}}
+{"sku":"HP-011","name":"Noise-cancelling headset","category":"Audio & video","price":119.00,"stock":24,"created":"2026-11-24T16:45:00Z"}
+{"index":{"_index":"products","_id":"SS-012"}}
+{"sku":"SS-012","name":"Portable SSD 1 TB","category":"Storage","price":109.00,"stock":40,"created":"2026-11-26T09:10:00Z"}
+{"index":{"_index":"orders","_id":"1001"}}
+{"order":1001,"customer":"linh@example.com","country":"VN","status":"paid","total":124.00,"placed_at":"2026-11-14T10:15:00Z"}
+{"index":{"_index":"orders","_id":"1002"}}
+{"order":1002,"customer":"minh@example.com","country":"VN","status":"paid","total":89.00,"placed_at":"2026-11-16T13:40:00Z"}
+{"index":{"_index":"orders","_id":"1003"}}
+{"order":1003,"customer":"an@example.com","country":"VN","status":"shipped","total":143.00,"placed_at":"2026-11-18T08:05:00Z"}
+{"index":{"_index":"orders","_id":"1004"}}
+{"order":1004,"customer":"emma@example.com","country":"US","status":"paid","total":519.00,"placed_at":"2026-11-20T19:30:00Z"}
+{"index":{"_index":"orders","_id":"1005"}}
+{"order":1005,"customer":"mai@example.com","country":"VN","status":"cancelled","total":329.00,"placed_at":"2026-11-22T07:50:00Z"}
+{"index":{"_index":"orders","_id":"1006"}}
+{"order":1006,"customer":"liam@example.com","country":"US","status":"shipped","total":538.00,"placed_at":"2026-11-24T12:00:00Z"}
+{"index":{"_index":"orders","_id":"1007"}}
+{"order":1007,"customer":"sofia@example.com","country":"IT","status":"paid","total":277.00,"placed_at":"2026-11-26T15:25:00Z"}
+{"index":{"_index":"orders","_id":"1008"}}
+{"order":1008,"customer":"kenji@example.com","country":"JP","status":"pending","total":89.00,"placed_at":"2026-11-28T09:45:00Z"}
+{"index":{"_index":"orders","_id":"1009"}}
+{"order":1009,"customer":"linh@example.com","country":"VN","status":"paid","total":141.00,"placed_at":"2026-11-30T18:10:00Z"}
+{"index":{"_index":"orders","_id":"1010"}}
+{"order":1010,"customer":"emma@example.com","country":"US","status":"shipped","total":291.00,"placed_at":"2026-12-01T11:35:00Z"}
+{"index":{"_index":"orders","_id":"1011"}}
+{"order":1011,"customer":"sofia@example.com","country":"IT","status":"paid","total":124.00,"placed_at":"2026-12-02T10:20:00Z"}
+{"index":{"_index":"orders","_id":"1012"}}
+{"order":1012,"customer":"huy@example.com","country":"VN","status":"pending","total":109.00,"placed_at":"2026-12-03T16:05:00Z"}
+{"index":{"_index":"orders","_id":"1013"}}
+{"order":1013,"customer":"liam@example.com","country":"US","status":"paid","total":329.00,"placed_at":"2026-12-04T09:15:00Z"}
+{"index":{"_index":"orders","_id":"1014"}}
+{"order":1014,"customer":"nam@example.com","country":"VN","status":"pending","total":79.00,"placed_at":"2026-12-05T08:40:00Z"}
+{"index":{"_index":"orders","_id":"1015"}}
+{"order":1015,"customer":"kenji@example.com","country":"JP","status":"paid","total":519.00,"placed_at":"2026-12-05T13:30:00Z"}

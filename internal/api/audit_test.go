@@ -126,6 +126,15 @@ func TestAuditOneRowPerRequest(t *testing.T) {
 		t.Fatalf("statement length %d, want %d", len(rows[0].Statement), audit.MaxStatement)
 	}
 
+	// A successful read of the connection list is not worth a row: it is
+	// exactly the noise that fills the log an admin reads.
+	if w := e.request("GET", "/api/connections", nil, admin, nil); w.Code != http.StatusOK {
+		t.Fatalf("connections: %d %s", w.Code, w.Body)
+	}
+	if n := len(auditRows(t, e, "API-CONN-LIST")); n != 0 {
+		t.Fatalf("a successful connection list wrote %d audit rows", n)
+	}
+
 	if w := e.request("POST", "/api/auth/logout", nil, admin, nil); w.Code != http.StatusOK {
 		t.Fatalf("logout: %d %s", w.Code, w.Body)
 	}

@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"github.com/melaio/melaio-web-db/internal/authz"
+	"github.com/melaio/melaio-web-db/internal/dbc"
+	"github.com/melaio/melaio-web-db/internal/esc"
 	"github.com/melaio/melaio-web-db/internal/redisc"
 	"github.com/melaio/melaio-web-db/internal/s3c"
 	"github.com/melaio/melaio-web-db/internal/secret"
 	"github.com/melaio/melaio-web-db/internal/store"
-	"github.com/melaio/melaio-web-db/internal/dbc"
 )
 
 // Service owns the connection rows, the sealed secrets and the SSH tunnels.
@@ -650,6 +651,40 @@ func (s *Service) OpenS3Profile(ctx context.Context, id, profileName string) (*s
 		cfg.Dial = dial
 	}
 	cl, err := s3c.New(ctx, cfg)
+	if err != nil {
+		if tunnel != nil {
+			_ = tunnel.Close()
+		}
+		return nil, nil, openError(err, *p, c)
+	}
+	return cl, tunnel, nil
+}
+
+// OpenElasticProfile opens an Elasticsearch connection for one profile: the
+// REST client and the SSH tunnel (nil: none), both closed by the caller.
+func (s *Service) OpenElasticProfile(ctx context.Context, id, profileName string) (*esc.Client, *Tunnel, error) {
+	c, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if c.Driver != dbc.Elasticsearch {
+		return nil, nil, bad("connection %q is not an Elasticsearch connection", c.Name)
+	}
+	var p *Profile
+	for i := range c.Profiles {
+		if strings.EqualFold(c.Profiles[i].Name, profileName) {
+			p = &c.Profiles[i]
+			break
+		}
+	}
+	if p == nil {
+		return nil, nil, bad("connection %q has no profile %q", c.Name, profileName)
+	}
+	dial, tunnel, err := s.dialFor(ctx, c)
+	if err != nil {
+		return nil, nil, err
+	}
+	cl, err := esc.Open(elasticSpec(c, *p, dial))
 	if err != nil {
 		if tunnel != nil {
 			_ = tunnel.Close()

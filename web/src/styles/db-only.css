@@ -23,3 +23,9 @@
 .status > .credit { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--fg-2); text-decoration: none; }
 .status > .credit:hover { color: var(--fg); }
 .status > .credit svg { color: var(--danger); fill: currentColor; }
+
+/* Light / dark for every signed-in user: the same choice as the login page, kept
+   in this browser (lib/theme.ts). It sits at the right end of the top bar. */
+.webshell > .tabsbar .theme-tgl { margin-left: 8px; align-self: center; flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-7); background: none; color: var(--header-fg); cursor: pointer; transition: color .12s, background .12s; }
+.webshell > .tabsbar .theme-tgl:hover { background: var(--header-hover); color: var(--header-fg-strong); }
+.webshell > .tabsbar .theme-tgl:focus-visible { outline: 2px solid var(--header-fg-strong); outline-offset: 1px; }

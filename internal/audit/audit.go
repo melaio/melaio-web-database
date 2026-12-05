@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Package audit records one row per request: who called which endpoint, on
-// which connection, database and profile, with which function, the statement
-// (cut at 8 KB), the result, the row count and how long it took
-// (US-DBS1.3.3). A row never holds a secret, a cookie or a bind value.
+// Package audit records one row per request worth keeping: who called which
+// endpoint, on which connection, database and profile, with which function,
+// the statement (cut at 8 KB), the result, the row count and how long it took
+// (US-DBS1.3.3). A route declared quiet (web.Route.Quiet) writes a row only
+// when the call was denied or failed. A row never holds a secret, a cookie or
+// a bind value.
 package audit
 
 import (
@@ -65,6 +67,7 @@ type Recorder struct {
 	rows      int64
 	result    Result
 	hasResult bool
+	quiet     bool
 }
 
 // NewRecorder starts a recorder now.
@@ -80,6 +83,14 @@ func (r *Recorder) SetRoute(apiID, function string) {
 	if function != "" {
 		r.e.Function = function
 	}
+}
+
+// SetQuiet marks the request's route as one whose successful calls are not
+// worth a row (web.Route.Quiet).
+func (r *Recorder) SetQuiet(q bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.quiet = q
 }
 
 // SetUser records who made the request.
@@ -140,6 +151,14 @@ func (r *Recorder) Finish(status int, ip string) Entry {
 		e.Result = resultFor(status)
 	}
 	return e
+}
+
+// Keep reports whether the finished row is worth writing: a quiet route
+// writes only the calls that were denied or failed.
+func (r *Recorder) Keep(e Entry) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.quiet || e.Result != OK
 }
 
 func resultFor(status int) Result {

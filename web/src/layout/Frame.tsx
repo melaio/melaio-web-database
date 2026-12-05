@@ -4,6 +4,7 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { Icon, Logo } from "../components/Icon";
 import { useApp, type View } from "../store/shell";
+import { toggleTheme, useTheme } from "../lib/theme";
 
 /** The drag type the Database tab strip uses (kept for that code). */
 export const DT_TOOL_ITEM = "application/x-bee-tool-item";
@@ -98,7 +99,20 @@ export function WebNav() {
         </a>
       )}
       <span className="brandmark"><Logo size={18} color="var(--header-fg-strong)" />Web Database</span>
+      <ThemeToggle />
     </nav>
+  );
+}
+
+/** Light or dark, for whoever is signed in: the choice stays in this browser and the login page shares it. */
+function ThemeToggle() {
+  const theme = useTheme();
+  const next = theme === "dark" ? "light" : "dark";
+  const label = `Switch to ${next} mode`;
+  return (
+    <button type="button" className="theme-tgl" title={label} aria-label={label} onClick={toggleTheme}>
+      <Icon name={theme === "dark" ? "sun" : "moon"} size={14} />
+    </button>
   );
 }
 

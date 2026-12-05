@@ -37,8 +37,9 @@ type Config struct {
 	MaxUploadMB   int           // MAX_UPLOAD_MB, default 256: the largest file a request may upload
 	DBSessionIdle time.Duration // DB_SESSION_IDLE, default 15m: an unused database session closes after this
 
-	AdminEmail        string // ADMIN_EMAIL: first admin's email when the store is empty
-	AdminPasswordFile string // ADMIN_PASSWORD_FILE: file holding that admin's password
+	AdminEmail          string // ADMIN_EMAIL: first admin's email when the store is empty
+	AdminPasswordFile   string // ADMIN_PASSWORD_FILE: file holding that admin's password
+	SeedConnectionsFile string // SEED_CONNECTIONS_FILE: connections created at startup from this JSON file
 
 	OIDCIssuer         string   // OIDC_ISSUER: provider's issuer URL; OIDC is on when set
 	OIDCClientID       string   // OIDC_CLIENT_ID
@@ -70,6 +71,7 @@ func Load(getenv func(string) string, readFile func(string) ([]byte, error)) (*C
 	}
 	c.AdminEmail = strings.TrimSpace(getenv("ADMIN_EMAIL"))
 	c.AdminPasswordFile = strings.TrimSpace(getenv("ADMIN_PASSWORD_FILE"))
+	c.SeedConnectionsFile = strings.TrimSpace(getenv("SEED_CONNECTIONS_FILE"))
 	if (c.AdminEmail == "") != (c.AdminPasswordFile == "") {
 		return nil, errors.New("ADMIN_EMAIL and ADMIN_PASSWORD_FILE must be set together: ADMIN_EMAIL names the first admin and ADMIN_PASSWORD_FILE holds its password")
 	}

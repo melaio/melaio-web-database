@@ -381,6 +381,13 @@ function dispatch(method: string, a: any[]): Promise<any> {
     case "DBAddHistory": return Promise.resolve(a[0]); // the server records a run itself
     case "DBColRules": return http("/api/db/col-rules", {});
     case "SaveDBColRules": return http("/api/db/col-rules", { rules: a[0] });
+    // My scripts: on the server for the signed-in account, not in this browser.
+    // API-DB-SCRIPT-LIST
+    case "DBScripts": return http("/api/db/scripts", undefined, "GET");
+    // API-DB-SCRIPT-SAVE
+    case "DBSaveScript": return http("/api/db/scripts", a[0]);
+    // API-DB-SCRIPT-DELETE
+    case "DBDeleteScript": return http(`/api/db/scripts/${encodeURIComponent(a[0])}`, undefined, "DELETE");
     case "DBPreviewDML": return http("/api/db/preview-dml", { connection: a[0], session: a[1], database: a[2], sql: a[3] }, "POST", a[4]);
     case "DBPlanEdits": return http("/api/db/plan-edits", { connection: a[0], ...a[1] });
     case "DBApply": return http("/api/db/apply", { connection: a[0], ...a[1] });
@@ -441,6 +448,10 @@ function dispatch(method: string, a: any[]): Promise<any> {
     case "S3CreateBucket": return http("/api/db/s3/create-bucket", { connection: a[0], name: a[1], region: a[2] });
     // API-DB-S3-DELETE-BUCKET
     case "S3DeleteBucket": return http("/api/db/s3/delete-bucket", { connection: a[0], bucket: a[1] });
+
+    // Elasticsearch (driver "elasticsearch"): the REST API, a request at a time.
+    // API-DB-ES-REQUEST
+    case "ESRequest": return http("/api/db/es/request", { connection: a[0], ...a[1] }, "POST", a[2]);
 
     // Monitor.
     case "DBActivity": return http("/api/db/activity", { connection: a[0], database: a[1] });
