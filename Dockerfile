@@ -27,8 +27,10 @@ COPY . .
 RUN CGO_ENABLED=1 go build -trimpath -tags "${BUILD_TAGS}" -ldflags "-s -w" -o /out/melaio-web-db ./cmd/melaio-web-db \
  && mkdir -p /out/data
 
-# --- runtime: distroless with glibc, non-root ---
-FROM gcr.io/distroless/base-debian12:nonroot
+# --- runtime: distroless with glibc, non-root, no OpenSSL ---
+# The binary only links glibc (cgo is used by go-sqlite3 alone) and does TLS
+# with Go's crypto/tls, so libssl3 is left out of the image entirely.
+FROM gcr.io/distroless/base-nossl-debian12:nonroot
 LABEL org.opencontainers.image.source="https://github.com/melaio/melaio-web-database" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.title="Melaio Web Database"
