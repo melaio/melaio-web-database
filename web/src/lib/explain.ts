@@ -112,14 +112,24 @@ const fmtX = (r: number) => `${r >= 100 ? Math.round(r).toLocaleString() : +r.to
 
 // ---------------------------------------------------------------- reading
 
+/** A line without a client box's right edge and the spaces around it: "a  | " → "a"; a line without one stays as it is. */
+const unboxEnd = (l: string) => { const t = l.trimEnd(); return t.endsWith("|") || t.endsWith("│") ? t.slice(0, -1).trimEnd() : l; };
+
+/** A line of the sqlite3 shell's tree: |-- or `-- after its indent (spaces and the | of the levels above). */
+function treeLine(l: string): boolean {
+  let i = 0;
+  while (i < l.length && (l[i] === "|" || /\s/.test(l[i]))) i++;
+  return (l[i - 1] === "|" && l.startsWith("--", i)) || l.startsWith("`--", i);
+}
+
 /** The plan without what clients put around it: psql's header, row count and "+" line ends; the mysql and
  *  clickhouse-client boxes; "EXPLAIN:" of mysql's \G. */
 function clean(input: string): string {
-  let lines = input.replace(/\r\n?/g, "\n").split("\n").filter((l) => !/^\s*[|│]?\s*(QUERY PLAN|EXPLAIN|PLAN_TABLE_OUTPUT)\s*[|│]?\s*$/i.test(l)
+  let lines = input.replace(/\r\n?/g, "\n").split("\n").filter((l) => !/^[|│]?\s*(?:QUERY PLAN|EXPLAIN|PLAN_TABLE_OUTPUT)\s*[|│]?$/i.test(l.trim())
     && !/^\s*[-+=]{3,}\s*$/.test(l) && !/^\s*[┌└├][─┬┴┼┐┘┤\w\s]*$/.test(l) && !/^\s*\(\d+ rows?\)\s*$/.test(l) && !/^\s*\d+ rows? in set/i.test(l) && !/^\s*\*+ \d+\. row \*+\s*$/.test(l));
   // a client's box around the one cell: | … | (not Oracle's table, nor SQLite's |-- tree)
-  if (!/\|\s*Id\s*\|/i.test(input) && !/\|--|`--/.test(input)) lines = lines.map((l) => l.replace(/^\s*[|│]\s?/, "").replace(/\s*[|│]\s*$/, ""));
-  return lines.map((l) => l.replace(/\s*\+$/, "").replace(/^(\s*)EXPLAIN:\s*/i, "$1")).join("\n");
+  if (!/\|\s*Id\s*\|/i.test(input) && !/\|--|`--/.test(input)) lines = lines.map((l) => unboxEnd(l.replace(/^\s*[|│]\s?/, "")));
+  return lines.map((l) => (l.endsWith("+") ? l.slice(0, -1).trimEnd() : l).replace(/^(\s*)EXPLAIN:\s*/i, "$1")).join("\n");
 }
 
 /** JSON, and what mongosh prints: unquoted keys, 'single quotes', ObjectId("…"), Long("…"), ISODate("…"), /regex/, comments, trailing commas. */
@@ -143,7 +153,7 @@ export function loose(src: string): unknown {
       if (src[i] !== "\\") { out += src[i++]; continue; }
       const e = src[i + 1];
       i += 2;
-      if (e === "u") { out += String.fromCharCode(parseInt(src.slice(i, i + 4), 16)); i += 4; }
+      if (e === "u") { out += String.fromCharCode(Number.parseInt(src.slice(i, i + 4), 16)); i += 4; }
       else out += e === "n" ? "\n" : e === "t" ? "\t" : e === "r" ? "\r" : e === "b" ? "\b" : e === "f" ? "\f" : e;
     }
     if (i >= src.length) fail("A string doesn't end");
@@ -233,8 +243,8 @@ export function detect(input: string): Dbms | undefined {
   }
   if (/\|\s*Id\s*\|\s*Operation/i.test(s) || /^Plan hash value/m.test(s)) return "oracle";
   if (s.startsWith("->")) return "mysql";
-  if (/\(cost=[\d.]+\.\.[\d.]+ rows=/.test(s) || /^(Seq Scan|Index (Only )?Scan|Bitmap|Hash|Nested Loop|Merge|Sort|Aggregate|HashAggregate|GroupAggregate|Limit|Result|Gather|Append|CTE Scan|Subquery Scan|Function Scan|Unique|WindowAgg|Materialize)\b/.test(s)) return "postgres";
-  if (/(^|\n)[\s|]*(\|--|`--)/.test(s) || /^(SCAN|SEARCH) /m.test(s)) return "sqlite";
+  if (/\(cost=\d+(?:\.\d+)?\.\.\d+(?:\.\d+)? rows=/.test(s) || /^(Seq Scan|Index (Only )?Scan|Bitmap|Hash|Nested Loop|Merge|Sort|Aggregate|HashAggregate|GroupAggregate|Limit|Result|Gather|Append|CTE Scan|Subquery Scan|Function Scan|Unique|WindowAgg|Materialize)\b/.test(s)) return "postgres";
+  if (s.split("\n").some(treeLine) || /^(SCAN|SEARCH) /m.test(s)) return "sqlite";
   if (/ReadFrom\w+|^Expression \(/m.test(s)) return "clickhouse";
   return undefined;
 }
@@ -375,7 +385,7 @@ export function columnsOf(cond?: string): string[] {
   const out = new Set<string>();
   const re = cond.trimStart().startsWith("{")
     ? /(?:^|[{,\s])([A-Za-z_][\w.]*):/g
-    : /([A-Za-z_"`[][\w."`[\]]*)\)*\s*(?:<>|!=|<=|>=|=|<|>|~~|\b(?:IN|LIKE|ILIKE|IS|BETWEEN)\b)/gi;
+    : /(?<![\w."`[\]])([A-Za-z_"`[][\w."`[\]]*)\)*\s*(?:<>|!=|<=|>=|=|<|>|~~|\b(?:IN|LIKE|ILIKE|IS|BETWEEN)\b)/gi;
   for (const m of cond.matchAll(re)) {
     const c = m[1].replace(/["`[\]]/g, "").split(".").pop() ?? "";
     if (c && !/^(AND|OR|NOT|NULL|TRUE|FALSE)$/i.test(c)) out.add(c);
@@ -390,7 +400,7 @@ function judge(n: PlanNode, w: string, dbms: Dbms, pct?: number): Finding {
   /** -1: under 1K rows, 0: under 10K, 1: under 100K, 2: more; undefined: can't tell */
   const big = size === undefined ? undefined : size >= 100_000 ? 2 : size >= 10_000 ? 1 : size >= 1000 ? 0 : -1;
   const small = big !== undefined && big <= 0;
-  const table = n.on?.split(/\s+(?:as|using)\s+/)[0];
+  const table = n.on?.split(/ (?:as|using) /)[0];
   const cols = columnsOf(n.detail);
   const index = cols.length ? `An index on ${table ? table + " " : ""}(${cols.join(", ")})` : "An index on the columns of the condition";
   const cmd = REFRESH[dbms];
@@ -533,8 +543,14 @@ function pgNode(p: Rec): PlanNode {
   return n;
 }
 
-/** A node line of the text format: its label, (cost=… rows=… width=…), (actual time=… rows=… loops=…) or (never executed). */
-const PG_LINE = /^(.*?)\s*(?:\(cost=([\d.]+)\.\.([\d.]+) rows=([\d.]+) width=\d+\))?\s*(?:\((?:actual (?:time=([\d.]+)\.\.([\d.]+) )?rows=([\d.]+) loops=(\d+)|(never executed))\))?\s*$/;
+/** A node line of the text format: its label, (cost=… rows=… width=…), (actual time=… rows=… loops=…) or (never executed) —
+ *  as one match's groups: 1 the label, 2-4 the cost and rows, 5-8 the actual time, rows and loops, 9 "never executed". */
+function pgLine(body: string): (string | undefined)[] {
+  const est = /\(cost=(\d+(?:\.\d+)?)\.\.(\d+(?:\.\d+)?) rows=(\d+(?:\.\d+)?) width=\d+\)/.exec(body);
+  const act = /\((?:actual (?:time=(\d+(?:\.\d+)?)\.\.(\d+(?:\.\d+)?) )?rows=(\d+(?:\.\d+)?) loops=(\d+)|(never executed))\)/.exec(body);
+  const cut = Math.min(est?.index ?? body.length, act?.index ?? body.length);
+  return [body, body.slice(0, cut).trimEnd(), est?.[1], est?.[2], est?.[3], act?.[1], act?.[2], act?.[3], act?.[4], act?.[5]];
+}
 
 function pgText(s: string): Parsed {
   let root: PlanNode | undefined, last: PlanNode | undefined, planningMs: number | undefined, executionMs: number | undefined;
@@ -558,16 +574,16 @@ function pgText(s: string): Parsed {
     }
     // the plan's own sections (Planning: Buffers…, JIT:, Settings:): not a node's
     if (/^(Planning|JIT|Settings|Query Identifier|Trigger\b)/.test(body) && line.search(/\S/) <= 1) { last = undefined; continue; }
-    const kv = /^([A-Za-z][\w /-]*?):\s+(.*)$/.exec(body);
-    if (last && kv) pgTextProp(last, kv[1], kv[2]);
+    const kv = /^([A-Za-z][\w /-]*):(\s.*)$/.exec(body);
+    if (last && kv) pgTextProp(last, kv[1], kv[2].trimStart());
   }
   if (!root) throw new Error("No plan here — paste what EXPLAIN prints.");
   return { root, planningMs, executionMs };
 }
 
 function pgTextNode(body: string): PlanNode {
-  const h = PG_LINE.exec(body);
-  const label = h?.[1] ?? body;
+  const h = pgLine(body);
+  const label = h[1] ?? body;
   const lm = /^(.*?)(?: using (\S+))?(?: on (.+))?$/.exec(label);
   let type = lm?.[1] || label;
   let join: string | undefined;
@@ -681,18 +697,23 @@ function myTable(t: Rec): PlanNode {
   return n;
 }
 
+/** A number in MySQL's tree: 12, 0.35, 1.2e+06. */
+const MY_N = String.raw`(\d+(?:\.\d+)?(?:e[+-]?\d+)?)`;
+const MY_EST = new RegExp(String.raw`\(cost=${MY_N}(?:\.\.${MY_N})? rows=${MY_N}\)`);
+const MY_ACT = new RegExp(String.raw`\(actual time=${MY_N}\.\.${MY_N} rows=${MY_N} loops=(\d+)\)`);
+
 /** EXPLAIN FORMAT=TREE / EXPLAIN ANALYZE: "-> label (cost=… rows=…) (actual time=a..b rows=… loops=…)", nested by indent. */
 function myTree(s: string): Parsed {
   let root: PlanNode | undefined, last: PlanNode | undefined;
   const stack: { n: PlanNode; at: number }[] = [];
   for (const line of s.split("\n")) {
-    const m = /^(\s*)->\s*(.*)$/.exec(line);
+    const m = /^(\s*)->(.*)$/.exec(line);
     if (!m) { if (last && line.trim()) last.detail = (last.detail ? last.detail + " " : "") + line.trim(); continue; }
-    const body = m[2];
+    const body = m[2].trimStart();
     const n = mk("");
-    const est = /\(cost=([\d.e+]+)(?:\.\.([\d.e+]+))? rows=([\d.e+]+)\)/.exec(body);
-    const act = /\(actual time=([\d.e+]+)\.\.([\d.e+]+) rows=([\d.e+]+) loops=(\d+)\)/.exec(body);
-    myLabel(n, body.replace(/\s*\((?:cost=|actual |never executed)[^)]*\)/g, "").trim());
+    const est = MY_EST.exec(body);
+    const act = MY_ACT.exec(body);
+    myLabel(n, body.replace(/\((?:cost=|actual |never executed)[^)]*\)/g, "").trim());
     const loops = act ? +act[4] : /\(never executed\)/.test(body) ? 0 : undefined;
     const k = loops ?? 1;
     n.loops = loops;
@@ -715,12 +736,23 @@ function myTree(s: string): Parsed {
 }
 
 function myLabel(n: PlanNode, label: string) {
-  let m = /^([A-Za-z][\w -]*?):\s+(.*)$/.exec(label); // Filter: (…), Sort: a DESC
-  if (m) { n.type = m[1]; n.detail = m[2]; return; }
+  let m = /^([A-Za-z][\w -]*):(\s.*)$/.exec(label); // Filter: (…), Sort: a DESC
+  if (m) { n.type = m[1]; n.detail = m[2].trimStart(); return; }
   m = /^(.*? join) (\(.*\))$/i.exec(label); // Inner hash join (a = b)
   if (m) { n.type = m[1]; n.detail = m[2]; return; }
-  m = /^(.*?) on (\S+)(?: using (\S+))?\s*(.*)$/.exec(label); // Index lookup on o using idx (x = y)
-  if (m) { n.type = m[1]; n.on = m[2] + (m[3] ? " using " + m[3] : ""); n.detail = m[4] || undefined; return; }
+  // Index lookup on o using idx (x = y): cut at " on " and " using " (a regex with .* on both ends backtracks)
+  const at = label.indexOf(" on ");
+  const rest = at < 0 ? "" : label.slice(at + 4);
+  if (rest && !/^\s/.test(rest)) {
+    const sp = rest.indexOf(" ");
+    let after = sp < 0 ? "" : rest.slice(sp);
+    const u = /^ using (\S+)/.exec(after);
+    if (u) after = after.slice(u[0].length);
+    n.type = label.slice(0, at);
+    n.on = (sp < 0 ? rest : rest.slice(0, sp)) + (u ? " using " + u[1] : "");
+    n.detail = after.trim() || undefined;
+    return;
+  }
   n.type = label;
 }
 
@@ -901,7 +933,7 @@ function oraText(s: string): Parsed {
     if (t.startsWith("|")) {
       const cells = t.replace(/^\||\|$/g, "").split("|");
       if (!cols) { if (cells[0].trim() === "Id") cols = cells.map((x) => x.trim()); continue; }
-      const id = parseInt(cells[0].replace(/[*\s]/g, ""), 10);
+      const id = Number.parseInt(cells[0].replace(/[*\s]/g, ""), 10);
       if (Number.isNaN(id)) continue;
       const op = cells[1] ?? "";
       const names = cols;
@@ -911,8 +943,8 @@ function oraText(s: string): Parsed {
     if (/^Predicate Information/i.test(t)) { inPred = true; continue; }
     if (/^(Column Projection|Note|Hint Report|Query Block Name)/i.test(t)) { inPred = false; continue; }
     if (!inPred || !t) continue;
-    const m = /^(\d+)\s+-\s+(.*)$/.exec(t);
-    if (m) { predAt = +m[1]; preds.set(predAt, [...(preds.get(predAt) ?? []), m[2]]); }
+    const m = /^(\d+)\s+-(\s.*)$/.exec(t);
+    if (m) { predAt = +m[1]; preds.set(predAt, [...(preds.get(predAt) ?? []), m[2].trimStart()]); }
     else if (predAt !== undefined) {
       const l = preds.get(predAt)!;
       if (/^(access|filter|storage)\(/.test(t)) l.push(t); else l[l.length - 1] += " " + t;
@@ -996,8 +1028,8 @@ function chText(s: string): Parsed {
       continue;
     }
     section = -1;
-    const kv = /^([A-Z][\w ]*):\s*(.*)$/.exec(body);
-    if (kv && last) { last.props.push([kv[1], kv[2]]); if (!kv[2]) { section = at; ix = ""; } continue; }
+    const kv = /^([A-Z][\w ]*):(.*)$/.exec(body);
+    if (kv && last) { const v = kv[2].trimStart(); last.props.push([kv[1], v]); if (!v) { section = at; ix = ""; } continue; }
     const m = /^(\w+)(?:\s+\((.*)\))?$/.exec(body);
     if (!m) continue;
     const n = mk(m[1]);
@@ -1048,9 +1080,10 @@ function sqlite(v: unknown, s: string): Parsed {
 }
 
 function sqNode(d: string): PlanNode {
-  const m = /^(SCAN|SEARCH)\s+(?:TABLE\s+)?(\S+(?:\s+AS\s+\S+)?)(?:\s+(.*))?$/i.exec(d);
-  const n = m ? mk(m[1].toUpperCase(), { on: m[2], detail: m[3] }) : mk(d);
-  if (m && /^SCAN$/i.test(m[1]) && !/INDEX/i.test(m[3] ?? "") && !/^CONSTANT/i.test(m[2])) n.warnings.push("Full table scan");
+  const m = /^(SCAN|SEARCH)\s+(?:TABLE\s+)?(\S+(?:\s+AS\s+\S+)?)(?:\s(.*))?$/i.exec(d);
+  const rest = m?.[3]?.trimStart();
+  const n = m ? mk(m[1].toUpperCase(), { on: m[2], detail: rest }) : mk(d);
+  if (m && /^SCAN$/i.test(m[1]) && !/INDEX/i.test(rest ?? "") && !/^CONSTANT/i.test(m[2])) n.warnings.push("Full table scan");
   if (/TEMP B-TREE/i.test(d)) n.warnings.push("Temporary B-tree — sorts or groups without an index");
   if (/AUTOMATIC (PARTIAL )?(COVERING )?INDEX/i.test(d)) n.warnings.push("SQLite builds an index for this query every time — create it");
   n.props.push(["Detail", d]);

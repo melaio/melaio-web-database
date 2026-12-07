@@ -73,7 +73,7 @@ function PartitionPick({ n, value, onChange, any }: { n: number; value: number; 
 }
 
 /** A datetime-local input's value as unix ms (NaN when empty). */
-const msOf = (s: string) => (s ? new Date(s).getTime() : NaN);
+const msOf = (s: string) => (s ? new Date(s).getTime() : Number.NaN);
 
 // ---------------------------------------------------------------- messages, shown
 
@@ -171,7 +171,7 @@ export function Messages({ conn }: { conn: string }) {
   useEffect(() => { if (topic) void read(); return () => ctl.current?.abort(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const needle = q.trim().toLowerCase();
   const shown = useMemo(() => (res?.msgs ?? []).filter((m) => matches(m, needle)), [res, needle]);
-  const ready = !!topic.trim() && !(from === "time" && isNaN(msOf(time))) && !(from === "offset" && !offset);
+  const ready = !!topic.trim() && !(from === "time" && Number.isNaN(msOf(time))) && !(from === "offset" && !offset);
   return (
     <div className="rds-page">
       <form className="bk-bar" onSubmit={(x) => { x.preventDefault(); if (ready) void read(); }}>
@@ -563,7 +563,7 @@ function ResetDialog({ conn, info, onClose, onDone }: { conn: string; info: Kafk
   const [offset, setOffset] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
-  const ready = !(to === "time" && isNaN(msOf(time))) && !(to === "offset" && !offset);
+  const ready = !(to === "time" && Number.isNaN(msOf(time))) && !(to === "offset" && !offset);
   const save = async () => {
     if (!ready) return;
     setBusy(true); setErr(undefined);

@@ -39,7 +39,7 @@ export function Select({ value, options, onChange, disabled, className, style, t
   const picked = multi ? options.filter((o) => o.value !== "" && on(o.value)) : [];
   const sel = picked[0] ?? options.find((o) => on(o.value));
   const label = picked.length > 1 ? `${picked[0].label} +${picked.length - 1}` : sel?.label ?? (placeholder || value);
-  const anyIcon = options.some((o) => o.icon);
+  const anyIcon = options.some((o) => o.icon != null);
   const filter = !!filterOn || options.length > FILTER_AT;
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shown = words.length
@@ -120,7 +120,7 @@ export function Select({ value, options, onChange, disabled, className, style, t
       </button>
       {open && at && createPortal(
         // A popover holding the select closes on a mousedown outside it: the list (on the body) keeps its own to itself.
-        <div ref={pop} className="ui-select-menu" role="listbox" aria-label={ariaLabel} aria-multiselectable={multi ? true : undefined} onMouseDown={(e) => e.stopPropagation()}
+        <div ref={pop} className="ui-select-menu" role="listbox" tabIndex={-1} aria-label={ariaLabel} aria-multiselectable={multi ? true : undefined} onMouseDown={(e) => e.stopPropagation()}
           style={{ left: at.left, minWidth: at.width, ...(at.up ? { bottom: window.innerHeight - at.top } : { top: at.top }) }}>
           {filter && <input ref={inp} className="input sm ui-select-q" value={q} spellCheck={false} placeholder={`Filter ${options.length}…`}
             onChange={(e) => { setQ(e.target.value); setCur(0); }} onKeyDown={onKey} />}

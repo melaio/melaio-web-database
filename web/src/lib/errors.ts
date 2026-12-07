@@ -60,7 +60,13 @@ function limitHint(m: RegExpMatchArray): string {
     return `Resets ${when}. ${next}`;
   }
   // Only the sentence that says it, without its full stop ("… 3:05 PM." would end in "..").
-  const said = (re: RegExp) => raw.match(re)?.[0]?.split(/\.\s/)[0]?.trim().replace(/\.+$/, "");
+  const said = (re: RegExp) => {
+    const s = raw.match(re)?.[0]?.split(/\.\s/)[0]?.trim();
+    if (s === undefined) return undefined;
+    let end = s.length; // its full stops off, with a loop: /\.+$/ backtracks on a long run of dots
+    while (end > 0 && s[end - 1] === ".") end--;
+    return s.slice(0, end);
+  };
   const reset = said(/\bresets?\s+[^\r\n|]+/i);
   if (reset) return `The limit ${reset}. ${next}`;
   const wait = said(/\btry again (?:in|at)\s+[^\r\n|]+/i);
@@ -78,7 +84,7 @@ const RULES: Rule[] = [
     title: (m) => (import.meta.env.DEV ? `The running backend doesn't have “${m[1]}” yet` : "Melaio needs a restart to finish updating"),
     hint: import.meta.env.DEV ? "The UI is newer than the running backend — restart wails3 dev (or rebuild the app)." : "Quit and reopen Melaio. If it keeps happening, install the latest version again." },
   // Attachments in AI composers: the message already says what to do.
-  { code: "E-ATTACH", re: /couldn't attach|attachments per message|attach it again|too large to attach|text attachments are limited|is empty\.$/i, title: (m) => (m.input ?? "").replace(/^Error:\s*/, "") },
+  { code: "E-ATTACH", re: /couldn't attach|attachments per message|attach it again|too large to attach|text attachments are limited|(?:is empty\.$)/i, title: (m) => (m.input ?? "").replace(/^Error:\s*/, "") },
   { code: "E-CANCELED", re: /context canceled|\bcanceled\b|\bcancelled\b/i, title: "Stopped." },
   { code: "E-NO-FORGE", re: /not linked to a forge host/i, title: "This repository isn't linked to GitLab or GitHub", hint: "Add a host in Settings → Forge hosts." },
   { code: "E-REPO-GONE", re: /repository not found — open it again/i, title: "The repository was moved or removed", hint: "Open it again from the start screen." },

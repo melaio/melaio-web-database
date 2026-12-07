@@ -145,12 +145,12 @@ window.addEventListener("resize", () => { clearTimeout(rt); rt = window.setTimeo
 
 /** Pointer handler for a panel edge. `dir` is +1 when dragging right grows the panel. */
 export function startPanelDrag(e: React.PointerEvent, p: Panel, dir: 1 | -1) {
-  const w0 = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(PANELS[p].cssVar)) || panelWidth(p);
+  const w0 = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(PANELS[p].cssVar)) || panelWidth(p);
   let last = w0;
   // Keep at least 160px for the content above a bottom panel.
   // Keep room for the content next to a side panel (the right one can take most of the window).
   const sideOf = SIDE_OF[p];
-  const side = () => (sideOf && !document.querySelector(".window.side-hidden") ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue(PANELS[sideOf].cssVar)) || 0 : 0);
+  const side = () => (sideOf && !document.querySelector(".window.side-hidden") ? Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(PANELS[sideOf].cssVar)) || 0 : 0);
   const max = p === "ctxh" ? () => window.innerHeight - 38 - 44 - 24 - 160 : sideOf ? () => window.innerWidth - side() - 240 : () => Infinity;
   // A click on the edge without moving it isn't a resize: don't save a width for it.
   let moved = false;
@@ -158,7 +158,7 @@ export function startPanelDrag(e: React.PointerEvent, p: Panel, dir: 1 | -1) {
 }
 /** A panel wider (or taller) by `by` pixels, kept like a dragged edge: the keyboard's way to resize (US-P60.2.4/AC3). */
 export function nudgePanel(p: Panel, by: number) {
-  const now = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(PANELS[p].cssVar)) || panelWidth(p);
+  const now = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(PANELS[p].cssVar)) || panelWidth(p);
   return setPanelWidth(p, Math.min(now + by, extent(p) - 240), true);
 }
 export function resetPanel(p: Panel) {

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../components/Icon";
 import { Seg } from "../../components/Seg";
 import { api } from "../../lib/ipc";
+import { keyClick } from "../../lib/a11y";
 import type { KeyInfo, VaultChange, VaultEntry, VaultField } from "../../lib/types";
 import { useApp } from "../../store/shell";
 import { copySecret, copyText, shortPrint, useVault } from "../../store/conns";
@@ -16,7 +17,7 @@ export function Dialog({ title, sub, wide, onClose, onSubmit, foot, children, pl
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => { const f = form.current; if (f && !f.contains(document.activeElement)) f.focus(); }, []);
   return (
-    <div className="overlay" onMouseDown={(x) => x.target === x.currentTarget && onClose()} onKeyDown={(x) => { if (x.key === "Escape") { x.stopPropagation(); onClose(); } }}>
+    <div className="overlay" role="presentation" onMouseDown={(x) => x.target === x.currentTarget && onClose()} onKeyDown={(x) => { if (x.key === "Escape") { x.stopPropagation(); onClose(); } }}>
       <form ref={form} tabIndex={-1} className={"dialog vault-dialog" + (wide ? " wide" : "") + (className ? " " + className : "")} onSubmit={(x) => { x.preventDefault(); onSubmit?.(); }}>
         <div className="dh">{title}</div>
         {sub && <div className="dsub">{sub}</div>}
@@ -221,7 +222,7 @@ export function KeyEditor({ draft, onClose }: { draft: Partial<VaultEntry>; onCl
             ? <div className="ssh-pub"><code className="mono">{draft.publicKey}</code><button type="button" className="btn sm" onClick={() => void copyText(draft.publicKey!, "public key")}><Icon name="copy" size={12} />Copy</button></div>
             : <span className="hint">{draft.encrypted ? "Shows once its passphrase is saved (this key's format keeps it locked)." : "Unknown — replace the key below."}</span>}
           {draft.problem && <div className="vault-err"><Icon name="alert" size={13} /><span>ssh can't use this key: {draft.problem}</span></div>}
-          {!replace && <a className="ssh-link" onClick={() => setReplace(true)}>Replace the key…</a>}
+          {!replace && <a className="ssh-link" role="button" tabIndex={0} onClick={() => setReplace(true)} onKeyDown={keyClick(() => setReplace(true))}>Replace the key…</a>}
         </div>
       )}
       {draft.id && !replace && <PrivateKey k={{ ...draft, id: draft.id }} />}

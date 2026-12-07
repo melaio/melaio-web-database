@@ -35,7 +35,7 @@ function pretty(m: { value: string; valueBin?: boolean }) {
   try { return JSON.stringify(JSON.parse(t), null, 2); } catch { return undefined; }
 }
 /** A datetime-local input's value as unix ms (NaN when empty). */
-const msOf = (s: string) => (s ? new Date(s).getTime() : NaN);
+const msOf = (s: string) => (s ? new Date(s).getTime() : Number.NaN);
 /** A unix ms time as a datetime-local input's value. */
 const localOf = (ms?: number) => { if (!ms) return ""; const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 19); };
 
@@ -305,7 +305,7 @@ function StreamMessages({ conn, stream, onBack }: { conn: string; stream: string
   const [err, setErr] = useState<string>();
   const [sel, setSel] = useState<BrokerMessage>();
   const ctl = useRef<AbortController | undefined>(undefined);
-  const ready = !(from === "time" && isNaN(msOf(time))) && !(from === "seq" && !seq);
+  const ready = !(from === "time" && Number.isNaN(msOf(time))) && !(from === "seq" && !seq);
   const read = async () => {
     ctl.current?.abort();
     const c = new AbortController();
@@ -483,7 +483,7 @@ function ConsumerDialog({ conn, stream, draft, onClose, onDone }: { conn: string
   const [maxDeliver, setMaxDeliver] = useState(draft?.maxDeliver && draft.maxDeliver > 0 ? String(draft.maxDeliver) : "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
-  const ready = !!name.trim() && !(deliver === "seq" && !startSeq) && !(deliver === "time" && isNaN(msOf(startTime)));
+  const ready = !!name.trim() && !(deliver === "seq" && !startSeq) && !(deliver === "time" && Number.isNaN(msOf(startTime)));
   const save = async () => {
     if (!ready) return;
     setBusy(true); setErr(undefined);

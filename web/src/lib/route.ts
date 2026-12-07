@@ -12,7 +12,10 @@ const adminTab = (s: string): AdminTab | undefined => (ADMIN_TABS.includes(s) ? 
 
 /** The view an address names; an address the app doesn't name is the home. */
 export function routeOf(pathname: string, hash: string): View {
-  const path = pathname.replace(/\/+$/, "") || "/";
+  // Trailing slashes off with a loop: /\/+$/ backtracks on a long run of slashes.
+  let end = pathname.length;
+  while (end > 0 && pathname[end - 1] === "/") end--;
+  const path = pathname.slice(0, end) || "/";
   if (path === "/admin" || path.startsWith("/admin/")) {
     const tab = adminTab(path.slice("/admin/".length)) ?? adminTab(hash.replace(/^#\/?/, "")) ?? "users";
     return { kind: "dbadmin", tab };

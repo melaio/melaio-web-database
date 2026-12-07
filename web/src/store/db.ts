@@ -57,7 +57,7 @@ export function parseConnString(raw: string): { entry: Partial<VaultEntry>; pass
   // PostgreSQL key=value: host=db.local port=5432 user=app password='s e c' dbname=app sslmode=require
   if (!/^[a-z][\w+.-]*:/i.test(s) && /^\w+\s*=/.test(s)) {
     const kv: Record<string, string> = {};
-    for (const m of s.matchAll(/(\w+)\s*=\s*('(?:[^'\\]|\\.)*'|\S*)/g)) kv[m[1].toLowerCase()] = m[2].startsWith("'") ? m[2].slice(1, -1).replace(/\\(.)/g, "$1") : m[2];
+    for (const m of s.matchAll(/(?<!\w)(\w+)\s*=\s*('(?:[^'\\]|\\.)*'|\S*)/g)) kv[m[1].toLowerCase()] = m[2].startsWith("'") ? m[2].slice(1, -1).replace(/\\(.)/g, "$1") : m[2];
     const { host, hostaddr, port, user, password, dbname, ...rest } = kv;
     return { entry: { driver: "postgres", host: opt(host || hostaddr), port: Number(port) || undefined, user: opt(user), database: opt(dbname), params: opt(new URLSearchParams(rest).toString()) }, password };
   }
@@ -96,7 +96,12 @@ export function parseConnString(raw: string): { entry: Partial<VaultEntry>; pass
   if (scheme === "rediss") params.set("tls", "true");
   if (scheme === "https") params.set("tls", "true");
   // Elasticsearch has no databases: a path is where a proxy serves the API.
-  if (driver === "elasticsearch" && database) { params.set("prefix", "/" + database.replace(/\/+$/, "")); database = undefined; }
+  if (driver === "elasticsearch" && database) {
+    let end = database.length;
+    while (end > 0 && database[end - 1] === "/") end--;
+    params.set("prefix", "/" + database.slice(0, end));
+    database = undefined;
+  }
   // MongoDB signs in against the database in the path unless authSource says otherwise.
   if (driver === "mongodb" && database && user && !params.has("authSource")) params.set("authSource", database);
   return { entry: { driver, host: opt(host), port, user: opt(user), database, params: opt(params.toString()) }, password };

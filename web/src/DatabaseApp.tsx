@@ -3,6 +3,7 @@ import { lazy, memo, Suspense, useEffect, useState, type ComponentType } from "r
 import { useApp, type View } from "./store/shell";
 import { useDB } from "./store/db";
 import { followAddress } from "./lib/route";
+import { keyClick } from "./lib/a11y";
 import { WebNav, useServerMe } from "./layout/Frame";
 import { MustChangePassword } from "./components/MustChangePassword";
 
@@ -22,7 +23,7 @@ const ConfirmDialog = memo(function ConfirmDialog() {
   if (!d) return null;
   const body = Array.isArray(d.body) ? d.body : d.body ? [d.body] : [];
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && d.resolve(false)}>
+    <div className="overlay" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && d.resolve(false)}>
       <div className={"dialog" + (d.above ? " over-above" : "")} role="dialog" aria-label={d.title} data-app-confirm="">
         <div className="dh">{d.title}</div>
         <div className="db">
@@ -52,11 +53,11 @@ function Toasts() {
   if (toast.err) return (
     <div className="toast err etoast" onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)}>
       <span className="toast-body">{toast.msg}</span>
-      <span className="x" onClick={clear}>✕</span>
+      <span className="x" role="button" tabIndex={0} aria-label="Dismiss" onClick={clear} onKeyDown={keyClick(clear)}>✕</span>
     </div>
   );
   return (
-    <div className={"toast" + (toast.actions ? " with-acts" : "")} onClick={clear} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)}>
+    <div className={"toast" + (toast.actions ? " with-acts" : "")} role="presentation" onClick={clear} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)}>
       <span className="toast-body">
         {toast.msg}
         {toast.actions && <span className="toast-acts">{toast.actions.map((a) => <button key={a.label} className="btn xs" onClick={(e) => { e.stopPropagation(); a.run(); clear(); }}>{a.label}</button>)}</span>}

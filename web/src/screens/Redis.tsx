@@ -12,6 +12,7 @@ import { Seg } from "../components/Seg";
 import { askText, openMenu } from "../lib/menu";
 import { clamp, dragX, loadNum, saveNum } from "../lib/resize";
 import { api, errMsg, isCancelled } from "../lib/ipc";
+import { keyClick } from "../lib/a11y";
 import { okToChange } from "../lib/dbguard";
 import type { DBInfo, RedisCmdReq, RedisExecRes, RedisInfo, RedisItem, RedisKey, RedisKeyValue, RedisMessage, RedisValue, VaultEntry } from "../lib/types";
 import { useApp } from "../store/shell";
@@ -91,7 +92,7 @@ export function RedisNav({ conn }: { conn: VaultEntry }) {
   return (
     <>
       {PAGES.map((p) => (
-        <div key={p.v} className={"dbx-node schema" + (tab?.kind === "redis" && tab.conn === conn.id && (tab.rpage ?? "browser") === p.v ? " here" : "")} title={p.title} onClick={() => D.openRedis(conn.id, p.v)}>
+        <div key={p.v} className={"dbx-node schema" + (tab?.kind === "redis" && tab.conn === conn.id && (tab.rpage ?? "browser") === p.v ? " here" : "")} title={p.title} role="button" tabIndex={0} onClick={() => D.openRedis(conn.id, p.v)} onKeyDown={keyClick(() => D.openRedis(conn.id, p.v))}>
           <Icon name={p.icon} size={12} /><span className="grow ellipsis">{p.label}</span>
         </div>
       ))}
@@ -238,7 +239,7 @@ function Browser({ tab, conn, info, db, setDb }: { tab: DBTab; conn: VaultEntry;
   };
   const row = (k: RedisKey, label: string, depth: number) => (
     <div key={"k:" + k.key} className={"rds-key" + (sel?.key === k.key ? " sel" : "")} style={{ paddingLeft: 10 + depth * 14 }} title={k.key}
-      onClick={() => setSel(k)} onContextMenu={(e) => keyMenu(e, k)}>
+      role="button" tabIndex={0} onClick={() => setSel(k)} onKeyDown={keyClick(() => setSel(k))} onContextMenu={(e) => keyMenu(e, k)}>
       <TypeBadge t={k.type} />
       <span className={"grow ellipsis mono" + (k.bin ? " rds-bin" : "")}>{label || <span className="faint">(empty)</span>}</span>
       <span className="rds-ttl" title="TTL">{k.ttl >= 0 ? fmtTTL(k.ttl) : ""}</span>
@@ -250,7 +251,7 @@ function Browser({ tab, conn, info, db, setDb }: { tab: DBTab; conn: VaultEntry;
     for (const c of [...f.folders.values()].sort((a, b) => a.name.localeCompare(b.name))) {
       const on = !!open[c.path];
       out.push(
-        <div key={"f:" + c.path} className="rds-folder" style={{ paddingLeft: 10 + depth * 14 }} onClick={() => setOpen((o) => ({ ...o, [c.path]: !on }))}>
+        <div key={"f:" + c.path} className="rds-folder" style={{ paddingLeft: 10 + depth * 14 }} role="button" tabIndex={0} onClick={() => setOpen((o) => ({ ...o, [c.path]: !on }))} onKeyDown={keyClick(() => setOpen((o) => ({ ...o, [c.path]: !on })))}>
           <Icon name={on ? "chevD" : "chevR"} size={10} /><Icon name={on ? "folderOpen" : "folder"} size={12} />
           <span className="grow ellipsis mono">{c.name || "(empty)"}</span><span className="dbx-n">{c.n.toLocaleString()}</span>
           <span className="rds-pct" title={`${fmtPct(c.n, tree?.n ?? 0)} of the ${(tree?.n ?? 0).toLocaleString()} keys loaded`}>{fmtPct(c.n, tree?.n ?? 0)}</span>
@@ -351,7 +352,7 @@ function KeyDetail({ conn, db, k, onDeleted, onRenamed, onChanged }: { conn: Vau
     <div className="rds-kd">
       <div className="rds-kd-head">
         <TypeBadge t={t} />
-        <span className={"rds-kd-name mono ellipsis" + (k.bin ? " rds-bin" : "")} title={`${k.key} — click to copy`} onClick={() => void copyText(k.key, "the key")}>{k.key}</span>
+        <span className={"rds-kd-name mono ellipsis" + (k.bin ? " rds-bin" : "")} title={`${k.key} — click to copy`} role="button" tabIndex={0} onClick={() => void copyText(k.key, "the key")} onKeyDown={keyClick(() => void copyText(k.key, "the key"))}>{k.key}</span>
         <span className="spacer" />
         <button className="btn ghost xs" title="Rename the key (RENAMENX)" onClick={(e) => void rename(e)}><Icon name="edit" size={11} />Rename</button>
         <button className="btn ghost xs" title="Set the TTL (EXPIRE), or remove it (PERSIST)" onClick={(e) => void ttl(e)}><Icon name="clock" size={11} />TTL</button>

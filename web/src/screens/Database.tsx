@@ -17,6 +17,7 @@ import { Select } from "../components/Select";
 import { SqlEditor } from "../components/SqlEditor";
 import { askText, closeItems, openMenu, submenu, type MenuEntry } from "../lib/menu";
 import { api, errMsg, isCancelled } from "../lib/ipc";
+import { keyClick } from "../lib/a11y";
 import { MonitorPage } from "./DatabaseMonitor";
 import { saveExport, svgToPng } from "../lib/savefile";
 import { okToChange, okToRun } from "../lib/dbguard";
@@ -56,7 +57,7 @@ const qualified = (d: DBDriver | undefined, schema: string, name: string) => (d 
 const SHELL_VALUE = /^(ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|BinData|UUID|Timestamp)\(|^[[{]/;
 const mongoLit = (v: DBValue) => (typeof v === "string" && SHELL_VALUE.test(v) ? v : JSON.stringify(v));
 /** Types a row can't be found by (arrays, maps, JSON…). */
-const COMPLEX = /^(Array|Map|Tuple|Nested|JSON|Object|Variant|Dynamic|AggregateFunction)|json/i;
+const COMPLEX = /(?:^(?:Array|Map|Tuple|Nested|JSON|Object|Variant|Dynamic|AggregateFunction))|json/i;
 const sqlString = (s: string) => "'" + s.replace(/'/g, "''") + "'";
 const sqlLit = (v: DBValue) => (v === null ? "NULL" : typeof v === "number" ? String(v) : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : sqlString(v));
 type GridCSS = CSSProperties & Record<"--dbx-grid-font" | "--dbx-grid-line" | "--dbx-grid-row", string>;
@@ -536,7 +537,7 @@ function DBSide() {
     const k = "folder:" + f, exp = D.expanded[k] !== false || !!needle;
     return (
       <div key={"f:" + f}>
-        <div className={"dbx-node folder" + (over === f ? " drop" : "")} title={folderLabel(f)} {...dropOn(f)} onClick={() => D.toggle(k, !exp)}
+        <div className={"dbx-node folder" + (over === f ? " drop" : "")} title={folderLabel(f)} {...dropOn(f)} role="button" tabIndex={0} onClick={() => D.toggle(k, !exp)} onKeyDown={keyClick(() => D.toggle(k, !exp))}
           onContextMenu={(x) => { x.preventDefault(); folderMenu(f, x.clientX, x.clientY); }}>
           <Icon name={exp ? "chevD" : "chevR"} size={10} /><Icon name={exp ? "folderOpen" : "folder"} size={12} />
           <span className="grow ellipsis">{folderLeaf(f)}</span><span className="dbx-n">{n}</span>
@@ -562,7 +563,7 @@ function DBSide() {
   const brokerNode = (e: VaultEntry) => {
     const st = brokers[e.id];
     return (
-      <div key={e.id} className={"dbx-node conn" + (here === e.id ? " here" : "")} draggable
+      <div key={e.id} className={"dbx-node conn" + (here === e.id ? " here" : "")} draggable role="button" tabIndex={0} onKeyDown={keyClick(() => D.openBroker(e.id))}
         title={`${brokerOf(driverOfEntry(e)).label} · ${D.config.hideAddr ? e.name : e.host || "localhost"} · drag it onto a folder`}
         onDragStart={(x) => { x.dataTransfer.setData("text/x-db-conn", e.id); x.dataTransfer.effectAllowed = "move"; }} onDragEnd={() => setOver(undefined)}
         onClick={() => D.openBroker(e.id)} onContextMenu={(x) => { x.preventDefault(); connMenu(e, x.clientX, x.clientY); }}>
@@ -573,18 +574,18 @@ function DBSide() {
         {st?.status === "open" && (
           <>
             <span className="dbx-dot st" />
-            <span className="dbx-cta off" onClick={(x) => x.stopPropagation()}>
+            <span className="dbx-cta off" role="presentation" onClick={(x) => x.stopPropagation()}>
               <button title={`${brokerOf(driverOfEntry(e)).label} ${st.info.version ?? ""}`.trim()} onClick={() => closeBroker(e.id)}>Disconnect</button>
             </span>
           </>
         )}
         {st?.status === "error" && (
-          <span className="dbx-cta err" onClick={(x) => x.stopPropagation()}>
+          <span className="dbx-cta err" role="presentation" onClick={(x) => x.stopPropagation()}>
             <button title={st.error} onClick={() => D.openBroker(e.id)}><Icon name="alert" size={11} />Retry</button>
           </span>
         )}
         {!st && (
-          <span className="dbx-cta" onClick={(x) => x.stopPropagation()}>
+          <span className="dbx-cta" role="presentation" onClick={(x) => x.stopPropagation()}>
             <button title="Connect, then open its tab" onClick={() => D.openBroker(e.id)}>Connect</button>
           </span>
         )}
@@ -602,7 +603,7 @@ function DBSide() {
     const hidden = shown ? (dbNames(e) ?? []).filter((n) => !keep(n)).length : 0;
     return (
       <div key={e.id}>
-        <div className={"dbx-node conn" + (here === e.id ? " here" : "")} title={(D.config.hideAddr ? e.name : connLabel(e)) + (e.tunnelId ? " — through an SSH host" : "") + " · drag it onto a folder"} draggable
+        <div className={"dbx-node conn" + (here === e.id ? " here" : "")} title={(D.config.hideAddr ? e.name : connLabel(e)) + (e.tunnelId ? " — through an SSH host" : "") + " · drag it onto a folder"} draggable role="button" tabIndex={0} onKeyDown={keyClick(() => openConn(e))}
           onDragStart={(x) => { x.dataTransfer.setData("text/x-db-conn", e.id); x.dataTransfer.effectAllowed = "move"; }} onDragEnd={() => setOver(undefined)}
           onClick={() => openConn(e)} onContextMenu={(x) => { x.preventDefault(); connMenu(e, x.clientX, x.clientY); }}>
           {browses(e.driver) || e.driver === "redis" || e.driver === "elasticsearch" || e.driver === "s3" ? <Twist open={exp} onClick={() => void twist(e)} /> : <Icon name={exp ? "chevD" : "chevR"} size={10} />}
@@ -614,18 +615,18 @@ function DBSide() {
           {st?.status === "open" && (
             <>
               <span className="dbx-dot st" />
-              <span className="dbx-cta off" onClick={(x) => x.stopPropagation()}>
+              <span className="dbx-cta off" role="presentation" onClick={(x) => x.stopPropagation()}>
                 <button title={`${driverOf(st.info.driver).label} ${st.info.version}${st.info.via ? " · through " + st.info.via : ""}`} onClick={() => void D.disconnect(e.id)}>Disconnect</button>
               </span>
             </>
           )}
           {st?.status === "error" && (
-            <span className="dbx-cta err" onClick={(x) => x.stopPropagation()}>
+            <span className="dbx-cta err" role="presentation" onClick={(x) => x.stopPropagation()}>
               <button title={st.error} onClick={() => openConn(e)}><Icon name="alert" size={11} />Retry</button>
             </span>
           )}
           {(!st || st.status === "closed") && (
-            <span className="dbx-cta" onClick={(x) => x.stopPropagation()}>
+            <span className="dbx-cta" role="presentation" onClick={(x) => x.stopPropagation()}>
               <button title="Connect — opens the connection's view" onClick={() => openConn(e)}>Connect</button>
               <button title="Connect, then open…" onClick={(x) => connectMenu(e, x)}><Icon name="chevD" size={10} /></button>
             </span>
@@ -635,7 +636,8 @@ function DBSide() {
         {exp && (e.driver === "redis" ? <RedisNav conn={e} /> : e.driver === "elasticsearch" ? <ESNav conn={e} /> : e.driver === "s3" ? <S3Nav conn={e} /> : dbs ? <DatabaseList conn={e} dbs={dbs.filter(keep)} needle={needle} />
           : tree && <SchemaList conn={e} tree={DB_LEVEL.includes(driverOf(e.driver).v) ? tree.filter((s) => keep(s.name)) : tree} needle={needle} />)}
         {exp && hidden > 0 && (
-          <div className="dbx-node empty dbx-hidden" title="Choose which databases show here" onClick={(x) => setPicking({ e, x: x.clientX, y: x.clientY })}>
+          <div className="dbx-node empty dbx-hidden" title="Choose which databases show here" role="button" tabIndex={0} onClick={(x) => setPicking({ e, x: x.clientX, y: x.clientY })}
+            onKeyDown={keyClick((el) => { const r = el.getBoundingClientRect(); setPicking({ e, x: r.left, y: r.bottom }); })}>
             {hidden} database{hidden === 1 ? "" : "s"} hidden — choose…
           </div>
         )}
@@ -744,7 +746,7 @@ function DatabaseList({ conn, dbs, needle }: { conn: VaultEntry; dbs: string[]; 
         const toggle = () => { if (!D.expanded[key] && !tree) void D.loadTree(conn.id, db); D.toggle(key); };
         return (
           <div key={db}>
-            <div className={"dbx-node database" + (db === on ? " here" : "")} onClick={() => D.openOverview(conn.id, db)} title={db === cur ? "The database the connection opens" : db}
+            <div className={"dbx-node database" + (db === on ? " here" : "")} role="button" tabIndex={0} onClick={() => D.openOverview(conn.id, db)} onKeyDown={keyClick(() => D.openOverview(conn.id, db))} title={db === cur ? "The database the connection opens" : db}
               onContextMenu={(x) => { x.preventDefault(); openMenu(x.clientX, x.clientY, [{ label: "New query here", icon: "code", run: () => D.openQuery(conn.id, "", undefined, db) },
                 submenu("Data", [
                 ...(conn.readOnly ? [] : [{ label: "Import data…", icon: "upload", title: "CSV, TSV, JSON or Excel into a table of the connection's schema (or public)", run: () => void inSchema(db, (schema) => openImport({ conn, schema, database: db }))() }]),
@@ -805,7 +807,7 @@ function SchemaList({ conn, tree, needle, database }: { conn: VaultEntry; tree: 
         return (
           <div key={s.name}>
             {!flat && (
-              <div className={"dbx-node schema" + inDb + (cur && cur.kind !== "query" && cur.conn === conn.id && (cur.database ?? "") === (database ?? "") && cur.schema === s.name ? " here" : "")} onClick={() => (mongo ? D.openOverview(conn.id, undefined, s.name) : D.toggle(key))} title={s.current ? (mongo ? "The database the connection opens" : "The schema the connection is in") : undefined}
+              <div className={"dbx-node schema" + inDb + (cur && cur.kind !== "query" && cur.conn === conn.id && (cur.database ?? "") === (database ?? "") && cur.schema === s.name ? " here" : "")} role="button" tabIndex={0} onClick={() => (mongo ? D.openOverview(conn.id, undefined, s.name) : D.toggle(key))} onKeyDown={keyClick(() => (mongo ? D.openOverview(conn.id, undefined, s.name) : D.toggle(key)))} title={s.current ? (mongo ? "The database the connection opens" : "The schema the connection is in") : undefined}
                 onContextMenu={(x) => { x.preventDefault(); openMenu(x.clientX, x.clientY, [{ label: "New query here", icon: "code", run: () => D.openQuery(conn.id, conn.driver === "mysql" ? `USE ${quoter(conn.driver)(s.name)};\n` : conn.driver === "mongodb" ? `use ${s.name}\n` : "", undefined, database) },
                   ...(mongo || conn.readOnly ? [] : [{ label: "New table…", icon: "plus", run: () => openNewTable({ conn, schema: s.name, database }) }]),
                   ...(mongo ? [] : [submenu("Data", [
@@ -823,7 +825,7 @@ function SchemaList({ conn, tree, needle, database }: { conn: VaultEntry; tree: 
             )}
             {exp && objs.map((o) => (
               <div key={o.name} className={"dbx-node obj" + inDb + (flat ? " flat" : "") + (cur?.kind === "table" && cur.conn === conn.id && (cur.database ?? "") === (database ?? "") && cur.schema === s.name && cur.table === o.name ? " sel" : "")}
-                title={`${database ? database + "." : ""}${s.name}.${o.name}${o.kind === "view" ? " (view)" : ""}`} onClick={() => D.openTable(conn.id, s.name, o.name, "data", database)}
+                title={`${database ? database + "." : ""}${s.name}.${o.name}${o.kind === "view" ? " (view)" : ""}`} role="button" tabIndex={0} onClick={() => D.openTable(conn.id, s.name, o.name, "data", database)} onKeyDown={keyClick(() => D.openTable(conn.id, s.name, o.name, "data", database))}
                 onContextMenu={(x) => { x.preventDefault(); objMenu(conn, s.name, o.name, o.kind, x.clientX, x.clientY, database); }}>
                 <Icon name={o.kind === "view" ? "eye" : "rows"} size={12} /><span className="grow ellipsis">{o.name}</span>
               </div>
@@ -852,14 +854,14 @@ function OtherObjects({ conn, schema, database, cls }: { conn: VaultEntry; schem
   const show = (o: DBSchemaObject) => void ddl(o).then((d) => useDB.getState().openQuery(conn.id, d, `${o.name} (${o.kind})`, database), (e) => useApp.getState().fail(e));
   return (
     <>
-      <div className={"dbx-node obj" + cls} onClick={toggle} title="Functions, procedures, triggers and sequences — a click on one opens its DDL in a query tab">
+      <div className={"dbx-node obj" + cls} role="button" tabIndex={0} onClick={toggle} onKeyDown={keyClick(() => toggle())} title="Functions, procedures, triggers and sequences — a click on one opens its DDL in a query tab">
         <Icon name={open ? "chevD" : "chevR"} size={10} /><Icon name="code" size={12} /><span className="grow ellipsis faint">Functions & more</span>{list && <span className="dbx-n">{list.length}</span>}
       </div>
       {open && (err ? <div className={"dbx-node empty" + cls} title={err}>Couldn't read them</div>
         : !list ? <div className={"dbx-node empty" + cls}>Reading…</div>
         : !list.length ? <div className={"dbx-node empty" + cls}>None</div>
         : list.map((o) => (
-          <div key={o.kind + "/" + (o.key || o.name) + "/" + (o.of ?? "")} className={"dbx-node obj sub" + cls} title={`${o.name} — ${o.kind}${o.of ? " on " + o.of : ""} · click: its DDL in a query tab`} onClick={() => show(o)}
+          <div key={o.kind + "/" + (o.key || o.name) + "/" + (o.of ?? "")} className={"dbx-node obj sub" + cls} title={`${o.name} — ${o.kind}${o.of ? " on " + o.of : ""} · click: its DDL in a query tab`} role="button" tabIndex={0} onClick={() => show(o)} onKeyDown={keyClick(() => show(o))}
             onContextMenu={(x) => { x.preventDefault(); openMenu(x.clientX, x.clientY, [{ label: "Open its DDL", icon: "code", run: () => show(o) }, { label: "Copy DDL", icon: "copy", run: () => void ddl(o).then((d) => copyText(d, "the DDL"), (e) => useApp.getState().fail(e)) }]); }}>
             <Icon name={OBJ_ICON[o.kind] ?? "code"} size={12} /><span className="grow ellipsis">{o.name}</span><span className="dbx-n">{o.of ?? o.kind}</span>
           </div>
@@ -932,7 +934,7 @@ function objMenu(conn: VaultEntry, schema: string, name: string, kind: string, x
 
 /** The tree's arrow on a row whose click opens a list on the right: the arrow opens the tree. */
 function Twist({ open, onClick }: { open: boolean; onClick(): void }) {
-  return <span className="dbx-twist" title={open ? "Collapse" : "Expand"} onClick={(e) => { e.stopPropagation(); onClick(); }}><Icon name={open ? "chevD" : "chevR"} size={10} /></span>;
+  return <span className="dbx-twist" title={open ? "Collapse" : "Expand"} role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); onClick(); }} onKeyDown={keyClick(() => onClick())}><Icon name={open ? "chevD" : "chevR"} size={10} /></span>;
 }
 
 /** MongoDB's shell: a query tab on the connection (mongosh commands, on the tab's own session), in db when given. */
@@ -1328,14 +1330,14 @@ function DBTabs({ side, active: paneActive, onDrag }: { /** the split view's sid
   const kinds = new Set(tabs.map((t) => list.find((e) => e.id === t.conn)?.driver)).size;
   const g: Side = side ?? "left", o: Side = g === "left" ? "right" : "left";
   return (
-    <div className={"dbx-tabs" + (over === "" ? " drop-end" : "")} role="tablist" ref={strip} style={{ gridColumn: side === "right" ? 3 : 1 }}
+    <div className={"dbx-tabs" + (over === "" ? " drop-end" : "")} role="tablist" tabIndex={-1} ref={strip} style={{ gridColumn: side === "right" ? 3 : 1 }}
       onDragOver={(e) => { if (!isTab(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (over === undefined) setOver(""); }}
       onDragLeave={(e) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOver(undefined); }}
       onDrop={(e) => { if (isTab(e)) drop(e); }}>
       {tabs.map((t) => {
         const c = list.find((e) => e.id === t.conn);
         return (
-          <div key={t.id} role="tab" aria-selected={t.id === active} className={"dbx-tab" + (t.id === active ? " on" : t.id === shown ? " beside" : "") + (over === t.id ? " drop-before" : "")}
+          <div key={t.id} role="tab" aria-selected={t.id === active} tabIndex={0} onKeyDown={keyClick(() => D.activate(t.id))} className={"dbx-tab" + (t.id === active ? " on" : t.id === shown ? " beside" : "") + (over === t.id ? " drop-before" : "")}
             title={`${t.title}${c ? " — " + c.name : ""}\n${split ? "Drag it onto the other side's tabs to move it there" : "Drag it down to the left or right to see two groups of tabs side by side"}\nDrop it on Melaio's tab bar for a second Database pane beside this one`}
             onClick={() => D.activate(t.id)} onAuxClick={(e) => { if (e.button === 1) D.closeTab(t.id); }}
             draggable onDragStart={(e) => { e.dataTransfer.setData("text/x-db-tab", t.id); e.dataTransfer.setData(DT_TOOL_ITEM, JSON.stringify({ kind: "db", item: t.id, conn: c?.id })); e.dataTransfer.effectAllowed = "move"; setTimeout(() => onDrag(t.id)); }} onDragEnd={() => { setOver(undefined); onDrag(undefined); }}
@@ -1557,24 +1559,24 @@ function Scripts({ conns }: { conns: VaultEntry[] }) {
   ]);
   return (
     <div className="dbx-scripts">
-      <div className="dbx-node folder" title="Queries saved with ⌘S in a query tab — kept on the server for your account — and drafts, what you typed and didn't save" onClick={() => D.toggle("scripts", !open)}>
+      <div className="dbx-node folder" title="Queries saved with ⌘S in a query tab — kept on the server for your account — and drafts, what you typed and didn't save" role="button" tabIndex={0} onClick={() => D.toggle("scripts", !open)} onKeyDown={keyClick(() => D.toggle("scripts", !open))}>
         <Icon name={open ? "chevD" : "chevR"} size={10} /><Icon name="code" size={12} /><span className="grow">My scripts</span><span className="dbx-n">{scripts.length}</span>
       </div>
       {open && <>
         {unsaved.map((t) => (
-          <div key={t.id} className={"dbx-node script" + (t.id === active ? " sel" : "")} title={`${oneLine(t.sql ?? "", 200)}\nNot saved — ⌘S saves it`} onClick={() => D.activate(t.id)}>
+          <div key={t.id} className={"dbx-node script" + (t.id === active ? " sel" : "")} title={`${oneLine(t.sql ?? "", 200)}\nNot saved — ⌘S saves it`} role="button" tabIndex={0} onClick={() => D.activate(t.id)} onKeyDown={keyClick(() => D.activate(t.id))}>
             <Icon name="edit" size={12} /><span className="grow ellipsis">{t.title}</span><span className="dbx-draft">draft</span>
           </div>
         ))}
         {drafts.map((d) => (
           <div key={d.id} className="dbx-node script" title={`${oneLine(d.sql, 200)}\nClosed ${new Date(d.at).toLocaleString()} without saving — click to reopen`}
-            onClick={() => openDraft(d)} onContextMenu={(x) => { x.preventDefault(); draftMenu(d, x.clientX, x.clientY); }}>
+            role="button" tabIndex={0} onClick={() => openDraft(d)} onKeyDown={keyClick(() => openDraft(d))} onContextMenu={(x) => { x.preventDefault(); draftMenu(d, x.clientX, x.clientY); }}>
             <Icon name="history" size={12} /><span className="grow ellipsis">{d.title}</span><span className="dbx-n">{timeAgo(new Date(d.at).toISOString())}</span>
           </div>
         ))}
         {scripts.map((s) => (
           <div key={s.id} className={"dbx-node script" + (onScreen?.scriptId === s.id ? " sel" : "")} title={oneLine(s.sql, 200)}
-            onClick={() => openScript(s)} onContextMenu={(x) => { x.preventDefault(); scriptMenu(s, x.clientX, x.clientY); }}>
+            role="button" tabIndex={0} onClick={() => openScript(s)} onKeyDown={keyClick(() => openScript(s))} onContextMenu={(x) => { x.preventDefault(); scriptMenu(s, x.clientX, x.clientY); }}>
             <Icon name="file" size={12} /><span className="grow ellipsis">{s.name}</span>
             <button className="btn ghost xs icon dbx-more" title={`Delete ${s.name}`} onClick={(e) => { e.stopPropagation(); void removeScript(s); }}><Icon name="trash" size={12} /></button>
           </div>
@@ -1707,10 +1709,14 @@ function useColSuggest(cols: { name: string; type: string }[], driver: DBDriver 
   /** After typing: the word before the caret, and the columns it could be — none in a '…' string or for a keyword. */
   const look = (text: string, caret: number) => {
     const before = text.slice(0, caret);
-    const m = /([A-Za-z_][\w$]*)$/.exec(before);
-    if (!m || (before.match(/'/g)?.length ?? 0) % 2 || SQL_WORDS.has(m[1].toLowerCase())) { close(); return; }
-    const w = m[1].toLowerCase();
-    let from = caret - m[1].length, to = caret;
+    // The identifier the caret ends: the run of [\w$] before it, from its first letter or _ (a loop: the regex backtracked).
+    let s = before.length;
+    while (s > 0 && /[\w$]/.test(before[s - 1])) s--;
+    while (s < before.length && !/[A-Za-z_]/.test(before[s])) s++;
+    const word = before.slice(s);
+    if (!word || (before.match(/'/g)?.length ?? 0) % 2 || SQL_WORDS.has(word.toLowerCase())) { close(); return; }
+    const w = word.toLowerCase();
+    let from = caret - word.length, to = caret;
     const open = text[from - 1];
     const quoted = open === '"' || open === "`";
     if (quoted) { from--; if (text[to] === open) to++; }
@@ -1740,9 +1746,9 @@ function useColSuggest(cols: { name: string; type: string }[], driver: DBDriver 
   };
   const r = at ? el.current?.getBoundingClientRect() : undefined;
   const list = at && r ? createPortal(
-    <div className="bcombo-list" role="listbox" style={{ left: r.left, top: r.bottom + 4, width: Math.min(320, r.width), maxHeight: Math.max(120, Math.min(300, window.innerHeight - r.bottom - 12)) }} onMouseDown={(e) => e.preventDefault()}>
+    <div className="bcombo-list" role="listbox" tabIndex={-1} style={{ left: r.left, top: r.bottom + 4, width: Math.min(320, r.width), maxHeight: Math.max(120, Math.min(300, window.innerHeight - r.bottom - 12)) }} onMouseDown={(e) => e.preventDefault()}>
       {at.list.map((c, i) => (
-        <div key={c.name} role="option" aria-selected={i === hi} className={"bcombo-item" + (i === hi ? " on" : "")} onMouseEnter={() => setHi(i)} onClick={() => pick(c)}
+        <div key={c.name} role="option" tabIndex={-1} aria-selected={i === hi} className={"bcombo-item" + (i === hi ? " on" : "")} onMouseEnter={() => setHi(i)} onClick={() => pick(c)}
           ref={i === hi ? (x) => x?.scrollIntoView({ block: "nearest" }) : undefined}>
           <Icon name="columns" size={12} /><span className="mono ellipsis">{c.name}</span>{c.type && <span className="bcombo-note">{c.type}</span>}
         </div>
@@ -2293,7 +2299,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
                 <th key={name} className={at >= 0 ? "sorted" : undefined} onClick={(e) => sortBy(name, undefined, e.shiftKey)} onContextMenu={(e) => headMenu(e, name)} title={`${name} — ${type} · click adds it to the sort, ⇧-click sorts by it alone, right-click for more${rule && (rule.place === "first" || rule.place === "last") ? `\nPlaced ${rule.place} by the column rule “${rule.pattern}”` : ""}`}>
                   <span className="dbx-th">{rule && (rule.place === "first" || rule.place === "last") && <span className="dbx-ruled">{rule.place === "first" ? "⇤" : "⇥"}</span>}{keyCols.includes(name) && <span className="dbx-key"><Icon name="key" size={10} /></span>}{name}<span className="dbx-type">{type}</span>{at >= 0 && <span className="dbx-sortb">{order.length > 1 ? `${at + 1} ` : ""}{order[at].desc ? "DESC" : "ASC"}</span>}
                     {blurred.includes(name) && <BlurEye seen={seen.cols.includes(name)} onClick={() => toggleSeen(name)} />}</span>
-                  <span className="dbx-colrs" title="Drag to resize — double-click to fit" onPointerDown={cw.startResize(name)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); cw.fit(name); }} />
+                  <span className="dbx-colrs" role="presentation" title="Drag to resize — double-click to fit" onPointerDown={cw.startResize(name)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); cw.fit(name); }} />
                 </th>
               );
             })}<th className="fill" /></tr></thead>
@@ -2472,7 +2478,7 @@ function DocField({ name, v, path, onMenu }: { name: string; v: MV; path?: strin
   const open = toggled ?? found;
   return (
     <div className="mdoc-f">
-      <div className={"mdoc-row" + (nest ? " nest" : "")} onClick={nest ? () => setOpen(!open) : undefined} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onMenu(e, v, path); }}>
+      <div className={"mdoc-row" + (nest ? " nest" : "")} role={nest ? "button" : undefined} tabIndex={nest ? 0 : undefined} onClick={nest ? () => setOpen(!open) : undefined} onKeyDown={nest ? keyClick(() => setOpen(!open)) : undefined} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onMenu(e, v, path); }}>
         <span className="mdoc-tw">{nest && <Icon name={open ? "chevD" : "chevR"} size={9} />}</span>
         <span className="mdoc-k">{name}</span><span className="mdoc-colon">:</span>
         {v.k === "obj" ? <span className="mdoc-sum">Object ({v.e.length})</span> : v.k === "arr" ? <span className="mdoc-sum">Array ({v.e.length})</span>
@@ -2679,7 +2685,8 @@ const OPS: { v: string; label: string; vals: 0 | 1 | 2 }[] = [
 /** A list of values as typed or pasted (a column copied one per line, a sheet's cells, 'a', 'b' or ("a", "b")): split on commas, lines, tabs and ;,
  *  without the brackets around it or the quotes around each value; empty ones and repeats left out. */
 function listVals(s: string): string[] {
-  const t = s.trim().replace(/^[([]\s*([\s\S]*?)\s*[)\]]$/, "$1");
+  const raw = s.trim();
+  const t = raw.length >= 2 && "([".includes(raw[0]) && ")]".includes(raw[raw.length - 1]) ? raw.slice(1, -1).trim() : raw;
   const out = t.split(/[,;\t\r\n]+/).map((x) => { const v = x.trim(), q = /^(['"`])([\s\S]*)\1$/.exec(v); return q ? (q[1] === "'" ? q[2].replace(/''/g, "'") : q[2]) : v; }).filter(Boolean);
   return [...new Set(out)];
 }
@@ -2730,7 +2737,9 @@ function mongoLitFor(s: string, type: string): string {
   if (SHELL_VALUE.test(t) || /^(true|false|null)$/.test(t)) return t;
   if (/objectid/i.test(type) && /^[0-9a-f]{24}$/i.test(t)) return `ObjectId(${JSON.stringify(t)})`;
   if (/date/i.test(type) && t && !Number.isNaN(Date.parse(t))) return `ISODate(${JSON.stringify(new Date(t).toISOString())})`;
-  const textOnly = /^string$/i.test(type.replace(/\s*\|\s*null\b/gi, "").trim());
+  // "string", or "string | null": every part after the first is null.
+  const [head, ...tail] = type.split("|").map((x) => x.trim());
+  const textOnly = /^string$/i.test(head) && tail.every((x) => /^null$/i.test(x));
   if (!textOnly && /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(t)) return t;
   return JSON.stringify(t);
 }
@@ -3011,7 +3020,7 @@ function Structure({ conn, info, database, onSaved }: { conn: VaultEntry; info: 
           <thead><tr><th>Name</th><th>Columns</th><th>References</th><th>On update</th><th>On delete</th></tr></thead>
           <tbody>{info.foreignKeys.map((f) => (
             <tr key={f.name}><td className="mono">{f.name}</td><td className="mono">{f.columns.join(", ")}</td>
-              <td className="mono"><span className="dbx-link" title="Open its structure" onClick={() => D.openTable(conn.id, f.refSchema || info.schema, f.refTable, "structure", database)}>{f.refSchema ? f.refSchema + "." : ""}{f.refTable}</span> ({f.refColumns.join(", ")})</td>
+              <td className="mono"><span className="dbx-link" title="Open its structure" role="button" tabIndex={0} onClick={() => D.openTable(conn.id, f.refSchema || info.schema, f.refTable, "structure", database)} onKeyDown={keyClick(() => D.openTable(conn.id, f.refSchema || info.schema, f.refTable, "structure", database))}>{f.refSchema ? f.refSchema + "." : ""}{f.refTable}</span> ({f.refColumns.join(", ")})</td>
               <td>{f.onUpdate}</td><td>{f.onDelete}</td></tr>
           ))}</tbody>
         </table>
@@ -3316,7 +3325,7 @@ function SchemaDiffDialog({ at, onClose }: { at: DiffAt; onClose(): void }) {
           <div className="dbx-diff-list">
             {!shown.length && <div className="faint">The schemas are alike.</div>}
             {shown.map((t) => (
-              <div key={t.name} className={"dbx-diff-row" + (cur === t.name ? " on" : "")} onClick={() => setCur(t.name)}>
+              <div key={t.name} className={"dbx-diff-row" + (cur === t.name ? " on" : "")} role="button" tabIndex={0} onClick={() => setCur(t.name)} onKeyDown={keyClick(() => setCur(t.name))}>
                 <input type="checkbox" disabled={t.status === "same"} checked={picks.has(t.name)} title={t.status === "removed" ? "Drop it from the target" : undefined}
                   onClick={(e) => e.stopPropagation()} onChange={() => toggle(t.name)} />
                 <span className={"dbx-diff-st " + t.status} title={DIFF_TITLE[t.status]}>{DIFF_MARK[t.status]}</span>
@@ -4532,7 +4541,7 @@ function DataOperationsDialog({ onClose }: { onClose(): void }) {
         <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 1fr) minmax(0, 2fr)", gap: 12, alignItems: "start" }}>
           <div style={{ maxHeight: "52vh", overflow: "auto", border: "1px solid var(--border)", borderRadius: 6 }}>
             {runs.map((r) => (
-              <div key={r.id} className={"dbx-node" + (r.id === sel ? " here" : "")} onClick={() => setSel(r.id)}>
+              <div key={r.id} className={"dbx-node" + (r.id === sel ? " here" : "")} role="button" tabIndex={0} onClick={() => setSel(r.id)} onKeyDown={keyClick(() => setSel(r.id))}>
                 <span className={"chip sm" + (OP_BAD.has(r.state) ? " danger" : "")}>{OP_STATE_LABEL[r.state] ?? r.state}</span>
                 <span className="grow ellipsis">{r.kind === "seed" ? "Seed" : r.kind === "transfer_legacy" ? "Legacy transfer" : "Transfer"} · {connName(r.dst.conn)} · {r.dst.schema}</span>
                 <span className="faint">{timeAgo(new Date(r.createdAt).toISOString())}</span>
@@ -4545,7 +4554,7 @@ function DataOperationsDialog({ onClose }: { onClose(): void }) {
         <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 1fr) minmax(0, 2fr)", gap: 12, alignItems: "start" }}>
           <div style={{ maxHeight: "52vh", overflow: "auto", border: "1px solid var(--border)", borderRadius: 6 }}>
             {recipes.map((r) => (
-              <div key={r.id} className={"dbx-node" + (r.id === recipeSel ? " here" : "")} onClick={() => setRecipeSel(r.id)}>
+              <div key={r.id} className={"dbx-node" + (r.id === recipeSel ? " here" : "")} role="button" tabIndex={0} onClick={() => setRecipeSel(r.id)} onKeyDown={keyClick(() => setRecipeSel(r.id))}>
                 <span className="chip sm">{r.kind === "seed" ? "Seed" : "Transfer"}</span>
                 <span className="grow ellipsis">{r.name}</span>
                 <span className="faint">r{r.revision}</span>
@@ -4722,7 +4731,9 @@ const KIND_TYPE: Record<DBImportPreview["types"][number], Partial<Record<DBDrive
   text: { postgres: "text", mysql: "text", sqlite: "TEXT" },
 };
 type ImpCol = { on: boolean; name: string; type: string; key: boolean };
-const tableNameOf = (path: string) => (path.split(/[\\/]/).pop() ?? "").replace(/\.[^.]+$/, "").replace(/\W+/g, "_").replace(/^_+|_+$/g, "").toLowerCase() || "data";
+/** s without the underscores at its ends (a loop: /^_+|_+$/ backtracks on a long run of them). */
+const trimUnderscores = (s: string) => { let a = 0, b = s.length; while (a < b && s[a] === "_") a++; while (b > a && s[b - 1] === "_") b--; return s.slice(a, b); };
+const tableNameOf = (path: string) => trimUnderscores((path.split(/[\\/]/).pop() ?? "").replace(/\.[^.]+$/, "").replace(/\W+/g, "_")).toLowerCase() || "data";
 
 /** A file's rows into a table: the file read (again whenever how to read it changes), its columns mapped to a new table's or one there's,
  *  then imported in batches — a count while it runs, Stop, and the batches done stay. */
@@ -4943,7 +4954,7 @@ function DataSearchDialog({ at, onClose }: { at: DiffAt; onClose(): void }) {
         {!!res.failed?.length && <div className="hint">{res.failed.join(" · ")}</div>}
         {res.hits.map((h) => (
           <div key={h.table}>
-            <div className="dbx-diff-row" onClick={() => setOpen(open === h.table ? undefined : h.table)} title={`Looked in ${h.looked.join(", ")}`}>
+            <div className="dbx-diff-row" role="button" tabIndex={0} onClick={() => setOpen(open === h.table ? undefined : h.table)} onKeyDown={keyClick(() => setOpen(open === h.table ? undefined : h.table))} title={`Looked in ${h.looked.join(", ")}`}>
               <Icon name={open === h.table ? "chevD" : "chevR"} size={10} /><span className="mono grow ellipsis">{h.table}</span>
               <span className="dbx-n">{h.found.rows.length}{h.found.more ? "+" : ""}</span>
               <button type="button" className="btn ghost xs" title="Every row it's in, in a query tab" onClick={(e) => { e.stopPropagation(); useDB.getState().openQuery(at.conn.id, h.query, `Found in ${h.table}`, at.database); onClose(); }}><Icon name="code" size={11} />Open</button>
@@ -5219,7 +5230,8 @@ function MongoSchema({ tab, head }: { tab: DBTab; head: React.ReactNode }) {
                 return (
                   <tr key={s.path}>
                     <td>
-                      <div className="mg-field" style={{ paddingLeft: s.depth * 16 }} onClick={s.kids.length ? () => setOpen({ ...open, [s.path]: !open[s.path] }) : undefined}>
+                      <div className="mg-field" style={{ paddingLeft: s.depth * 16 }} role={s.kids.length ? "button" : undefined} tabIndex={s.kids.length ? 0 : undefined}
+                        onClick={s.kids.length ? () => setOpen({ ...open, [s.path]: !open[s.path] }) : undefined} onKeyDown={s.kids.length ? keyClick(() => setOpen({ ...open, [s.path]: !open[s.path] })) : undefined}>
                         <span className="mdoc-tw">{s.kids.length > 0 && <Icon name={open[s.path] ? "chevD" : "chevR"} size={9} />}</span>
                         <b className="mono">{s.name}</b>
                       </div>
@@ -5233,7 +5245,8 @@ function MongoSchema({ tab, head }: { tab: DBTab; head: React.ReactNode }) {
                       {s.min !== undefined && s.max !== undefined && s.min !== s.max && <div className="faint mono">{s.min.toLocaleString()} – {s.max.toLocaleString()}</div>}
                       <div className="mg-vals">
                         {vals.map(([v, n]) => (
-                          <span key={v} className="mg-val" title={`${v} — ${n.toLocaleString()} times. Click to copy a filter for it`} onClick={() => void copyText(`{ ${JSON.stringify(s.path)}: ${v} }`, "the filter")}>{v}<b>{n.toLocaleString()}</b></span>
+                          <span key={v} className="mg-val" role="button" tabIndex={0} title={`${v} — ${n.toLocaleString()} times. Click to copy a filter for it`} onClick={() => void copyText(`{ ${JSON.stringify(s.path)}: ${v} }`, "the filter")}
+                            onKeyDown={keyClick(() => void copyText(`{ ${JSON.stringify(s.path)}: ${v} }`, "the filter"))}>{v}<b>{n.toLocaleString()}</b></span>
                         ))}
                         {s.vals.size > vals.length && <span className="faint">{s.vals.size >= 2000 ? "2,000+" : s.vals.size.toLocaleString()} distinct</span>}
                       </div>
@@ -5452,7 +5465,7 @@ function diagramLayout(list: DBTableInfo[]): Record<string, XY> {
     return r;
   };
   const cols: string[][] = [];
-  for (const k of [...linked].sort()) (cols[rankOf(k)] ??= []).push(k);
+  for (const k of [...linked].sort((a, b) => a.localeCompare(b))) (cols[rankOf(k)] ??= []).push(k);
   const pos: Record<string, XY> = {};
   cols.forEach((col, r) => {
     // Level with the tables they point at, so the links cross less.
@@ -6160,7 +6173,7 @@ function RecordPanel({ title, fields, onCopy, onClose }: { title: string; fields
           return (
             <div key={j} className="dbx-rec-r">
               <span className="dbx-rec-k ellipsis" title={`${f.name} — ${f.type}`}>{f.name}</span>
-              <span className="dbx-rec-v" onClick={masked ? () => setSeen((s) => [...s, f.name]) : undefined}>{masked ? <Blurred>{v}</Blurred> : v}</span>
+              <span className="dbx-rec-v" role={masked ? "button" : undefined} tabIndex={masked ? 0 : undefined} onClick={masked ? () => setSeen((s) => [...s, f.name]) : undefined} onKeyDown={masked ? keyClick(() => setSeen((s) => [...s, f.name])) : undefined}>{masked ? <Blurred>{v}</Blurred> : v}</span>
             </div>
           );
         })}</div>
@@ -6291,7 +6304,7 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
             <button className="btn primary xs" onClick={() => onPlan?.(hint.dbms, hint.text)} title="See the plan as a map in the Explain tool"><Icon name="chart" size={11} />Open as map</button>
           </div>
         )}
-        {mode === "text" ? <pre className="dbx-text" tabIndex={0} onKeyDown={selectAllIn}>{text}</pre> : (
+        {mode === "text" ? <pre className="dbx-text" role="textbox" aria-readonly="true" aria-multiline="true" tabIndex={0} onKeyDown={selectAllIn}>{text}</pre> : (
           <div className="dbx-grid-wrap" ref={gwrap}>
             <table className={"dbx-grid fixed" + (plan ? " pre" : "")} style={{ width: 52 + r.columns.reduce((s, _, j) => s + cw.width(String(j)), 0) }}>
               <colgroup><col style={{ width: 52 }} />{r.columns.map((_, j) => <col key={j} style={{ width: cw.width(String(j)) }} />)}<col /></colgroup>
@@ -6299,7 +6312,7 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
                 <th key={j} className={sort.some((t) => t.j === j) ? "sorted" : undefined} title={`${c.name} — ${c.type} · click adds it to the sort, ⇧-click sorts by it alone, right-click for more`} onClick={(e) => sortBy(j, undefined, e.shiftKey)} onContextMenu={(e) => headMenu(e, j)}>
                   <span className="dbx-th">{c.name}<span className="dbx-type">{c.type}</span>{sort.findIndex((t) => t.j === j) >= 0 && <span className="dbx-sortb">{sort.length > 1 ? `${sort.findIndex((t) => t.j === j) + 1} ` : ""}{sort[sort.findIndex((t) => t.j === j)].desc ? "DESC" : "ASC"}</span>}
                     {blurred.includes(c.name) && <BlurEye seen={seen.cols.includes(c.name)} onClick={() => toggleSeen(j)} />}</span>
-                  <span className="dbx-colrs" title="Drag to resize — double-click to fit" onPointerDown={cw.startResize(String(j))} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); cw.fit(String(j)); }} />
+                  <span className="dbx-colrs" role="presentation" title="Drag to resize — double-click to fit" onPointerDown={cw.startResize(String(j))} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); cw.fit(String(j)); }} />
                 </th>
               ))}<th className="fill" /></tr></thead>
               <tbody>
@@ -6361,7 +6374,7 @@ function ShellOutput({ r, shell, onExport }: { r: DBResult; shell: string[]; onE
     <>
       <div className="dbx-rview">
         <div className="dbx-rmain">
-          {n ? <pre className="dbx-text" tabIndex={0} onKeyDown={selectAllIn}>{text}</pre> : <div className="dbx-empty">No documents.</div>}
+          {n ? <pre className="dbx-text" role="textbox" aria-readonly="true" aria-multiline="true" tabIndex={0} onKeyDown={selectAllIn}>{text}</pre> : <div className="dbx-empty">No documents.</div>}
         </div>
       </div>
       <div className="dbx-selbar">
@@ -6454,7 +6467,7 @@ function Start() {
             {history.slice(0, 8).map((h, i) => {
               const c = conns.find((x) => x.id === h.conn);
               return c ? (
-                <div key={i} className="vault-row dbx-hist" title="Open in a new query tab" onClick={() => D.openQuery(c.id, h.sql)}>
+                <div key={i} className="vault-row dbx-hist" title="Open in a new query tab" role="button" tabIndex={0} onClick={() => D.openQuery(c.id, h.sql)} onKeyDown={keyClick(() => D.openQuery(c.id, h.sql))}>
                   <Icon name={h.error ? "alert" : "history"} size={13} />
                   <div className="vault-main"><div className="vault-sub mono ellipsis">{oneLine(h.sql, 140)}</div><div className="faint">{c.name} · {new Date(h.at).toLocaleString()}</div></div>
                 </div>

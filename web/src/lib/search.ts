@@ -126,5 +126,5 @@ const range = (a: number, n: number) => Array.from({ length: n }, (_, i) => a + 
 export function splitLine(q: string): { q: string; line?: number } {
   const m = /^(.*?)(?::(\d+))?(?::\d+)?$/.exec(q.trim());
   if (!m || !m[2]) return { q: q.trim() };
-  return { q: m[1], line: parseInt(m[2], 10) };
+  return { q: m[1], line: Number.parseInt(m[2], 10) };
 }

@@ -13,6 +13,7 @@ import { Seg } from "../components/Seg";
 import { askText, openMenu } from "../lib/menu";
 import { api, errMsg, isCancelled } from "../lib/ipc";
 import { okToChange } from "../lib/dbguard";
+import { keyClick } from "../lib/a11y";
 import type { DBInfo, ESResponse, VaultEntry } from "../lib/types";
 import { useApp } from "../store/shell";
 import { copyText } from "../store/conns";
@@ -61,7 +62,7 @@ async function es<T>(conn: string, method: string, path: string, body?: unknown,
 
 const enc = encodeURIComponent;
 const fail = (e: unknown) => useApp.getState().fail(e);
-const num = (v: unknown) => (v === null || v === undefined || v === "" ? NaN : Number(v));
+const num = (v: unknown) => (v === null || v === undefined || v === "" ? Number.NaN : Number(v));
 const fmtN = (v: unknown) => { const n = num(v); return Number.isFinite(n) ? n.toLocaleString() : "—"; };
 /** Counts kept short: 379, 2.4K, 7.6M. */
 function fmtCount(v: unknown) {
@@ -95,7 +96,7 @@ export function ESNav({ conn }: { conn: VaultEntry }) {
   return (
     <>
       {PAGES.map((p) => (
-        <div key={p.v} className={"dbx-node schema" + (tab?.kind === "es" && tab.conn === conn.id && (tab.epage ?? "indices") === p.v ? " here" : "")} title={p.title} onClick={() => D.openES(conn.id, p.v)}>
+        <div key={p.v} className={"dbx-node schema" + (tab?.kind === "es" && tab.conn === conn.id && (tab.epage ?? "indices") === p.v ? " here" : "")} title={p.title} role="button" tabIndex={0} onClick={() => D.openES(conn.id, p.v)} onKeyDown={keyClick(() => D.openES(conn.id, p.v))}>
           <Icon name={p.icon} size={12} /><span className="grow ellipsis">{p.label}</span>
         </div>
       ))}
@@ -308,7 +309,7 @@ function Indices({ tab, conn, toConsole }: { tab: DBTab; conn: VaultEntry; toCon
               : shown.map((r) => (
                 <div key={r.index} className={"rds-key" + (r.index === picked ? " sel" : "") + (r.status === "close" ? " es-closed" : "")}
                   title={`${r.index} — ${r.status === "close" ? "closed" : `${r.health ?? "?"} · ${fmtN(r["docs.count"])} documents`} · right-click for more`}
-                  onClick={() => pick(r.index)} onContextMenu={(e) => { e.preventDefault(); menu(r, e.clientX, e.clientY); }}>
+                  role="button" tabIndex={0} onClick={() => pick(r.index)} onKeyDown={keyClick(() => pick(r.index))} onContextMenu={(e) => { e.preventDefault(); menu(r, e.clientX, e.clientY); }}>
                   <HealthDot h={r.health} />
                   <span className="grow ellipsis mono">{r.index}{(aliases[r.index] ?? []).map((a) => <span key={a} className="chip sm es-alias" title="An alias">{a}</span>)}</span>
                   <span className="es-n">{r.status === "close" ? "closed" : fmtCount(r["docs.count"])}</span>
@@ -339,7 +340,7 @@ function IndexDetail({ conn, index, row, aliases, onMenu, toConsole, onChanged }
     <div className="rds-kd">
       <div className="rds-kd-head">
         <HealthDot h={row?.health} />
-        <span className="rds-kd-name mono ellipsis" title="Click to copy the name" onClick={() => void copyText(index, "the name")}>{index}</span>
+        <span className="rds-kd-name mono ellipsis" title="Click to copy the name" role="button" tabIndex={0} onClick={() => void copyText(index, "the name")} onKeyDown={keyClick(() => void copyText(index, "the name"))}>{index}</span>
         {aliases.map((a) => <span key={a} className="chip sm" title="An alias">{a}</span>)}
         <span className="spacer" />
         <Seg value={page} onChange={setPage} options={[{ v: "docs", label: "Documents" }, { v: "mapping", label: "Mapping" }, { v: "settings", label: "Settings" }]} />
@@ -668,7 +669,7 @@ function CreateIndex({ conn, onClose, onCreated }: { conn: VaultEntry; onClose()
 
 interface ConReq { method: string; path: string; body: string; line: number }
 interface ConRun { id: number; at: number; req: ConReq; res?: ESResponse; err?: string }
-const METHOD_LINE = /^\s*(GET|POST|PUT|DELETE|HEAD|PATCH)\s+(\S.*?)\s*$/i;
+const METHOD_LINE = /^\s*(GET|POST|PUT|DELETE|HEAD|PATCH)\s+(\S.*)$/i;
 const COMMENT = /^\s*(#|\/\/)/;
 
 /** Requests as Dev Tools writes them: a METHOD path line, then its body (JSON, or NDJSON lines for _bulk); # lines are comments. */
@@ -679,7 +680,7 @@ function parseConsole(text: string): ConReq[] {
   const flush = () => { if (cur) out.push({ ...cur, body: body.join("\n").trim() }); body = []; };
   text.split("\n").forEach((l, i) => {
     const m = METHOD_LINE.exec(l);
-    if (m) { flush(); cur = { method: m[1].toUpperCase(), path: m[2], body: "", line: i }; return; }
+    if (m) { flush(); cur = { method: m[1].toUpperCase(), path: m[2].trimEnd(), body: "", line: i }; return; }
     if (cur && !COMMENT.test(l)) body.push(l);
   });
   flush();

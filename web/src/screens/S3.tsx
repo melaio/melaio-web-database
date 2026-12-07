@@ -6,6 +6,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormE
 import { create } from "zustand";
 import { Icon } from "../components/Icon";
 import { api, errMsg, isCancelled } from "../lib/ipc";
+import { keyClick } from "../lib/a11y";
 import { askText } from "../lib/menu";
 import type { DBInfo, S3Bucket, S3BucketList, S3Event, S3Object, S3ObjectHead, S3Preview, S3Tag, S3TransferReq, VaultEntry } from "../lib/types";
 import { fmtSize } from "../lib/util";
@@ -37,12 +38,12 @@ export function S3Nav({ conn }: { conn: VaultEntry }) {
   const activeS3 = tab?.kind === "s3" && tab.conn === conn.id;
   return (
     <>
-      <div className={"dbx-node schema" + (activeS3 && !tab.sbucket ? " here" : "")} title="All buckets" onClick={() => D.openS3(conn.id, "")}>
+      <div className={"dbx-node schema" + (activeS3 && !tab.sbucket ? " here" : "")} title="All buckets" role="button" tabIndex={0} onClick={() => D.openS3(conn.id, "")} onKeyDown={keyClick(() => D.openS3(conn.id, ""))}>
         <Icon name="box" size={12} /><span className="grow ellipsis">Buckets</span>
         {buckets.length > 0 && <span className="dbx-n">{buckets.length}</span>}
       </div>
       {buckets.map((b) => (
-        <div key={b} className={"dbx-node table" + (activeS3 && tab.sbucket === b ? " here" : "")} title={b} onClick={() => D.openS3(conn.id, b)}>
+        <div key={b} className={"dbx-node table" + (activeS3 && tab.sbucket === b ? " here" : "")} title={b} role="button" tabIndex={0} onClick={() => D.openS3(conn.id, b)} onKeyDown={keyClick(() => D.openS3(conn.id, b))}>
           <Icon name="folder" size={12} /><span className="grow ellipsis mono">{b}</span>
         </div>
       ))}

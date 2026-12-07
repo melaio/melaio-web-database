@@ -2865,7 +2865,6 @@ function specFix(s: SpecSet): SpecSet {
   };
 }
 
-export let isMock = true;
 let connected = false;
 
 // Development (vite in a browser, or VITE_MOCK=1) falls back to mock data.
@@ -2877,12 +2876,10 @@ const detect: Promise<Api> = (async () => {
   do {
     try {
       const pong = await Promise.race([wailsApi.ping(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 1500))]);
-      if (pong === "pong") { isMock = false; connected = true; return wailsApi; }
+      if (pong === "pong") { connected = true; return wailsApi; }
     } catch { /* not up yet */ }
     if (!import.meta.env.DEV) await new Promise((r) => setTimeout(r, 300));
   } while (!import.meta.env.DEV && Date.now() < until);
-  if (import.meta.env.DEV) return wailsApi;
-  isMock = false;
   return wailsApi;
 })();
 
