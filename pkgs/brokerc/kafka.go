@@ -383,11 +383,27 @@ func groupOf(l kadm.DescribedGroupLag) Group {
 	return g
 }
 
+// groupTimeout bounds the group calls. They go to every broker (ListGroups)
+// or to each group's coordinator, at the addresses the brokers advertise: when
+// one of those can't be reached from here, franz-go retries until the request
+// ends, and a proxy in front answers a bare 502.
+const groupTimeout = 20 * time.Second
+
+// groupErr says why a group call ran out of time (pctx is ctx with groupTimeout).
+func groupErr(ctx, pctx context.Context, err error) error {
+	if err != nil && pctx.Err() != nil && ctx.Err() == nil {
+		return fmt.Errorf("the brokers didn't answer about consumer groups in %s — topics come from the seed broker, groups from every broker and each group's coordinator: check the brokers' advertised.listeners are reachable from this server", groupTimeout)
+	}
+	return err
+}
+
 // Groups lists the consumer groups with their lag.
 func (k *KafkaConn) Groups(ctx context.Context) ([]Group, error) {
-	lg, err := k.adm.ListGroups(ctx)
+	pctx, cancel := context.WithTimeout(ctx, groupTimeout)
+	defer cancel()
+	lg, err := k.adm.ListGroups(pctx)
 	if err != nil {
-		return nil, err
+		return nil, groupErr(ctx, pctx, err)
 	}
 	out := []Group{}
 	if len(lg) == 0 {
@@ -397,9 +413,9 @@ func (k *KafkaConn) Groups(ctx context.Context) ([]Group, error) {
 	for n := range lg {
 		names = append(names, n)
 	}
-	lags, err := k.adm.Lag(ctx, names...)
+	lags, err := k.adm.Lag(pctx, names...)
 	if err != nil {
-		return nil, err
+		return nil, groupErr(ctx, pctx, err)
 	}
 	for _, l := range lags.Sorted() {
 		out = append(out, groupOf(l))
@@ -409,9 +425,11 @@ func (k *KafkaConn) Groups(ctx context.Context) ([]Group, error) {
 
 // Group is a group's members and where it is in each partition.
 func (k *KafkaConn) Group(ctx context.Context, name string) (GroupInfo, error) {
-	lags, err := k.adm.Lag(ctx, name)
+	pctx, cancel := context.WithTimeout(ctx, groupTimeout)
+	defer cancel()
+	lags, err := k.adm.Lag(pctx, name)
 	if err != nil {
-		return GroupInfo{}, err
+		return GroupInfo{}, groupErr(ctx, pctx, err)
 	}
 	l, ok := lags[name]
 	if !ok {
@@ -456,8 +474,10 @@ func (k *KafkaConn) Group(ctx context.Context, name string) (GroupInfo, error) {
 }
 
 func (k *KafkaConn) DeleteGroup(ctx context.Context, name string) error {
-	r, err := k.adm.DeleteGroup(ctx, name)
-	return withMessage(err, r.ErrMessage)
+	pctx, cancel := context.WithTimeout(ctx, groupTimeout)
+	defer cancel()
+	r, err := k.adm.DeleteGroup(pctx, name)
+	return groupErr(ctx, pctx, withMessage(err, r.ErrMessage))
 }
 
 // ResetReq moves a group's committed offsets on a topic ("": every topic it
@@ -473,9 +493,11 @@ type ResetReq struct {
 
 // ResetOffsets commits new offsets for a group no consumer is in (Kafka refuses otherwise).
 func (k *KafkaConn) ResetOffsets(ctx context.Context, q ResetReq) error {
-	lags, err := k.adm.Lag(ctx, q.Group)
+	pctx, cancel := context.WithTimeout(ctx, groupTimeout)
+	lags, err := k.adm.Lag(pctx, q.Group)
+	cancel()
 	if err != nil {
-		return err
+		return groupErr(ctx, pctx, err)
 	}
 	l, ok := lags[q.Group]
 	if !ok {
