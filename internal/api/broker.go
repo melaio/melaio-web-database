@@ -10,12 +10,19 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"os"
+	"strings"
 
+	"github.com/melaio/melaio-web-db/internal/audit"
 	"github.com/melaio/melaio-web-db/internal/authz"
 	"github.com/melaio/melaio-web-db/internal/broker"
 	"github.com/melaio/melaio-web-db/internal/conn"
+	"github.com/melaio/melaio-web-db/pkgs/brokerc"
 )
 
 // brokerOps maps each operation to the function a grant must carry.
@@ -36,6 +43,70 @@ var brokerOps = map[string]authz.Function{
 	"KafkaDeleteGroup":    authz.Write,
 	"KafkaResetOffsets":   authz.Write,
 	"KafkaPublish":        authz.Write,
+	// US-P111.4.1: per-partition offsets (their preview too) and a topic's Consumers tab.
+	"KafkaEditOffsets":   authz.Write,
+	"KafkaDeleteOffsets": authz.Write,
+	"KafkaTopicGroups":   authz.Browse,
+	// US-P111.5.1: cluster and topic admin. Reading needs Browse; changing
+	// configs, moving partitions, electing leaders, cloning, recreating and
+	// notes need DDL; the throughput charts need Monitor (AC8).
+	"KafkaCluster":         authz.Browse,
+	"KafkaBroker":          authz.Browse,
+	"KafkaReassignments":   authz.Browse,
+	"KafkaTopicNote":       authz.Browse,
+	"KafkaSetBrokerConfig": authz.DDL,
+	"KafkaSetTopicConfigs": authz.DDL,
+	"KafkaReassign":        authz.DDL,
+	"KafkaCancelReassign":  authz.DDL,
+	"KafkaElectLeaders":    authz.DDL,
+	"KafkaCloneTopic":      authz.DDL,
+	"KafkaRecreateTopic":   authz.DDL,
+	"KafkaSaveTopicNote":   authz.DDL,
+	"KafkaMetrics":         authz.Monitor,
+
+	// US-P111.6.1/AC5: the Security page — ACLs (a topic's ACLs tab too),
+	// SCRAM users and client quotas — needs Security, to read as well.
+	"KafkaACLs":        authz.Security,
+	"KafkaTopicACLs":   authz.Security,
+	"KafkaCreateACL":   authz.Security,
+	"KafkaDeleteACL":   authz.Security,
+	"KafkaScramUsers":  authz.Security,
+	"KafkaScramSave":   authz.Security,
+	"KafkaScramDelete": authz.Security,
+	"KafkaQuotas":      authz.Security,
+	"KafkaSetQuota":    authz.Security,
+	"KafkaDeleteQuota": authz.Security,
+
+	"KafkaSchemas":         authz.Browse,
+	"KafkaSchemaSubject":   authz.Browse,
+	"KafkaSchemaCreate":    authz.DDL,
+	"KafkaSchemaDelete":    authz.DDL,
+	"KafkaSchemaSetCompat": authz.DDL,
+	"KafkaSerdeConfig":     authz.Browse,
+	"KafkaSerdeConfigSave": authz.DDL, // masking rules and .proto files (US-P111.2.2): only DDL on the connection changes them
+
+	"KafkaScan":          authz.Browse, // US-P111.3.1: a filtered scan, polled with BrokerTailMessages
+	"KafkaExport":        authz.Export,
+	"KafkaDeleteRecords": authz.Write,
+
+	// US-P111.7.1/AC6: Kafka Connect, ksqlDB and the Redpanda Admin API.
+	// Seeing them needs Browse; a ksqlDB statement that only reads (SELECT,
+	// SHOW, DESCRIBE, LIST, PRINT) Query, any other DDL (ksqlFunction);
+	// changing connectors and every Redpanda action DDL.
+	"KafkaConnectClusters":     authz.Browse,
+	"KafkaConnector":           authz.Browse,
+	"KafkaConnectPlugins":      authz.Browse,
+	"KafkaConnectorValidate":   authz.DDL,
+	"KafkaConnectorSave":       authz.DDL,
+	"KafkaConnectorAction":     authz.DDL,
+	"KafkaKsqlInfo":            authz.Browse,
+	"KafkaKsql":                authz.Query, // DDL unless every statement only reads: ksqlFunction
+	"KafkaKsqlStream":          authz.Query,
+	"KafkaKsqlTerminate":       authz.DDL,
+	"KafkaRedpanda":            authz.Browse,
+	"KafkaTransformDelete":     authz.DDL,
+	"KafkaDebugBundleStart":    authz.DDL,
+	"KafkaDebugBundleDownload": authz.DDL,
 
 	"BrokerTail":         authz.Browse,
 	"BrokerTailMessages": authz.Browse,
@@ -91,6 +162,9 @@ func (a *API) brokerOp(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 	var raw map[string]json.RawMessage
 	if !readJSON(w, r, &raw) {
 		return
+	}
+	if op == "KafkaKsql" {
+		fn = ksqlFunction(raw) // US-P111.7.1/AC6: what the statements need
 	}
 	var base struct {
 		Connection string `json:"connection"`
@@ -164,6 +238,140 @@ func (a *API) brokerOp(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 			Req broker.ResetReq `json:"req"`
 		}
 		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaResetOffsets(ctx, id, prof, in.Req) })
+	case "KafkaEditOffsets":
+		var in struct {
+			Req broker.EditOffsetsReq `json:"req"`
+		}
+		brokerDecode(w, raw, &in, func() ([]broker.OffsetPlan, error) { return a.brokers.KafkaEditOffsets(ctx, id, prof, in.Req) })
+	case "KafkaDeleteOffsets":
+		var in struct {
+			Req broker.DeleteOffsetsReq `json:"req"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaDeleteOffsets(ctx, id, prof, in.Req) })
+	case "KafkaTopicGroups":
+		var in struct {
+			Topic string `json:"topic"`
+		}
+		brokerDecode(w, raw, &in, func() ([]broker.TopicGroup, error) { return a.brokers.KafkaTopicGroups(ctx, id, prof, in.Topic) })
+
+	case "KafkaCluster":
+		brokerCall(w, func() (broker.ClusterInfo, error) { return a.brokers.KafkaCluster(ctx, id, prof) })
+	case "KafkaBroker":
+		var in struct {
+			Broker int32 `json:"broker"`
+		}
+		brokerDecode(w, raw, &in, func() (broker.KafkaBroker, error) { return a.brokers.KafkaBroker(ctx, id, prof, in.Broker) })
+	case "KafkaSetBrokerConfig":
+		var in struct {
+			Broker int32   `json:"broker"`
+			Key    string  `json:"key"`
+			Value  *string `json:"value"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaSetBrokerConfig(ctx, id, prof, in.Broker, in.Key, in.Value) })
+	case "KafkaSetTopicConfigs":
+		var in struct {
+			Topic string             `json:"topic"`
+			Set   map[string]*string `json:"set"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaSetTopicConfigs(ctx, id, prof, in.Topic, in.Set) })
+	case "KafkaReassign":
+		var in struct {
+			Req broker.ReassignReq `json:"req"`
+		}
+		brokerDecode(w, raw, &in, func() ([]broker.PartitionMove, error) { return a.brokers.KafkaReassign(ctx, id, prof, in.Req) })
+	case "KafkaReassignments":
+		var in struct {
+			Topic string `json:"topic"`
+		}
+		brokerDecode(w, raw, &in, func() ([]broker.Reassignment, error) { return a.brokers.KafkaReassignments(ctx, id, prof, in.Topic) })
+	case "KafkaCancelReassign":
+		var in struct {
+			Topic      string  `json:"topic"`
+			Partitions []int32 `json:"partitions"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaCancelReassign(ctx, id, prof, in.Topic, in.Partitions) })
+	case "KafkaElectLeaders":
+		var in struct {
+			Topic string `json:"topic"`
+		}
+		brokerDecode(w, raw, &in, func() ([]broker.Election, error) { return a.brokers.KafkaElectLeaders(ctx, id, prof, in.Topic) })
+	case "KafkaCloneTopic":
+		var in struct {
+			From string `json:"from"`
+			To   string `json:"to"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaCloneTopic(ctx, id, prof, in.From, in.To) })
+	case "KafkaRecreateTopic":
+		var in struct {
+			Name string `json:"name"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaRecreateTopic(ctx, id, prof, in.Name) })
+	case "KafkaTopicNote":
+		var in struct {
+			Topic string `json:"topic"`
+		}
+		brokerDecode(w, raw, &in, func() (map[string]string, error) {
+			note, _, err := a.st.Setting(ctx, topicNoteKey(id, in.Topic))
+			return map[string]string{"note": note}, err
+		})
+	case "KafkaSaveTopicNote":
+		var in struct {
+			Topic string `json:"topic"`
+			Note  string `json:"note"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.saveTopicNote(ctx, id, in.Topic, in.Note) })
+	case "KafkaMetrics":
+		var in struct {
+			Req broker.MetricsReq `json:"req"`
+		}
+		brokerDecode(w, raw, &in, func() (broker.MetricsRes, error) { return a.brokers.KafkaMetrics(ctx, id, prof, in.Req) })
+
+	case "KafkaACLs":
+		var in struct {
+			Filter broker.ACLFilter `json:"filter"`
+		}
+		brokerDecode(w, raw, &in, func() (broker.ACLList, error) { return a.brokers.KafkaACLs(ctx, id, prof, in.Filter) })
+	case "KafkaTopicACLs":
+		var in struct {
+			Topic string `json:"topic"`
+		}
+		brokerDecode(w, raw, &in, func() (broker.ACLList, error) { return a.brokers.KafkaTopicACLs(ctx, id, prof, in.Topic) })
+	case "KafkaCreateACL":
+		var in struct {
+			ACL broker.ACL `json:"acl"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaCreateACL(ctx, id, prof, in.ACL) })
+	case "KafkaDeleteACL":
+		var in struct {
+			ACL broker.ACL `json:"acl"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaDeleteACL(ctx, id, prof, in.ACL) })
+	case "KafkaScramUsers":
+		brokerCall(w, func() ([]broker.ScramUser, error) { return a.brokers.KafkaScramUsers(ctx, id, prof) })
+	case "KafkaScramSave": // the password goes to the broker only: the audit row has no statement (AC2)
+		var in struct {
+			Req broker.ScramReq `json:"req"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaScramSave(ctx, id, prof, in.Req) })
+	case "KafkaScramDelete":
+		var in struct {
+			User      string `json:"user"`
+			Mechanism string `json:"mechanism"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaScramDelete(ctx, id, prof, in.User, in.Mechanism) })
+	case "KafkaQuotas":
+		brokerCall(w, func() ([]broker.Quota, error) { return a.brokers.KafkaQuotas(ctx, id, prof) })
+	case "KafkaSetQuota":
+		var in struct {
+			Req broker.QuotaReq `json:"req"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaSetQuota(ctx, id, prof, in.Req) })
+	case "KafkaDeleteQuota":
+		var in struct {
+			Entity []broker.QuotaEntity `json:"entity"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaDeleteQuota(ctx, id, prof, in.Entity) })
+
 	case "KafkaPublish":
 		var in struct {
 			Req broker.PublishReq `json:"req"`
@@ -174,6 +382,66 @@ func (a *API) brokerOp(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 			Req broker.ReadReq `json:"req"`
 		}
 		brokerDecode(w, raw, &in, func() (broker.ReadRes, error) { return a.brokers.KafkaRead(ctx, id, prof, in.Req) })
+
+	case "KafkaSchemas":
+		brokerCall(w, func() (broker.SchemaList, error) { return a.brokers.KafkaSchemas(ctx, id, prof) })
+	case "KafkaSchemaSubject":
+		var in struct {
+			Subject string `json:"subject"`
+		}
+		brokerDecode(w, raw, &in, func() (broker.SchemaSubjectInfo, error) {
+			return a.brokers.KafkaSchemaSubject(ctx, id, prof, in.Subject)
+		})
+	case "KafkaSchemaCreate":
+		var in struct {
+			Req broker.SchemaCreateReq `json:"req"`
+		}
+		brokerDecode(w, raw, &in, func() (broker.SchemaVersion, error) { return a.brokers.KafkaSchemaCreate(ctx, id, prof, in.Req) })
+	case "KafkaSchemaDelete":
+		var in struct {
+			Req broker.SchemaDeleteReq `json:"req"`
+		}
+		brokerDecodeOk(w, raw, &in, func() error { return a.brokers.KafkaSchemaDelete(ctx, id, prof, in.Req) })
+	case "KafkaSchemaSetCompat":
+		var in struct {
+			Subject string `json:"subject"`
+			Level   string `json:"level"`
+		}
+		brokerDecode(w, raw, &in, func() (map[string]string, error) {
+			level, err := a.brokers.KafkaSchemaSetCompat(ctx, id, prof, in.Subject, in.Level)
+			return map[string]string{"level": level}, err
+		})
+	case "KafkaSerdeConfig":
+		brokerCall(w, func() (broker.SerdeConfig, error) { return a.brokers.KafkaSerdeConfig(ctx, id) })
+	case "KafkaSerdeConfigSave":
+		var in struct {
+			Cfg broker.SerdeConfig `json:"cfg"`
+		}
+		brokerDecode(w, raw, &in, func() (broker.SerdeConfig, error) { return a.brokers.KafkaSaveSerdeConfig(ctx, id, in.Cfg) })
+
+	case "KafkaScan":
+		var in struct {
+			Req broker.ScanReq `json:"req"`
+		}
+		brokerDecode(w, raw, &in, func() (map[string]string, error) {
+			t, err := a.brokers.KafkaScan(ctx, id, prof, in.Req)
+			return map[string]string{"tail": t}, err
+		})
+	case "KafkaExport":
+		a.kafkaExport(w, r, s, raw, id, prof)
+	case "KafkaDeleteRecords":
+		var in struct {
+			Req broker.DeleteRecordsReq `json:"req"`
+		}
+		brokerDecode(w, raw, &in, func() (map[string]int64, error) {
+			start, err := a.brokers.KafkaDeleteRecords(ctx, id, prof, in.Req)
+			return map[string]int64{"start": start}, err
+		})
+
+	case "KafkaConnectClusters", "KafkaConnector", "KafkaConnectPlugins", "KafkaConnectorValidate", "KafkaConnectorSave", "KafkaConnectorAction",
+		"KafkaKsqlInfo", "KafkaKsql", "KafkaKsqlStream", "KafkaKsqlTerminate",
+		"KafkaRedpanda", "KafkaTransformDelete", "KafkaDebugBundleStart", "KafkaDebugBundleDownload":
+		a.kafkaServiceOp(w, r, s, op, raw, id, prof) // US-P111.7.1: broker_services.go
 
 	case "BrokerTail":
 		var in struct {
@@ -410,6 +678,9 @@ func (a *API) brokerTest(w http.ResponseWriter, r *http.Request, _ sessionCtx) {
 		c.Database = in.Database
 	}
 	if in.Params != "" {
+		if c.Driver == conn.BrokerKafka && in.Connection != "" {
+			in.Params = brokerc.KeepSecrets(in.Params, c.Params) // the form has them without their secrets
+		}
 		c.Params = in.Params
 	}
 	if len(c.Profiles) == 0 {
@@ -425,8 +696,78 @@ func (a *API) brokerTest(w http.ResponseWriter, r *http.Request, _ sessionCtx) {
 	brokerCall(w, func() (broker.Info, error) { return a.brokers.Test(r.Context(), c, p) })
 }
 
+// kafkaExport (US-P111.3.1 AC5): the messages go into a result file of the
+// user, downloaded through API-FILE-DOWNLOAD within the hour — the only
+// messages the server keeps on disk (NFR-P111.5).
+func (a *API) kafkaExport(w http.ResponseWriter, r *http.Request, s sessionCtx, raw map[string]json.RawMessage, id, prof string) {
+	var in struct {
+		Req broker.ExportReq `json:"req"`
+	}
+	if err := remarshal(raw, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	ext := ".json"
+	if in.Req.Format == brokerc.ExportCSV {
+		ext = ".csv"
+	}
+	pending, err := a.files.Result(s.user.ID, "kafka-"+stamp()+ext)
+	if err != nil {
+		a.internal(w, "create export file", err)
+		return
+	}
+	kept := false
+	defer func() {
+		if !kept {
+			a.files.Discard(pending)
+		}
+	}()
+	f, err := os.OpenFile(pending.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		a.internal(w, "create export file", err)
+		return
+	}
+	res, err := a.brokers.KafkaExport(r.Context(), id, prof, in.Req, f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error()) // not 502: see brokerCall
+		return
+	}
+	file, err := a.files.Commit(pending)
+	if err != nil {
+		a.internal(w, "store export file", err)
+		return
+	}
+	kept = true
+	if rec, ok := audit.From(r.Context()); ok {
+		rec.SetRows(res.Messages)
+		rec.SetDB(id, "", string(authz.Export), prof, fileNote("kafka export", file, res.Messages))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"messages": res.Messages, "scan": res.Scan, "fileId": file.ID, "file": file})
+}
+
 // remarshal turns the decoded body back into v (each operation decodes the
 // fields it takes).
+// A topic's markdown note (US-P111.5.1/AC6) is a server setting, by
+// connection and topic.
+const maxTopicNote = 64 << 10
+
+func topicNoteKey(connection, topic string) string {
+	return "kafka.topic-note:" + connection + ":" + topic
+}
+
+func (a *API) saveTopicNote(ctx context.Context, connection, topic, note string) error {
+	if strings.TrimSpace(topic) == "" {
+		return errors.New("name the topic")
+	}
+	if len(note) > maxTopicNote {
+		return fmt.Errorf("the note is %d KB, at most %d KB", len(note)>>10, maxTopicNote>>10)
+	}
+	return a.st.SetSetting(ctx, topicNoteKey(connection, topic), note)
+}
+
 func remarshal(raw map[string]json.RawMessage, v any) error {
 	b, err := json.Marshal(raw)
 	if err != nil {
@@ -435,11 +776,13 @@ func remarshal(raw map[string]json.RawMessage, v any) error {
 	return json.Unmarshal(b, v)
 }
 
-// brokerCall answers a result, or why it failed.
+// brokerCall answers a result, or why it failed. A failure is a 400 like a
+// database error (dbError), never a 502: a proxy in front (Cloudflare) answers
+// an origin's 502 with its own page and the reason never reaches the screen.
 func brokerCall[T any](w http.ResponseWriter, run func() (T, error)) {
 	v, err := run()
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
@@ -461,7 +804,7 @@ func brokerDecodeOk(w http.ResponseWriter, raw map[string]json.RawMessage, in an
 		return
 	}
 	if err := run(); err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeError(w, http.StatusBadRequest, err.Error()) // not 502: see brokerCall
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

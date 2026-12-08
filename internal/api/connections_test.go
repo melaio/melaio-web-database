@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,6 +60,57 @@ func createConnection(t *testing.T, e *env, s *session, in map[string]any) map[s
 		t.Fatalf("create %v: %d %s", in["name"], w.Code, w.Body)
 	}
 	return decode(t, w)["connection"].(map[string]any)
+}
+
+// US-P111.1.1/AC3: a Kafka connection's service passwords and tokens stay out
+// of the connections list, and saving it back as listed keeps them.
+func TestKafkaServiceSecretsStayOutOfTheList(t *testing.T) {
+	e, root := newConnEnv(t)
+	e.seedAdmin()
+	admin := e.loginOK("admin@example.com", goodPassword)
+	in := driverInput(t, root, "k", "kafka")
+	in["database"] = ""
+	in["params"] = url.Values{
+		"sasl":   {"plain"},
+		"sr.url": {"http://sr:8081"}, "sr.auth": {"basic"}, "sr.user": {"u"}, "sr.password": {"sr-pass"},
+		"connect.1.name": {"main"}, "connect.1.url": {"http://c:8083"}, "connect.1.auth": {"bearer"}, "connect.1.token": {"c-token"},
+		"prom.url": {"http://p:9090"},
+	}.Encode()
+	created := createConnection(t, e, admin, in)
+	id := created["id"].(string)
+	check := func(c map[string]any) {
+		t.Helper()
+		p, _ := c["params"].(string)
+		if strings.Contains(p, "sr-pass") || strings.Contains(p, "c-token") || !strings.Contains(p, "sr.user=u") {
+			t.Fatalf("params %q", p)
+		}
+		q, err := url.ParseQuery(p)
+		if err != nil || !q.Has("sr.password") || q.Get("sr.password") != "" || !q.Has("connect.1.token") || q.Get("connect.1.token") != "" {
+			t.Fatalf("a saved secret is listed empty: %q", p)
+		}
+	}
+	check(created)
+	w := e.request("GET", "/api/connections", nil, admin, nil)
+	if body := w.Body.String(); strings.Contains(body, "sr-pass") || strings.Contains(body, "c-token") {
+		t.Fatalf("the list holds a secret: %s", body)
+	}
+	check(decode(t, w)["connections"].([]any)[0].(map[string]any))
+
+	in["params"] = created["params"]
+	if w := e.request("PUT", "/api/connections/"+id, in, admin, nil); w.Code != http.StatusOK {
+		t.Fatalf("update: %d %s", w.Code, w.Body)
+	}
+	var stored string
+	if err := e.st.DB.QueryRow(e.st.Rebind(`SELECT params FROM connection WHERE id = ?`), id).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	q, err := url.ParseQuery(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Get("sr.password") != "sr-pass" || q.Get("connect.1.token") != "c-token" {
+		t.Fatalf("saved back as listed, stored params %q", stored)
+	}
 }
 
 func TestConnectionCRUDAllDrivers(t *testing.T) {

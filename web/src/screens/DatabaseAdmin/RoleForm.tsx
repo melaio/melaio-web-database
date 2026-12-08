@@ -24,6 +24,11 @@ export type GrantShape = { databases: string; hint: string; note?: string; funct
 export function grantShape(driver?: string): GrantShape {
   switch (driver) {
     case "kafka":
+      return {
+        databases: "", hint: "",
+        note: "A message broker holds no databases: the grant covers every topic, stream or queue the connection reaches.",
+        functions: ["browse", "query", "write", "ddl", "export", "monitor", "security"],
+      };
     case "nats":
     case "rabbitmq":
       return {

@@ -100,7 +100,21 @@ const BROKER_OPS: Record<string, string[]> = {
   KafkaTopic: ["name"], KafkaDeleteTopic: ["name"], KafkaPurgeTopic: ["name"], KafkaGroup: ["name"], KafkaDeleteGroup: ["name"],
   KafkaCreateTopic: ["req"], KafkaResetOffsets: ["req"], KafkaPublish: ["req"], KafkaRead: ["req"],
   KafkaAddPartitions: ["name", "add"], KafkaSetTopicConfig: ["topic", "key", "value"],
+  KafkaSchemas: [], KafkaSchemaSubject: ["subject"], KafkaSchemaCreate: ["req"], KafkaSchemaDelete: ["req"], KafkaSchemaSetCompat: ["subject", "level"],
+  KafkaSerdeConfig: [], KafkaSerdeConfigSave: ["cfg"],
   BrokerTail: ["req"], BrokerUntail: ["tail"], BrokerTailMessages: ["tail", "after"],
+  KafkaScan: ["req"], KafkaExport: ["req"], KafkaDeleteRecords: ["req"],
+  KafkaEditOffsets: ["req"], KafkaDeleteOffsets: ["req"], KafkaTopicGroups: ["topic"],
+  KafkaCluster: [], KafkaBroker: ["broker"], KafkaSetBrokerConfig: ["broker", "key", "value"], KafkaSetTopicConfigs: ["topic", "set"],
+  KafkaReassign: ["req"], KafkaReassignments: ["topic"], KafkaCancelReassign: ["topic", "partitions"], KafkaElectLeaders: ["topic"],
+  KafkaCloneTopic: ["from", "to"], KafkaRecreateTopic: ["name"], KafkaTopicNote: ["topic"], KafkaSaveTopicNote: ["topic", "note"], KafkaMetrics: ["req"],
+  KafkaACLs: ["filter"], KafkaTopicACLs: ["topic"], KafkaCreateACL: ["acl"], KafkaDeleteACL: ["acl"],
+  KafkaScramUsers: [], KafkaScramSave: ["req"], KafkaScramDelete: ["user", "mechanism"],
+  KafkaQuotas: [], KafkaSetQuota: ["req"], KafkaDeleteQuota: ["entity"],
+  KafkaConnectClusters: [], KafkaConnector: ["cluster", "name"], KafkaConnectPlugins: ["cluster"],
+  KafkaConnectorValidate: ["req"], KafkaConnectorSave: ["req"], KafkaConnectorAction: ["req"],
+  KafkaKsqlInfo: [], KafkaKsql: ["req"], KafkaKsqlStream: ["req"], KafkaKsqlTerminate: ["query"],
+  KafkaRedpanda: [], KafkaTransformDelete: ["name"], KafkaDebugBundleStart: [], KafkaDebugBundleDownload: ["filename"],
   NATSAccount: [], NATSStreams: [], NATSBuckets: [],
   NATSStream: ["name"], NATSDeleteStream: ["name"], NATSDeleteBucket: ["name"], NATSDeleteConsumer: ["stream", "name"],
   NATSSaveStream: ["stream", "create"], NATSPurgeStream: ["name", "subject"], NATSRead: ["req"], NATSDeleteMsg: ["stream", "seq"],
@@ -115,9 +129,23 @@ const BROKER_OPS: Record<string, string[]> = {
 const brokerOp = (op: string, args: any[]): Promise<any> => {
   const body: Record<string, unknown> = { connection: String(args[0] ?? "") };
   for (const [i, k] of BROKER_OPS[op].entries()) body[k] = args[i + 1];
-  return http<any>(`/api/broker/${op}`, body).then((r) => {
-    if (op === "BrokerTail") return r?.tail ?? "";
+  return http<any>(`/api/broker/${op}`, body).then(async (r) => {
+    if (op === "BrokerTail" || op === "KafkaScan") return r?.tail ?? "";
+    if (op === "KafkaDeleteRecords") return r?.start ?? 0;
+    if (op === "KafkaExport") {
+      // The server wrote the file to its files store (an hour's TTL); the browser downloads it.
+      const name = `messages.${args[1]?.format === "csv" ? "csv" : "json"}`;
+      if (r?.fileId) await saveExportFile(r.fileId, name);
+      return { ...r, path: name };
+    }
+    if (op === "KafkaDebugBundleDownload") {
+      // Like an export: the server put the bundle in its files store; the browser downloads it.
+      const name = r?.file || String(args[1] ?? "debug-bundle.zip");
+      if (r?.fileId) await saveExportFile(r.fileId, name);
+      return name;
+    }
     if (op === "NATSPut") return r?.revision ?? 0;
+    if (op === "KafkaSchemaSetCompat") return r?.level ?? "";
     if (op === "BrokerTailMessages") return r ?? { messages: [], closed: true };
     return r;
   });

@@ -1,0 +1,136 @@
+# The stack P111's Kafka stories are checked against (US-P111.1.1 AC7):
+# Apache Kafka (KRaft) with Schema Registry, Kafka Connect, ksqlDB and
+# Prometheus, and a Redpanda cluster beside it.
+#
+#   docker compose -f scripts/kafka-stack.yml up -d --wait
+#   KAFKA_STACK=1 go test ./pkgs/brokerc -run TestKafkaStack -v
+#   scripts/redpanda-transform/setup.sh   (US-P111.7.1: a data transform on Redpanda)
+#   KAFKA_STACK=1 go test ./pkgs/brokerc -run TestKafkaServicesStack -v
+#   docker compose -f scripts/kafka-stack.yml down -v
+#
+# From the host:
+#   Kafka            localhost:19092 (PLAINTEXT)
+#                    localhost:19094 (SASL OAUTHBEARER, an unsecured JWT as the token)
+#   Schema Registry  http://localhost:18081
+#   Kafka Connect    http://localhost:18083
+#   ksqlDB           http://localhost:18088
+#   Prometheus       http://localhost:19090 (scrapes Redpanda's /public_metrics)
+#   Redpanda         localhost:29092, Admin API http://localhost:29644,
+#                    Schema Registry http://localhost:28081
+name: melaio-kafka-stack
+
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    ports: ["19092:19092", "19094:19094"]
+    environment:
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: INTERNAL://:29092,CONTROLLER://:9093,EXTERNAL://:19092,OAUTH://:19094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:19092,OAUTH://localhost:19094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT,OAUTH:SASL_PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LISTENER_NAME_OAUTH_SASL_ENABLED_MECHANISMS: OAUTHBEARER
+      KAFKA_LISTENER_NAME_OAUTH_OAUTHBEARER_SASL_JAAS_CONFIG: org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginModule required unsecuredLoginStringClaim_sub="admin";
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:29092 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 15s
+      retries: 30
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.7.1
+    depends_on:
+      kafka: { condition: service_healthy }
+    ports: ["18081:8081"]
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka:29092
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8081/subjects"]
+      interval: 5s
+      retries: 30
+
+  connect:
+    image: confluentinc/cp-kafka-connect:7.7.1
+    depends_on:
+      kafka: { condition: service_healthy }
+      schema-registry: { condition: service_healthy }
+    ports: ["18083:8083"]
+    environment:
+      CONNECT_BOOTSTRAP_SERVERS: kafka:29092
+      CONNECT_REST_ADVERTISED_HOST_NAME: connect
+      CONNECT_GROUP_ID: melaio-connect
+      CONNECT_CONFIG_STORAGE_TOPIC: _connect-configs
+      CONNECT_OFFSET_STORAGE_TOPIC: _connect-offsets
+      CONNECT_STATUS_STORAGE_TOPIC: _connect-status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_KEY_CONVERTER: org.apache.kafka.connect.storage.StringConverter
+      CONNECT_VALUE_CONVERTER: io.confluent.connect.avro.AvroConverter
+      CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      CONNECT_PLUGIN_PATH: /usr/share/java,/usr/share/confluent-hub-components,/usr/share/filestream-connectors
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8083/connectors"]
+      interval: 5s
+      start_period: 30s
+      retries: 40
+
+  ksqldb:
+    image: confluentinc/cp-ksqldb-server:7.7.1
+    depends_on:
+      kafka: { condition: service_healthy }
+      schema-registry: { condition: service_healthy }
+    ports: ["18088:8088"]
+    environment:
+      KSQL_LISTENERS: http://0.0.0.0:8088
+      KSQL_BOOTSTRAP_SERVERS: kafka:29092
+      KSQL_KSQL_SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      KSQL_KSQL_CONNECT_URL: http://connect:8083
+      KSQL_KSQL_INTERNAL_TOPIC_REPLICAS: 1
+      KSQL_KSQL_LOGGING_PROCESSING_TOPIC_REPLICATION_FACTOR: 1
+      KSQL_KSQL_LOGGING_PROCESSING_TOPIC_AUTO_CREATE: "true"
+      KSQL_KSQL_LOGGING_PROCESSING_STREAM_AUTO_CREATE: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8088/info"]
+      interval: 5s
+      start_period: 30s
+      retries: 40
+
+  redpanda:
+    image: redpandadata/redpanda:v24.3.11
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:29092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:29092
+      - --rpc-addr=redpanda:33145
+      - --advertise-rpc-addr=redpanda:33145
+    ports: ["29092:29092", "29644:9644", "28081:8081"]
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -Eq 'Healthy:.+true'"]
+      interval: 5s
+      retries: 30
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    depends_on:
+      redpanda: { condition: service_healthy }
+    ports: ["19090:9090"]
+    volumes:
+      - ./kafka-stack-prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/ready"]
+      interval: 5s
+      retries: 30

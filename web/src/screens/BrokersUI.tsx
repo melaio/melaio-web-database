@@ -13,13 +13,17 @@ import { dbIconUrl } from "../lib/dbicons";
 import { askText, openMenu } from "../lib/menu";
 import { api, errMsg, isCancelled } from "../lib/ipc";
 import { isWebRuntime } from "../lib/util";
-import type { BrokerDriver, BrokerNode, KafkaTopic, KafkaTopicConfig, KafkaTopicInfo, VaultEntry } from "../lib/types";
+import type { BrokerDriver, BrokerServiceCheck, KafkaTopic, KafkaTopicInfo, VaultEntry } from "../lib/types";
 import { useApp } from "../store/shell";
 import { copyText, useVault } from "../store/conns";
 import { useDB, type DBTab } from "../store/db";
 import { BROKERS, asDriver, brokerOf, driverOfEntry, useBrokers, type BrokerPage } from "../store/brokers";
 import { DeleteButton, Dialog, ErrLine, SecretInput } from "./ssh/parts";
-import { Groups, Live, Messages, Publish, openTopic } from "./BrokersKafkaUI";
+import { Groups, Live, Messages, Publish, TopicConsumers, openTopic } from "./BrokersKafkaUI";
+import { ClusterPage, Metrics, TopicAdmin, TopicConfigs, TopicNote, fmtBytes, takeTopicFocus } from "./BrokersKafkaAdmin";
+import { SecurityPage, TopicACLs } from "./BrokersKafkaSecurity";
+import { Schemas } from "./BrokersKafkaSchemas";
+import { ConnectPage, KsqlPage, RedpandaPage, hasRedpandaAdmin } from "./BrokersKafkaConnect";
 import { NatsWorkspace } from "./BrokersNatsUI";
 import { RabbitWorkspace } from "./BrokersRabbitUI";
 
@@ -73,7 +77,79 @@ export const BrokerBadge = ({ d }: { d?: BrokerDriver }) => {
 
 // ---------------------------------------------------------------- the connection editor
 
-const SASL: [string, string][] = [["", "None"], ["plain", "PLAIN"], ["scram-sha-256", "SCRAM-SHA-256"], ["scram-sha-512", "SCRAM-SHA-512"]];
+const SASL: [string, string][] = [["", "None"], ["plain", "PLAIN"], ["scram-sha-256", "SCRAM-SHA-256"], ["scram-sha-512", "SCRAM-SHA-512"], ["oauthbearer", "OAUTHBEARER (static token)"], ["aws_msk_iam", "AWS MSK IAM"]];
+
+type SetP = (ps: Record<string, string | null | undefined>) => void;
+
+/** The services beside a Kafka cluster (US-P111.1.1), in the params like SASL and TLS: <prefix>.url, .auth (basic | bearer), .user, .password, .token, .ca; Kafka Connect clusters as connect.N.* with a .name. */
+const KAFKA_SERVICES: { p: string; label: string; ph: string; auth: boolean; ca?: boolean }[] = [
+  { p: "sr", label: "Schema Registry", ph: "http://localhost:8081", auth: true, ca: true },
+  { p: "ksql", label: "ksqlDB", ph: "http://localhost:8088", auth: true },
+  { p: "rpadmin", label: "Redpanda Admin API", ph: "http://localhost:9644", auth: true },
+  { p: "prom", label: "Prometheus", ph: "http://localhost:9090", auth: false },
+];
+const SERVICE_LABELS: Record<string, string> = { "schema-registry": "Schema Registry", connect: "Kafka Connect", ksqldb: "ksqlDB", "redpanda-admin": "Redpanda Admin API", prometheus: "Prometheus" };
+
+/** A secret in the params: a saved one comes listed empty ("k=") and stays saved while the field is left empty; typing replaces it. */
+function ParamSecret({ k, label, params, setP }: { k: string; label: string; params: URLSearchParams; setP: SetP }) {
+  const [saved] = useState(() => params.has(k) && !params.get(k));
+  return (
+    <label className="f"><span className="vault-lbl">{label}</span>
+      <input className="input mono" type="password" autoComplete="new-password" spellCheck={false} value={params.get(k) ?? ""}
+        placeholder={saved ? "saved — type to replace" : ""} onChange={(x) => setP({ [k]: x.target.value || (saved ? null : undefined) })} />
+    </label>
+  );
+}
+
+/** One service's URL, auth and CA. */
+function ServiceFields({ p, ph, auth, ca, params, setP }: { p: string; ph: string; auth: boolean; ca?: boolean; params: URLSearchParams; setP: SetP }) {
+  const pv = (k: string) => params.get(`${p}.${k}`) ?? "";
+  const kind = pv("auth");
+  return <>
+    <label className="f"><span className="vault-lbl">URL</span><input className="input mono" value={pv("url")} placeholder={ph} spellCheck={false} onChange={(x) => setP({ [`${p}.url`]: x.target.value || undefined })} /></label>
+    {auth && <label className="f"><span className="vault-lbl">Authentication</span>
+      <Select value={kind} onChange={(v) => setP({ [`${p}.auth`]: v || undefined, [`${p}.user`]: undefined, [`${p}.password`]: undefined, [`${p}.token`]: undefined })}
+        options={[{ value: "", label: "None" }, { value: "basic", label: "Username and password" }, { value: "bearer", label: "Bearer token" }]} />
+    </label>}
+    {kind === "basic" && <>
+      <label className="f"><span className="vault-lbl">Username</span><input className="input mono" value={pv("user")} spellCheck={false} autoComplete="off" onChange={(x) => setP({ [`${p}.user`]: x.target.value || undefined })} /></label>
+      <ParamSecret k={`${p}.password`} label="Password" params={params} setP={setP} />
+    </>}
+    {kind === "bearer" && <ParamSecret k={`${p}.token`} label="Token" params={params} setP={setP} />}
+    {ca && <label className="f"><span className="vault-lbl">CA certificate (optional, PEM)</span><textarea className="input mono" rows={3} value={pv("ca")} placeholder="-----BEGIN CERTIFICATE-----" spellCheck={false} onChange={(x) => setP({ [`${p}.ca`]: x.target.value || undefined })} /></label>}
+  </>;
+}
+
+/** Schema Registry, Kafka Connect clusters, ksqlDB, Redpanda Admin API and Prometheus beside the cluster. */
+function KafkaServices({ params, setP }: { params: URLSearchParams; setP: SetP }) {
+  const keys = Array.from(params.keys());
+  const connects = Array.from(new Set(keys.map((k) => /^connect\.(\d+)\./.exec(k)?.[1]).filter((n): n is string => !!n))).map(Number).sort((a, b) => a - b);
+  const addConnect = () => { const n = (connects[connects.length - 1] ?? 0) + 1; setP({ [`connect.${n}.name`]: n === 1 ? "connect" : `connect-${n}` }); };
+  const dropConnect = (n: number) => setP(Object.fromEntries(keys.filter((k) => k.startsWith(`connect.${n}.`)).map((k) => [k, undefined])));
+  const service = (s: (typeof KAFKA_SERVICES)[number]) => {
+    const url = params.get(`${s.p}.url`);
+    return (
+      <details key={s.p} open={!!url}>
+        <summary>{s.label}<span className="faint">{url ? ` · ${url}` : " · not set"}</span></summary>
+        <ServiceFields p={s.p} ph={s.ph} auth={s.auth} ca={s.ca} params={params} setP={setP} />
+      </details>
+    );
+  };
+  return <>
+    <div className="vault-lbl">Services beside the cluster (optional)</div>
+    {service(KAFKA_SERVICES[0])}
+    {connects.map((n) => (
+      <details key={`connect.${n}`} open>
+        <summary>Kafka Connect<span className="faint"> · {params.get(`connect.${n}.name`) || `#${n}`}</span></summary>
+        <label className="f"><span className="vault-lbl">Name</span><input className="input mono" value={params.get(`connect.${n}.name`) ?? ""} spellCheck={false} onChange={(x) => setP({ [`connect.${n}.name`]: x.target.value || undefined })} /></label>
+        <ServiceFields p={`connect.${n}`} ph="http://localhost:8083" auth params={params} setP={setP} />
+        <button type="button" className="btn ghost xs" onClick={() => dropConnect(n)}>Remove this Kafka Connect</button>
+      </details>
+    ))}
+    <button type="button" className="btn sm" onClick={addConnect}>Add a Kafka Connect cluster</button>
+    {KAFKA_SERVICES.slice(1).map((s) => service(s))}
+  </>;
+}
 
 function ConnEditor({ draft, onClose, connectOnSave = true }: { draft: Partial<VaultEntry>; onClose(): void; /** Open its tab after saving (the Database screen); Administration passes false. */ connectOnSave?: boolean }) {
   const [e, setE] = useState<Partial<VaultEntry>>({ ...draft, kind: "broker" });
@@ -81,17 +157,17 @@ function ConnEditor({ draft, onClose, connectOnSave = true }: { draft: Partial<V
   const [pw, setPw] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
-  const [test, setTest] = useState<{ ok?: string; err?: string; busy?: boolean }>();
+  const [test, setTest] = useState<{ ok?: string; err?: string; busy?: boolean; services?: BrokerServiceCheck[] }>();
   const d = brokerOf(driverOfEntry(e));
   const hideAddr = useDB((s) => !!s.config.hideAddr);
   const set = (p: Partial<VaultEntry>) => { setE((x) => ({ ...x, ...p })); setTest(undefined); };
   const params = new URLSearchParams(e.params ?? "");
   const pv = (k: string) => params.get(k) ?? "";
-  /** Sets (or, empty, drops) connection parameters: SASL and TLS live there. */
-  const setP = (ps: Record<string, string | undefined>) => {
+  /** Sets (or, empty, drops) connection parameters: SASL, TLS and the services beside a Kafka cluster live there. null keeps a saved secret listed empty ("k="). */
+  const setP: SetP = (ps) => {
     setE((x) => {
       const q = new URLSearchParams(x.params ?? "");
-      for (const [k, v] of Object.entries(ps)) { if (v) q.set(k, v); else q.delete(k); }
+      for (const [k, v] of Object.entries(ps)) { if (v === null) q.set(k, ""); else if (v) q.set(k, v); else q.delete(k); }
       return { ...x, params: q.toString() || undefined };
     });
     setTest(undefined);
@@ -102,8 +178,9 @@ function ConnEditor({ draft, onClose, connectOnSave = true }: { draft: Partial<V
     setTest({ busy: true });
     try {
       const i = await api.brokerTest({ entry: entry(), change: change() });
+      if (i.brokerError) { setTest({ err: `${d.label} brokers: ${i.brokerError}`, services: i.services }); return; }
       const n = i.nodes.length;
-      setTest({ ok: `${d.label}${i.version ? " " + i.version : ""}${i.cluster ? " · cluster " + i.cluster : ""} · ${n} ${d.v === "nats" ? "server" : "broker"}${n === 1 ? "" : "s"}${n ? ": " + i.nodes.map((b) => `${b.host}:${b.port}`).join(", ") : ""}${d.v === "nats" ? (i.jetstream ? " · JetStream" : " · no JetStream") : ""}${d.v === "rabbitmq" ? (i.management ? ` · management API at ${i.management}` : ` · the management API doesn't answer: ${i.managementError ?? ""}`) : ""}` });
+      setTest({ services: i.services, ok: `${d.label}${i.version ? " " + i.version : ""}${i.cluster ? " · cluster " + i.cluster : ""} · ${n} ${d.v === "nats" ? "server" : "broker"}${n === 1 ? "" : "s"}${n ? ": " + i.nodes.map((b) => `${b.host}:${b.port}`).join(", ") : ""}${d.v === "nats" ? (i.jetstream ? " · JetStream" : " · no JetStream") : ""}${d.v === "rabbitmq" ? (i.management ? ` · management API at ${i.management}` : ` · the management API doesn't answer: ${i.managementError ?? ""}`) : ""}` });
     } catch (x) { setTest({ err: errMsg(x) }); }
   };
   const save = async () => {
@@ -196,11 +273,14 @@ function ConnEditor({ draft, onClose, connectOnSave = true }: { draft: Partial<V
         <Select value={sasl} onChange={(v) => {
           setP({ sasl: v || undefined });
           if (!v) { set({ user: undefined }); setPw(draft.hasPassword ? "" : undefined); }
+          if (v === "oauthbearer") set({ user: undefined });
+          if (v !== "aws_msk_iam") setP({ "aws.session": undefined });
         }} options={SASL.map(([v, l]) => ({ value: v, label: l }))} />
       </label>}
       {kafka && sasl && <>
-        <label className="f"><span className="vault-lbl">Username</span><input className="input mono" value={e.user ?? ""} spellCheck={false} autoComplete="off" onChange={(x) => set({ user: x.target.value || undefined })} /></label>
-        <SecretInput label="Password" has={draft.hasPassword} value={pw} onChange={(v) => { setPw(v); setTest(undefined); }} reveal={draft.id ? { id: draft.id, field: "password" } : undefined} />
+        {sasl !== "oauthbearer" && <label className="f"><span className="vault-lbl">{sasl === "aws_msk_iam" ? "Access key ID" : "Username"}</span><input className="input mono" value={e.user ?? ""} spellCheck={false} autoComplete="off" onChange={(x) => set({ user: x.target.value || undefined })} /></label>}
+        <SecretInput label={sasl === "oauthbearer" ? "Token" : sasl === "aws_msk_iam" ? "Secret access key" : "Password"} has={draft.hasPassword} value={pw} onChange={(v) => { setPw(v); setTest(undefined); }} reveal={draft.id ? { id: draft.id, field: "password" } : undefined} />
+        {sasl === "aws_msk_iam" && <ParamSecret k="aws.session" label="Session token (optional)" params={params} setP={setP} />}
       </>}
       <label className="dbx-check"><input type="checkbox" checked={tls} onChange={(x) => setP(x.target.checked ? { tls: "true" } : { tls: undefined, insecure: undefined, servername: undefined })} /><span>TLS</span></label>
       {tls && <>
@@ -208,12 +288,16 @@ function ConnEditor({ draft, onClose, connectOnSave = true }: { draft: Partial<V
         <label className="f"><span className="vault-lbl">Server name (optional)</span><input className="input mono" value={pv("servername")} placeholder={nats ? "each server's own name" : "each broker's own name"} spellCheck={false} onChange={(x) => setP({ servername: x.target.value || undefined })} /></label>
         {nats && filePick("ca", "CA certificate (optional)", "the system's CAs — or /path/to/ca.pem")}
       </>}
+      {kafka && <KafkaServices params={params} setP={setP} />}
       <label className="f"><span className="vault-lbl">All parameters</span><input className="input mono" value={e.params ?? ""} spellCheck={false} placeholder={nats ? "tls=true&auth=creds&creds=~/user.creds" : rabbit ? "tls=true&apiPort=15672" : "tls=true&sasl=scram-sha-512"} onChange={(x) => set({ params: x.target.value || undefined })} /></label>
       {test?.ok && <>
         <div className="dbx-ok"><Icon name="checkCircle" size={13} /><span>Connected — {test.ok}</span></div>
         {kafka && <div className="hint">Those are the addresses Kafka hands out (advertised.listeners): this Mac has to reach each of them, not only the bootstrap servers.</div>}
       </>}
       <ErrLine err={test?.err ?? err} />
+      {test?.services?.map((s) => s.ok
+        ? <div key={s.kind + s.name + s.url} className="dbx-ok"><Icon name="checkCircle" size={13} /><span>{SERVICE_LABELS[s.kind] ?? s.kind}{s.name ? ` ${s.name}` : ""} — answers at {s.url}</span></div>
+        : <ErrLine key={s.kind + s.name + s.url} err={s.error} />)}
     </Dialog>
   );
 }
@@ -226,18 +310,24 @@ const PAGES: { v: BrokerPage; label: string; icon: string; title: string }[] = [
   { v: "messages", label: "Messages", icon: "message", title: "The messages in a topic — the newest, from the start, an offset or a time" },
   { v: "publish", label: "Publish", icon: "send", title: "Send a message to a topic" },
   { v: "live", label: "Live", icon: "activity", title: "What arrives on topics, as it arrives" },
-  { v: "cluster", label: "Cluster", icon: "server", title: "The brokers and the controller" },
+  { v: "schemas", label: "Schemas", icon: "file", title: "The Schema Registry: subjects, versions, compatibility" },
+  { v: "connect", label: "Connect", icon: "plug", title: "Kafka Connect: connectors by cluster, their tasks; pause, restart, create, edit" },
+  { v: "ksqldb", label: "ksqlDB", icon: "terminal", title: "ksqlDB: statements and push queries; streams, tables, running queries" },
+  { v: "redpanda", label: "Redpanda", icon: "cpu", title: "Redpanda's Admin API: data transforms, the partition balancer, debug bundles" },
+  { v: "cluster", label: "Cluster", icon: "server", title: "The cluster: its brokers, their configs and disks, the partitions that aren't healthy, throughput" },
+  { v: "security", label: "Security", icon: "shield", title: "ACLs, SCRAM users and client quotas" },
 ];
 
 function KafkaWorkspace({ conn }: { conn: VaultEntry }) {
   const stored = useBrokers((b) => b.pages[conn.id]);
-  const page = PAGES.some((p) => p.v === stored) ? stored! : "topics";
+  const pages = hasRedpandaAdmin(conn.params) ? PAGES : PAGES.filter((p) => p.v !== "redpanda");
+  const page = pages.some((p) => p.v === stored) ? stored! : "topics";
   const st = useBrokers((b) => b.conns[conn.id]);
   const info = st?.status === "open" ? st.info : undefined;
   return (
     <div className="rds">
       <div className="rds-nav">
-        {PAGES.map((p) => (
+        {pages.map((p) => (
           <button key={p.v} type="button" className={"rds-navb" + (page === p.v ? " on" : "")} title={p.title} onClick={() => useBrokers.getState().setPage(conn.id, p.v)}>
             <Icon name={p.icon} size={13} />{p.label}
           </button>
@@ -250,7 +340,12 @@ function KafkaWorkspace({ conn }: { conn: VaultEntry }) {
       {page === "messages" && <Messages conn={conn.id} />}
       {page === "publish" && <Publish conn={conn.id} />}
       {page === "live" && <Live conn={conn.id} />}
-      {page === "cluster" && info && <Cluster nodes={info.nodes} />}
+      {page === "schemas" && <Schemas conn={conn.id} />}
+      {page === "connect" && <ConnectPage conn={conn.id} />}
+      {page === "ksqldb" && <KsqlPage conn={conn.id} />}
+      {page === "redpanda" && <RedpandaPage conn={conn.id} />}
+      {page === "cluster" && <ClusterPage conn={conn.id} />}
+      {page === "security" && <SecurityPage conn={conn.id} />}
     </div>
   );
 }
@@ -278,7 +373,7 @@ function Topics({ conn }: { conn: string }) {
   const [err, setErr] = useState<string>();
   const [q, setQ] = useState("");
   const [internal, setInternal] = useState(false);
-  const [sel, setSel] = useState<string>();
+  const [sel, setSel] = useState<string | undefined>(() => takeTopicFocus(conn));
   const [creating, setCreating] = useState(false);
   const [tick, setTick] = useState(0);
   const reload = () => setTick((n) => n + 1);
@@ -320,14 +415,16 @@ function Topics({ conn }: { conn: string }) {
           {!list && !err && <div className="dbx-empty"><span className="spinner" /></div>}
           {list && shown.length > 0 && (
             <table className="bk-tbl">
-              <thead><tr><th>Topic</th><th className="n">Partitions</th><th className="n">Replicas</th><th className="n">Messages</th></tr></thead>
+              <thead><tr><th>Topic</th><th className="n">Partitions</th><th className="n">Replicas</th><th className="n" title="Partitions with fewer in-sync replicas than replicas">Under-replicated</th><th className="n">Messages</th><th className="n" title="On the brokers' disks, replicas included">Size</th></tr></thead>
               <tbody>
                 {shown.map((t) => (
                   <tr key={t.name} className={sel === t.name ? "sel" : ""} onClick={() => setSel(t.name)} onContextMenu={(x) => { x.preventDefault(); menu(t.name, x.clientX, x.clientY); }}>
                     <td className="mono ellipsis" title={t.error ?? t.name}>{t.error && <span className="bk-warn"><Icon name="alert" size={11} /> </span>}{t.name}{t.internal && <span className="chip sm">internal</span>}</td>
                     <td className="n">{t.partitions}</td>
                     <td className="n">{t.replicas}</td>
+                    <td className={"n" + (t.underReplicated ? " bk-warn" : "")}>{t.underReplicated || ""}</td>
                     <td className="n">{fmtN(t.messages)}</td>
+                    <td className="n">{fmtBytes(t.size)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -345,8 +442,7 @@ function Topics({ conn }: { conn: string }) {
 function TopicPanel({ conn, name, onClose, onChanged }: { conn: string; name: string; onClose(): void; onChanged(gone?: boolean): void }) {
   const [info, setInfo] = useState<KafkaTopicInfo>();
   const [err, setErr] = useState<string>();
-  const [tab, setTab] = useState<"partitions" | "configs">("partitions");
-  const [onlySet, setOnlySet] = useState(true);
+  const [tab, setTab] = useState<"partitions" | "configs" | "consumers" | "note" | "acls">("partitions");
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const c = new AbortController();
@@ -355,21 +451,8 @@ function TopicPanel({ conn, name, onClose, onChanged }: { conn: string; name: st
     return () => c.abort();
   }, [conn, name, tick]);
   const act = (a: "partitions" | "purge" | "delete") => (x: React.MouseEvent) => void topicAction(conn, name, a, x.clientX, x.clientY).then((ok) => { if (ok) onChanged(a === "delete"); });
-  const editConfig = async (c: KafkaTopicConfig, x: number, y: number) => {
-    const v = await askText(x, y, `${c.name} on ${name}`, c.value, c.sensitive ? "" : c.value);
-    if (v === undefined || v === c.value) return;
-    try { await api.kafkaSetTopicConfig(conn, name, c.name, v); done(`Set ${c.name}`); setTick((n) => n + 1); } catch (e) { fail(e); }
-  };
-  const resetConfig = async (c: KafkaTopicConfig) => {
-    try { await api.kafkaSetTopicConfig(conn, name, c.name, null); done(`${c.name} is back to the default`); setTick((n) => n + 1); } catch (e) { fail(e); }
-  };
-  const configMenu = (c: KafkaTopicConfig, x: number, y: number) => openMenu(x, y, [
-    { label: "Edit…", icon: "edit", run: () => void editConfig(c, x, y) },
-    { label: "Copy value", icon: "copy", disabled: c.sensitive, run: () => void copyText(c.value, c.name) },
-    ...(c.set ? ["-" as const, { label: "Back to the default", icon: "refresh", run: () => void resetConfig(c) }] : []),
-  ]);
   const under = (info?.partitions ?? []).filter((p) => p.isr.length < p.replicas.length).length;
-  const cfgs = (info?.configs ?? []).filter((c) => !onlySet || c.set);
+  const bySize = Object.entries(info?.sizeByBroker ?? {}).map(([b, n]) => `broker ${b}: ${fmtBytes(n)}`).join(" · ");
   return (
     <div className="bk-panel">
       <div className="bk-ph">
@@ -382,6 +465,7 @@ function TopicPanel({ conn, name, onClose, onChanged }: { conn: string; name: st
         <dl className="kv bk-kv">
           <dt>Messages</dt><dd>{fmtN(info.topic.messages)}</dd>
           <dt>Partitions</dt><dd>{info.topic.partitions} · replication factor {info.topic.replicas}</dd>
+          {info.topic.size !== undefined && info.topic.size >= 0 && <><dt>Size</dt><dd>{fmtBytes(info.topic.size)}{bySize && <span className="faint"> · {bySize}</span>}</dd></>}
           {under > 0 && <><dt>Under-replicated</dt><dd className="bk-warn">{under} partition{under === 1 ? "" : "s"} with fewer in-sync replicas than replicas</dd></>}
         </dl>
       )}
@@ -392,9 +476,13 @@ function TopicPanel({ conn, name, onClose, onChanged }: { conn: string; name: st
         <button className="btn sm" onClick={act("purge")}><Icon name="eraser" size={12} />Empty</button>
         <button className="btn sm danger" onClick={act("delete")}><Icon name="trash" size={12} />Delete</button>
       </div>
+      {info && <TopicAdmin conn={conn} info={info} onChanged={() => onChanged()} />}
       <div className="dbx-ctabs">
         <button type="button" className={"dbx-ctab" + (tab === "partitions" ? " on" : "")} onClick={() => setTab("partitions")}>Partitions</button>
         <button type="button" className={"dbx-ctab" + (tab === "configs" ? " on" : "")} onClick={() => setTab("configs")}>Configs</button>
+        <button type="button" className={"dbx-ctab" + (tab === "consumers" ? " on" : "")} onClick={() => setTab("consumers")}>Consumers</button>
+        <button type="button" className={"dbx-ctab" + (tab === "note" ? " on" : "")} onClick={() => setTab("note")}>Note</button>
+        <button type="button" className={"dbx-ctab" + (tab === "acls" ? " on" : "")} onClick={() => setTab("acls")}>ACLs</button>
       </div>
       {err && <div className="bk-note"><ErrLine err={err} /></div>}
       {!info && !err && <div className="dbx-empty"><span className="spinner" /></div>}
@@ -416,27 +504,13 @@ function TopicPanel({ conn, name, onClose, onChanged }: { conn: string; name: st
               ))}
             </tbody>
           </table>
+          <Metrics conn={conn} topic={name} />
         </div>
       )}
-      {info && tab === "configs" && (
-        <div className="bk-pbody">
-          <label className="dbx-check bk-opt"><input type="checkbox" checked={onlySet} onChange={(x) => setOnlySet(x.target.checked)} /><span>Only the ones set on this topic</span></label>
-          {cfgs.length ? (
-            <table className="bk-tbl">
-              <thead><tr><th>Config</th><th>Value</th></tr></thead>
-              <tbody>
-                {cfgs.map((c) => (
-                  <tr key={c.name} className={c.set ? "set" : ""} title={c.set ? "Set on this topic — right-click to go back to the default" : "The broker's default — click to set it on this topic"}
-                    onClick={(x) => void editConfig(c, x.clientX, x.clientY)} onContextMenu={(x) => { x.preventDefault(); configMenu(c, x.clientX, x.clientY); }}>
-                    <td className="mono ellipsis">{c.name}</td>
-                    <td className="mono ellipsis">{c.sensitive ? "••••••" : c.value}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : <div className="dbx-empty">Nothing is set on this topic — it takes the broker's defaults.</div>}
-        </div>
-      )}
+      {tab === "consumers" && <TopicConsumers conn={conn} topic={name} />}
+      {info && tab === "configs" && <TopicConfigs conn={conn} topic={name} configs={info.configs} onSaved={() => setTick((n) => n + 1)} />}
+      {tab === "note" && <TopicNote conn={conn} topic={name} />}
+      {tab === "acls" && <TopicACLs conn={conn} topic={name} />}
     </div>
   );
 }
@@ -483,27 +557,5 @@ function CreateTopic({ conn, onClose, onDone }: { conn: string; onClose(): void;
       <div className="hint">Other configs can be set on the topic's Configs tab once it's made.</div>
       <ErrLine err={err} />
     </Dialog>
-  );
-}
-
-function Cluster({ nodes }: { nodes: BrokerNode[] }) {
-  return (
-    <div className="rds-page bk-scroll">
-      <table className="bk-tbl">
-        <thead><tr><th>ID</th><th>Host</th><th className="n">Port</th><th>Rack</th><th /></tr></thead>
-        <tbody>
-          {nodes.map((n) => (
-            <tr key={n.id}>
-              <td className="mono">{n.id}</td>
-              <td className="mono">{n.host}</td>
-              <td className="n">{n.port}</td>
-              <td>{n.rack ?? ""}</td>
-              <td>{n.controller && <span className="chip sm brand">controller</span>}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="hint bk-note">These are the addresses Kafka hands out (advertised.listeners): this Mac has to reach each of them, not only the bootstrap servers.</div>
-    </div>
   );
 }

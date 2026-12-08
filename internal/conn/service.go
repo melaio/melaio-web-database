@@ -18,6 +18,7 @@ import (
 	"github.com/melaio/melaio-web-db/internal/s3c"
 	"github.com/melaio/melaio-web-db/internal/secret"
 	"github.com/melaio/melaio-web-db/internal/store"
+	"github.com/melaio/melaio-web-db/pkgs/brokerc"
 )
 
 // Service owns the connection rows, the sealed secrets and the SSH tunnels.
@@ -40,7 +41,8 @@ func NewService(st *store.Store, box *secret.Box, sqliteRoot string) *Service {
 var ErrNoKey = errors.New("MASTER_KEY is not set: database credentials can't be stored or read")
 
 // Save creates (id == "") or replaces a connection. An empty profile or SSH
-// secret keeps the stored one (AC2).
+// secret keeps the stored one (AC2), and so does a Kafka service secret the
+// params leave out (US-P111.1.1).
 func (s *Service) Save(ctx context.Context, id string, in Input) (Connection, error) {
 	c, err := Validate(in, s.root)
 	if err != nil {
@@ -72,6 +74,9 @@ func (s *Service) Save(ctx context.Context, id string, in Input) (Connection, er
 				p.Secret = o.Secret
 			}
 		}
+	}
+	if old != nil && c.Driver == BrokerKafka {
+		c.Params = brokerc.KeepSecrets(c.Params, old.Params) // the form sends back the params the list showed
 	}
 	if c.SSH != nil {
 		if c.SSH.Secret == "" && old != nil && old.SSH != nil {
@@ -112,6 +117,23 @@ func (s *Service) Save(ctx context.Context, id string, in Input) (Connection, er
 		return Connection{}, err
 	}
 	return s.Get(ctx, c.ID)
+}
+
+// SetParams replaces a connection's parameters only, everything else as
+// saved (US-P111.2.2: a Kafka connection's masking rules and .proto files).
+func (s *Service) SetParams(ctx context.Context, id, params string) (Connection, error) {
+	c, err := s.Get(ctx, id)
+	if err != nil {
+		return Connection{}, err
+	}
+	in := Input{Name: c.Name, Driver: c.Driver, Host: c.Host, Port: c.Port, Database: c.Database, Params: params}
+	for _, p := range c.Profiles {
+		in.Profiles = append(in.Profiles, ProfileInput{ID: p.ID, Name: p.Name, User: p.User, Secret: p.Secret, ReadOnly: p.ReadOnly})
+	}
+	if c.SSH != nil {
+		in.SSH = &SSHInput{Host: c.SSH.Host, Port: c.SSH.Port, User: c.SSH.User, Auth: c.SSH.Auth, Secret: c.SSH.Secret, KnownHosts: c.SSH.KnownHosts}
+	}
+	return s.Save(ctx, id, in)
 }
 
 // profileFor finds the profile an update keeps the secret of: by id, then by

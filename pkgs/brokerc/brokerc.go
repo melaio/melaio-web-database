@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -25,8 +26,10 @@ const (
 // Spec describes a connection. Host: one host, or several (host or
 // host:port) joined by commas — Kafka's seed brokers. Params: name=value
 // joined by & — tls=true, insecure=true (the certificate isn't checked),
-// servername=… (the name it's for); Kafka: sasl=plain|scram-sha-256|scram-sha-512
-// (plain when there's a user and no sasl).
+// servername=… (the name it's for); Kafka: sasl=plain|scram-sha-256|scram-sha-512|
+// oauthbearer|aws_msk_iam (plain when there's a user and no sasl), aws.session=…
+// (AWS_MSK_IAM's session token), and the services that go with the cluster
+// (services.go).
 type Spec struct {
 	Driver   string
 	Host     string
@@ -113,6 +116,11 @@ type Info struct {
 	// RabbitMQ: the management API's address ("": it doesn't answer — ManagementError says why).
 	Management      string `json:"management,omitempty"`
 	ManagementError string `json:"managementError,omitempty"`
+
+	// Test connection of a Kafka connection that names services (TestKafka):
+	// why the brokers didn't answer, and how each service did.
+	BrokerError string         `json:"brokerError,omitempty"`
+	Services    []ServiceCheck `json:"services,omitempty"`
 }
 
 // Node is a server of the cluster.
@@ -153,6 +161,17 @@ type Message struct {
 	Exchange    string            `json:"exchange,omitempty"`
 	Redelivered bool              `json:"redelivered,omitempty"`
 	Props       map[string]string `json:"props,omitempty"`
+
+	// Kafka (US-P111.2.2): what the key and value were read as, the registry
+	// schema they were written with, why one couldn't be read as asked (it is
+	// then in hex), and whether a masking rule hid part of them.
+	KeyFormat   string     `json:"keyFormat,omitempty"`
+	KeySchema   *SchemaUse `json:"keySchema,omitempty"`
+	KeyError    string     `json:"keyError,omitempty"`
+	ValueFormat string     `json:"valueFormat,omitempty"`
+	ValueSchema *SchemaUse `json:"valueSchema,omitempty"`
+	ValueError  string     `json:"valueError,omitempty"`
+	Masked      bool       `json:"masked,omitempty"`
 }
 
 // maxValue is the most of a message's value that comes to the UI.
@@ -235,6 +254,11 @@ type Tail struct {
 	err  string
 	done bool
 	stop func()
+
+	// A filtered scan (kafka_scan.go) is kept as a Tail too, so the UI polls
+	// both the same way: its counts, and when it began.
+	scan  *ScanStats
+	began time.Time
 }
 
 func (t *Tail) add(m Message) {

@@ -80,6 +80,29 @@ function leadOf(seg: string, mongo: boolean): number {
   }
 }
 
+/** Past the end of the string, comment or $tag$ body that starts at i (its closing quote / newline included); i when none starts there. */
+function skipFrom(doc: string, i: number, mongo: boolean): number {
+  const c = doc[i];
+  if (c === "'" || c === '"' || c === "`") {
+    let j = i + 1;
+    while (j < doc.length && doc[j] !== c) j += doc[j] === "\\" ? 2 : 1;
+    return j + 1;
+  }
+  if ((!mongo && c === "-" && doc[i + 1] === "-") || (mongo && c === "/" && doc[i + 1] === "/")) {
+    const j = doc.indexOf("\n", i);
+    return j < 0 ? doc.length : j + 1;
+  }
+  if (c === "/" && doc[i + 1] === "*") {
+    const j = doc.indexOf("*/", i + 2);
+    return j < 0 ? doc.length : j + 2;
+  }
+  if (!mongo && c === "$") {
+    const tag = /^\$\w*\$/.exec(doc.slice(i, i + 64))?.[0];
+    if (tag) { const j = doc.indexOf(tag, i + tag.length); return j < 0 ? doc.length : j + tag.length; }
+  }
+  return i;
+}
+
 /** The statements of a query tab, by offset: SQL split at ; outside quotes, comments and $$ bodies;
  *  mongosh also before a line that starts a command (db. / show / use) outside brackets. */
 export function statements(doc: string, mongo: boolean): { from: number; to: number }[] {
@@ -90,19 +113,16 @@ export function statements(doc: string, mongo: boolean): { from: number; to: num
     if (body) out.push({ from: start + lead, to: start + lead + body.length });
     start = end;
   };
-  for (let i = 0; i < doc.length; i++) {
+  let i = 0;
+  while (i < doc.length) {
+    const next = skipFrom(doc, i, mongo);
+    if (next > i) { i = next; continue; }
     const c = doc[i];
-    if (c === "'" || c === '"' || c === "`") { for (i++; i < doc.length && doc[i] !== c; i++) if (doc[i] === "\\") i++; continue; }
-    if ((!mongo && c === "-" && doc[i + 1] === "-") || (mongo && c === "/" && doc[i + 1] === "/")) { while (i < doc.length && doc[i] !== "\n") i++; continue; }
-    if (c === "/" && doc[i + 1] === "*") { const j = doc.indexOf("*/", i + 2); i = j < 0 ? doc.length : j + 1; continue; }
-    if (!mongo && c === "$") {
-      const tag = /^\$\w*\$/.exec(doc.slice(i, i + 64))?.[0];
-      if (tag) { const j = doc.indexOf(tag, i + tag.length); i = j < 0 ? doc.length : j + tag.length - 1; continue; }
-    }
     if (mongo && "{[(".includes(c)) depth++;
     else if (mongo && "}])".includes(c)) depth = Math.max(0, depth - 1);
-    if (c === ";" && depth === 0) { push(i); start = i + 1; continue; }
-    if (mongo && c === "\n" && depth === 0 && /^\s*(db\.|show\b|use\b)/.test(doc.slice(i + 1, i + 48))) push(i + 1);
+    if (c === ";" && depth === 0) { push(i); start = i + 1; }
+    else if (mongo && c === "\n" && depth === 0 && /^\s*(db\.|show\b|use\b)/.test(doc.slice(i + 1, i + 48))) push(i + 1);
+    i++;
   }
   push(doc.length);
   return out;
@@ -166,8 +186,29 @@ type ColumnsOf = (table: string, budget: number) => Promise<Col[] | undefined>;
 
 /** Words after a table name that aren't its alias. */
 const ALIAS_STOP = new Set(["WHERE", "ON", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "FULL", "CROSS", "NATURAL", "GROUP", "ORDER", "LIMIT", "OFFSET", "SET", "VALUES", "USING", "HAVING", "UNION", "RETURNING", "WINDOW", "SELECT", "AS", "FOR", "LATERAL", "DEFAULT"]);
-const TABLE_REF = /\b(?:FROM|JOIN|UPDATE|INTO)\s+((?:[`"]?[\w$]+[`"]?\s*\.\s*)?[`"]?[\w$]+[`"]?)(?:\s+(?:AS\s+)?([A-Za-z_][\w$]*))?/gi;
+const TABLE_REF = /\b(?:FROM|JOIN|UPDATE|INTO)\s+([`"]?[\w$]+[`"]?(?:\s*\.\s*[`"]?[\w$]+[`"]?)?)(?:\s+(?:AS\s+)?([A-Za-z_][\w$]*))?/gi;
 const unquote = (s: string) => s.replace(/[`"\s]/g, "");
+const WORD = /[\w$]/;
+
+/** "qualifier.partial" right before the caret (the qualifier a name, "quoted" or `quoted`), read backwards on its line — no regex backtracking. */
+function qualifiedBefore(cx: CompletionContext): { from: number; text: string } | null {
+  const line = cx.state.doc.lineAt(cx.pos), text = line.text.slice(0, cx.pos - line.from);
+  let i = text.length;
+  while (i > 0 && WORD.test(text[i - 1])) i--;
+  if (text[i - 1] !== ".") return null;
+  let j = i - 1;
+  const q = text[j - 1];
+  if (q === '"' || q === "`") {
+    const k = j >= 2 ? text.lastIndexOf(q, j - 2) : -1;
+    if (k < 0 || k === j - 2) return null;
+    j = k;
+  } else {
+    const end = j;
+    while (j > 0 && WORD.test(text[j - 1])) j--;
+    if (j === end) return null;
+  }
+  return { from: line.from + j, text: text.slice(j) };
+}
 
 /** The tables a statement names, by what can stand before a dot: the table, schema.table, its alias (lower case) → the table as written. */
 function refsOf(stmt: string): Map<string, string> {
@@ -188,7 +229,7 @@ const columnSource = (cols: () => ColumnsOf | undefined) => async (cx: Completio
   const doc = cx.state.doc.toString();
   const s = statementAt(doc, cx.pos, false);
   const refs = refsOf(s ? doc.slice(s.from, Math.max(s.to, cx.pos)) : doc);
-  const dot = cx.matchBefore(/(?:[\w$]+|"[^"]+"|`[^`]+`)\.[\w$]*$/);
+  const dot = qualifiedBefore(cx);
   if (dot) {
     const cut = dot.text.lastIndexOf(".");
     const t = refs.get(unquote(dot.text.slice(0, cut)).toLowerCase());

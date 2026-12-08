@@ -1,0 +1,43 @@
+# US-P111.6.1's required test: a Kafka broker (KRaft) whose authorizer is on
+# (StandardAuthorizer), SASL PLAIN for the admin and SCRAM for the users the
+# test makes.
+#
+#   docker compose -f scripts/kafka-stack-security.yml up -d --wait
+#   KAFKA_SECURITY=1 go test ./pkgs/brokerc -run TestKafkaSecurityStack -v
+#   docker compose -f scripts/kafka-stack-security.yml down -v
+#
+# From the host: localhost:19392, SASL_PLAINTEXT — admin / admin-secret over
+# PLAIN (a super user); SCRAM-SHA-256 and SCRAM-SHA-512 for the others.
+name: melaio-kafka-security
+
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    ports: ["19392:19392"]
+    environment:
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: INTERNAL://:29092,CONTROLLER://:9093,EXTERNAL://:19392
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:19392
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:SASL_PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LISTENER_NAME_EXTERNAL_SASL_ENABLED_MECHANISMS: PLAIN,SCRAM-SHA-256,SCRAM-SHA-512
+      KAFKA_LISTENER_NAME_EXTERNAL_PLAIN_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.plain.PlainLoginModule required user_admin="admin-secret";'
+      # ___ is a dash: listener.name.external.scram-sha-256.sasl.jaas.config
+      KAFKA_LISTENER_NAME_EXTERNAL_SCRAM___SHA___256_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.scram.ScramLoginModule required;'
+      KAFKA_LISTENER_NAME_EXTERNAL_SCRAM___SHA___512_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.scram.ScramLoginModule required;'
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      # ANONYMOUS: the PLAINTEXT controller and inter-broker listeners.
+      KAFKA_SUPER_USERS: User:admin;User:ANONYMOUS
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:29092 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 15s
+      retries: 30

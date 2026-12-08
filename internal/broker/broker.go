@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -34,6 +35,42 @@ type (
 	PublishReq     = brokerc.PublishReq
 	ReadReq        = brokerc.ReadReq
 	ReadRes        = brokerc.ReadRes
+
+	EditOffsetsReq   = brokerc.EditOffsetsReq
+	OffsetPlan       = brokerc.OffsetPlan
+	DeleteOffsetsReq = brokerc.DeleteOffsetsReq
+	TopicGroup       = brokerc.TopicGroup
+
+	ClusterInfo   = brokerc.ClusterInfo
+	KafkaBroker   = brokerc.KafkaBroker
+	ReassignReq   = brokerc.ReassignReq
+	PartitionMove = brokerc.PartitionMove
+	Reassignment  = brokerc.Reassignment
+	Election      = brokerc.Election
+	MetricsReq    = brokerc.MetricsReq
+	MetricsRes    = brokerc.MetricsRes
+
+	ACL         = brokerc.ACL
+	ACLFilter   = brokerc.ACLFilter
+	ACLList     = brokerc.ACLList
+	ScramUser   = brokerc.ScramUser
+	ScramReq    = brokerc.ScramReq
+	Quota       = brokerc.Quota
+	QuotaEntity = brokerc.QuotaEntity
+	QuotaReq    = brokerc.QuotaReq
+
+	SchemaList        = brokerc.SchemaList
+	SchemaSubjectInfo = brokerc.SchemaSubjectInfo
+	SchemaVersion     = brokerc.SchemaVersion
+	SchemaCreateReq   = brokerc.SchemaCreateReq
+	SchemaDeleteReq   = brokerc.SchemaDeleteReq
+	SerdeConfig       = brokerc.SerdeConfig
+
+	ScanReq          = brokerc.ScanReq
+	ScanStats        = brokerc.ScanStats
+	ExportReq        = brokerc.ExportReq
+	ExportRes        = brokerc.ExportRes
+	DeleteRecordsReq = brokerc.DeleteRecordsReq
 
 	NATSAccount    = brokerc.NATSAccount
 	NATSStream     = brokerc.NATSStream
@@ -62,15 +99,17 @@ type (
 // topics; Partition >= 0: only that partition of the one topic). NATS tails
 // subjects, RabbitMQ an exchange then its binding keys.
 type TailReq struct {
-	Topics    []string `json:"topics"`
-	Partition int32    `json:"partition"`
+	Topics    []string      `json:"topics"`
+	Partition int32         `json:"partition"`
+	Serde     brokerc.Serde `json:"serde,omitempty"` // Kafka: how keys and values are read (US-P111.2.2)
 }
 
 // TailState is what a tail heard since the last look.
 type TailState struct {
-	Messages []Message `json:"messages"`
-	Error    string    `json:"error,omitempty"`  // the last problem it had (or why it stopped)
-	Closed   bool      `json:"closed,omitempty"` // it stopped listening
+	Messages []Message  `json:"messages"`
+	Error    string     `json:"error,omitempty"`  // the last problem it had (or why it stopped)
+	Closed   bool       `json:"closed,omitempty"` // it stopped listening
+	Scan     *ScanStats `json:"scan,omitempty"`   // a filtered scan's counts (US-P111.3.1)
 }
 
 // Service keeps the open broker connections.
@@ -111,6 +150,18 @@ func (b *client) listening() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return len(b.tails)
+}
+
+// keep holds a tail (or a filtered scan) for the UI to poll; its id.
+func (b *client) keep(t *brokerc.Tail) string {
+	tid := fmt.Sprintf("tail%d", time.Now().UnixNano())
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.tails == nil {
+		b.tails = map[string]*brokerc.Tail{}
+	}
+	b.tails[tid] = t
+	return tid
 }
 
 func (b *client) close() {
@@ -211,7 +262,7 @@ func profileOf(c conn.Connection, id string) (conn.Profile, error) {
 
 // Dial connects as a connection and profile say (saved, or being edited).
 func Dial(ctx context.Context, c conn.Connection, p conn.Profile) (*client, error) {
-	spec := brokerc.Spec{Driver: c.Driver, Host: c.Host, Port: c.Port, User: p.User, Password: p.Secret, Params: c.Params, Vhost: c.Database}
+	spec := specOf(c, p)
 	switch c.Driver {
 	case conn.BrokerKafka:
 		k, err := brokerc.OpenKafka(ctx, spec)
@@ -250,8 +301,17 @@ func Dial(ctx context.Context, c conn.Connection, p conn.Profile) (*client, erro
 	return nil, fmt.Errorf("unknown broker type %q", c.Driver)
 }
 
+// specOf is how brokerc reaches a connection as a profile.
+func specOf(c conn.Connection, p conn.Profile) brokerc.Spec {
+	return brokerc.Spec{Driver: c.Driver, Host: c.Host, Port: c.Port, User: p.User, Password: p.Secret, Params: c.Params, Vhost: c.Database}
+}
+
 // Test connects and closes a connection being edited: its info, or why not.
+// Kafka: the brokers and each service beside them, apart (US-P111.1.1 AC4).
 func (s *Service) Test(ctx context.Context, c conn.Connection, p conn.Profile) (Info, error) {
+	if c.Driver == conn.BrokerKafka {
+		return brokerc.TestKafka(ctx, specOf(c, p))
+	}
 	b, err := Dial(ctx, c, p)
 	if err != nil {
 		return Info{}, err
@@ -435,6 +495,208 @@ func (s *Service) KafkaResetOffsets(ctx context.Context, id, profileID string, r
 	return k.ResetOffsets(ctx, req)
 }
 
+// KafkaEditOffsets moves an empty group's offset partition by partition
+// (US-P111.4.1); Preview only answers where they'd go.
+func (s *Service) KafkaEditOffsets(ctx context.Context, id, profileID string, req EditOffsetsReq) ([]OffsetPlan, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return nil, err
+	}
+	return k.EditOffsets(ctx, req)
+}
+
+// KafkaDeleteOffsets deletes a group's committed offsets on a topic or one of its partitions.
+func (s *Service) KafkaDeleteOffsets(ctx context.Context, id, profileID string, req DeleteOffsetsReq) error {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return k.DeleteOffsets(ctx, req)
+}
+
+// KafkaTopicGroups is the groups with offsets on a topic: its Consumers tab.
+func (s *Service) KafkaTopicGroups(ctx context.Context, id, profileID, topic string) ([]TopicGroup, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return nil, err
+	}
+	return k.TopicGroups(ctx, topic)
+}
+
+// ---------------------------------------------------------------- cluster and topic admin (US-P111.5.1)
+
+func (s *Service) KafkaCluster(ctx context.Context, id, profileID string) (ClusterInfo, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return ClusterInfo{}, err
+	}
+	return k.Cluster(ctx)
+}
+
+func (s *Service) KafkaBroker(ctx context.Context, id, profileID string, broker int32) (KafkaBroker, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return KafkaBroker{}, err
+	}
+	return k.Broker(ctx, broker)
+}
+
+func (s *Service) KafkaSetBrokerConfig(ctx context.Context, id, profileID string, broker int32, key string, value *string) error {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return k.SetBrokerConfig(ctx, broker, key, value)
+}
+
+func (s *Service) KafkaSetTopicConfigs(ctx context.Context, id, profileID, topic string, set map[string]*string) error {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return k.SetTopicConfigs(ctx, topic, set)
+}
+
+func (s *Service) KafkaReassign(ctx context.Context, id, profileID string, req ReassignReq) ([]PartitionMove, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return nil, err
+	}
+	return k.Reassign(ctx, req)
+}
+
+func (s *Service) KafkaReassignments(ctx context.Context, id, profileID, topic string) ([]Reassignment, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return nil, err
+	}
+	return k.Reassignments(ctx, topic)
+}
+
+func (s *Service) KafkaCancelReassign(ctx context.Context, id, profileID, topic string, partitions []int32) error {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return k.CancelReassign(ctx, topic, partitions)
+}
+
+func (s *Service) KafkaElectLeaders(ctx context.Context, id, profileID, topic string) ([]Election, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return nil, err
+	}
+	return k.ElectLeaders(ctx, topic)
+}
+
+func (s *Service) KafkaCloneTopic(ctx context.Context, id, profileID, from, to string) error {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return k.CloneTopic(ctx, from, to)
+}
+
+func (s *Service) KafkaRecreateTopic(ctx context.Context, id, profileID, name string) error {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return k.RecreateTopic(ctx, name)
+}
+
+// Security (US-P111.6.1): ACLs, SCRAM users and client quotas.
+
+func (s *Service) KafkaACLs(ctx context.Context, id, profileID string, f ACLFilter) (ACLList, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return ACLList{}, err
+	}
+	return k.ACLs(ctx, f)
+}
+
+func (s *Service) KafkaTopicACLs(ctx context.Context, id, profileID, topic string) (ACLList, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return ACLList{}, err
+	}
+	return k.TopicACLs(ctx, topic)
+}
+
+func (s *Service) KafkaCreateACL(ctx context.Context, id, profileID string, a ACL) error {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return k.CreateACL(ctx, a)
+}
+
+func (s *Service) KafkaDeleteACL(ctx context.Context, id, profileID string, a ACL) error {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return k.DeleteACL(ctx, a)
+}
+
+func (s *Service) KafkaScramUsers(ctx context.Context, id, profileID string) ([]ScramUser, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return nil, err
+	}
+	return k.ScramUsers(ctx)
+}
+
+func (s *Service) KafkaScramSave(ctx context.Context, id, profileID string, r ScramReq) error {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return k.SaveScramUser(ctx, r)
+}
+
+func (s *Service) KafkaScramDelete(ctx context.Context, id, profileID, user, mechanism string) error {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return k.DeleteScramUser(ctx, user, mechanism)
+}
+
+func (s *Service) KafkaQuotas(ctx context.Context, id, profileID string) ([]Quota, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return nil, err
+	}
+	return k.Quotas(ctx)
+}
+
+func (s *Service) KafkaSetQuota(ctx context.Context, id, profileID string, r QuotaReq) error {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return k.SetQuota(ctx, r)
+}
+
+func (s *Service) KafkaDeleteQuota(ctx context.Context, id, profileID string, entity []QuotaEntity) error {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return k.DeleteQuota(ctx, entity)
+}
+
+// KafkaMetrics is the throughput charts from the connection's Prometheus; the
+// brokers stay unopened.
+func (s *Service) KafkaMetrics(ctx context.Context, id, profileID string, req MetricsReq) (MetricsRes, error) {
+	sp, err := s.kafkaSpec(ctx, id, profileID)
+	if err != nil {
+		return MetricsRes{}, err
+	}
+	return brokerc.KafkaMetrics(ctx, sp, req)
+}
+
 func (s *Service) KafkaPublish(ctx context.Context, id, profileID string, req PublishReq) (Message, error) {
 	k, err := s.kafkaOf(ctx, id, profileID)
 	if err != nil {
@@ -451,6 +713,172 @@ func (s *Service) KafkaRead(ctx context.Context, id, profileID string, req ReadR
 	return k.Read(ctx, req)
 }
 
+// ---------------------------------------------------------------- scans, export, delete records (US-P111.3.1)
+
+// KafkaScan starts a filtered scan; the UI polls it like a tail
+// (TailMessages, with its counts) and stops it with Untail. A filter that
+// doesn't parse is the error, before anything is read.
+func (s *Service) KafkaScan(ctx context.Context, id, profileID string, req ScanReq) (string, error) {
+	b, err := s.clientOf(ctx, id, profileID)
+	if err != nil {
+		return "", err
+	}
+	if b.kafka == nil {
+		return "", errors.New("this connection isn't a Kafka connection")
+	}
+	t, err := b.kafka.Scan(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	return b.keep(t), nil
+}
+
+// KafkaExport writes messages to w as JSON or CSV, masked like every read.
+func (s *Service) KafkaExport(ctx context.Context, id, profileID string, req ExportReq, w io.Writer) (ExportRes, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return ExportRes{}, err
+	}
+	return k.Export(ctx, req, w)
+}
+
+// KafkaDeleteRecords deletes a partition's messages before an offset (or a
+// time) and answers its start offset now.
+func (s *Service) KafkaDeleteRecords(ctx context.Context, id, profileID string, req DeleteRecordsReq) (int64, error) {
+	k, err := s.kafkaOf(ctx, id, profileID)
+	if err != nil {
+		return 0, err
+	}
+	return k.DeleteRecords(ctx, req)
+}
+
+// ---------------------------------------------------------------- Schema Registry
+
+// kafkaSpec is a saved Kafka connection as a profile, its brokers unopened:
+// the registry answers on its own (US-P111.2.1).
+func (s *Service) kafkaSpec(ctx context.Context, id, profileID string) (brokerc.Spec, error) {
+	c, err := s.conns.Get(ctx, id)
+	if err != nil {
+		return brokerc.Spec{}, err
+	}
+	if c.Driver != conn.BrokerKafka {
+		return brokerc.Spec{}, errors.New("this connection isn't a Kafka connection")
+	}
+	p, err := profileOf(c, profileID)
+	if err != nil {
+		return brokerc.Spec{}, err
+	}
+	return specOf(c, p), nil
+}
+
+func (s *Service) KafkaSchemas(ctx context.Context, id, profileID string) (SchemaList, error) {
+	spec, err := s.kafkaSpec(ctx, id, profileID)
+	if err != nil {
+		return SchemaList{}, err
+	}
+	return brokerc.Schemas(ctx, spec)
+}
+
+func (s *Service) KafkaSchemaSubject(ctx context.Context, id, profileID, subject string) (SchemaSubjectInfo, error) {
+	spec, err := s.kafkaSpec(ctx, id, profileID)
+	if err != nil {
+		return SchemaSubjectInfo{}, err
+	}
+	return brokerc.SchemaSubjectOf(ctx, spec, subject)
+}
+
+func (s *Service) KafkaSchemaCreate(ctx context.Context, id, profileID string, req SchemaCreateReq) (SchemaVersion, error) {
+	spec, err := s.kafkaSpec(ctx, id, profileID)
+	if err != nil {
+		return SchemaVersion{}, err
+	}
+	return brokerc.CreateSchema(ctx, spec, req)
+}
+
+func (s *Service) KafkaSchemaDelete(ctx context.Context, id, profileID string, req SchemaDeleteReq) error {
+	spec, err := s.kafkaSpec(ctx, id, profileID)
+	if err != nil {
+		return err
+	}
+	return brokerc.DeleteSchema(ctx, spec, req)
+}
+
+func (s *Service) KafkaSchemaSetCompat(ctx context.Context, id, profileID, subject, level string) (string, error) {
+	spec, err := s.kafkaSpec(ctx, id, profileID)
+	if err != nil {
+		return "", err
+	}
+	return brokerc.SetSchemaCompat(ctx, spec, subject, level)
+}
+
+// ---------------------------------------------------------------- Kafka Connect, ksqlDB, Redpanda Admin (US-P111.7.1)
+
+// KafkaSpec is a saved Kafka connection as brokerc reaches its services, its
+// brokers unopened.
+func (s *Service) KafkaSpec(ctx context.Context, id, profileID string) (brokerc.Spec, error) {
+	return s.kafkaSpec(ctx, id, profileID)
+}
+
+// KafkaKsqlStream starts a ksqlDB SELECT or PRINT (AC3), kept like a live
+// tail of the open connection: polled with TailMessages, stopped with Untail.
+func (s *Service) KafkaKsqlStream(ctx context.Context, id, profileID string, req brokerc.KsqlReq) (brokerc.KsqlStarted, error) {
+	spec, err := s.kafkaSpec(ctx, id, profileID)
+	if err != nil {
+		return brokerc.KsqlStarted{}, err
+	}
+	b, err := s.clientOf(ctx, id, profileID)
+	if err != nil {
+		return brokerc.KsqlStarted{}, err
+	}
+	t, head, err := brokerc.KsqlStream(ctx, spec, req)
+	if err != nil {
+		return brokerc.KsqlStarted{}, err
+	}
+	head.Tail = b.keep(t)
+	return head, nil
+}
+
+// ---------------------------------------------------------------- serde settings (US-P111.2.2)
+
+func (s *Service) kafkaConn(ctx context.Context, id string) (conn.Connection, error) {
+	c, err := s.conns.Get(ctx, id)
+	if err != nil {
+		return conn.Connection{}, err
+	}
+	if c.Driver != conn.BrokerKafka {
+		return conn.Connection{}, errors.New("this connection isn't a Kafka connection")
+	}
+	return c, nil
+}
+
+// KafkaSerdeConfig is the connection's masking rules and .proto files.
+func (s *Service) KafkaSerdeConfig(ctx context.Context, id string) (SerdeConfig, error) {
+	c, err := s.kafkaConn(ctx, id)
+	if err != nil {
+		return SerdeConfig{}, err
+	}
+	return brokerc.SerdeConfigOf(ctx, c.Params)
+}
+
+// KafkaSaveSerdeConfig replaces them. The open client closes, so every read
+// after it, by anyone, goes through the new rules (AC5).
+func (s *Service) KafkaSaveSerdeConfig(ctx context.Context, id string, cfg SerdeConfig) (SerdeConfig, error) {
+	c, err := s.kafkaConn(ctx, id)
+	if err != nil {
+		return SerdeConfig{}, err
+	}
+	params, err := brokerc.WithSerdeConfig(ctx, c.Params, cfg)
+	if err != nil {
+		return SerdeConfig{}, err
+	}
+	saved, err := s.conns.SetParams(ctx, id, params)
+	if err != nil {
+		return SerdeConfig{}, err
+	}
+	s.Close(id)
+	return brokerc.SerdeConfigOf(ctx, saved.Params)
+}
+
 // ---------------------------------------------------------------- tails
 
 // Tail starts a live tail of an open connection; its id is what the UI polls.
@@ -462,7 +890,7 @@ func (s *Service) Tail(ctx context.Context, id, profileID string, req TailReq) (
 	var t *brokerc.Tail
 	switch {
 	case b.kafka != nil:
-		t, err = b.kafka.Tail(ctx, req.Topics, req.Partition)
+		t, err = b.kafka.Tail(ctx, req.Topics, req.Partition, req.Serde)
 	case b.nats != nil:
 		t, err = b.nats.Tail(req.Topics)
 	case b.rmq != nil: // Topics: the exchange, then the binding keys
@@ -473,14 +901,7 @@ func (s *Service) Tail(ctx context.Context, id, profileID string, req TailReq) (
 	if err != nil {
 		return "", err
 	}
-	tid := fmt.Sprintf("tail%d", time.Now().UnixNano())
-	b.mu.Lock()
-	if b.tails == nil {
-		b.tails = map[string]*brokerc.Tail{}
-	}
-	b.tails[tid] = t
-	b.mu.Unlock()
-	return tid, nil
+	return b.keep(t), nil
 }
 
 func (s *Service) tailOf(id, tail string) (*client, *brokerc.Tail) {
@@ -503,7 +924,7 @@ func (s *Service) TailMessages(id, tail string, after int64) TailState {
 	}
 	b.touch()
 	msgs, why, done := t.Since(after)
-	return TailState{Messages: msgs, Error: why, Closed: done}
+	return TailState{Messages: msgs, Error: why, Closed: done, Scan: t.Progress()}
 }
 
 // Untail stops a tail.

@@ -32,10 +32,12 @@ const (
 	DataOps   Function = "dataops"
 	Monitor   Function = "monitor"
 	Terminate Function = "terminate"
+	// Security: a Kafka cluster's ACLs, SCRAM users and quotas (P111).
+	Security Function = "security"
 )
 
 // All lists every function, in the order the story names them.
-var All = []Function{Browse, Query, Write, DDL, Export, Import, Dump, Compare, DataOps, Monitor, Terminate}
+var All = []Function{Browse, Query, Write, DDL, Export, Import, Dump, Compare, DataOps, Monitor, Terminate, Security}
 
 // Valid reports whether f is one of All.
 func Valid(f Function) bool {
@@ -51,7 +53,7 @@ func Valid(f Function) bool {
 // writable profile can run it.
 func RequiresWrite(f Function) bool {
 	switch f {
-	case Write, DDL, Import, DataOps, Terminate:
+	case Write, DDL, Import, DataOps, Terminate, Security:
 		return true
 	}
 	return false

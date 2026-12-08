@@ -12,4 +12,5 @@ export const FUNCTIONS = [
   "dataops",
   "monitor",
   "terminate",
+  "security",
 ];

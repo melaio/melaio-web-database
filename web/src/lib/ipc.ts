@@ -46,7 +46,9 @@ import type { DBAIReq, DBAIRes, DBAskEvent, DBColRule, DBEditReq, DBExportReq, D
 import type { DBAnalyzeMaskReq, DBAnalyzeMaskRes, DBAnalyzeSeedReq, DBAnalyzeSeedRes, DBAnalyzeSubsetReq, DBAnalyzeSubsetRes, DBAnalyzeTransferReq, DBAnalyzeTransferRes, DBCompareReq, DBCompareRes, DBDumpReq, DBDumpRes, DBExportMaskReq, DBExportMaskRes, DBImportOpts, DBImportPreview, DBImportReq, DBImportRes, DBMaskKeyReq, DBMaskKeyRes, DBMaskPreview, DBOperationRun, DBPreviewMaskReq, DBPreviewSubsetReq, DBRecipe, DBRecipeFile, DBRecipeImportReq, DBRecipeImportRes, DBSeedExportReq, DBSeedPreview, DBStartOperationReq, DBSubsetPreview, DBTransferReq, DBTransferRes } from "./types";
 import type { ESRequest, ESResponse, RedisCmdReq, RedisExecRes, RedisInfo, RedisKeyReq, RedisKeyValue, RedisScanReq, RedisScanRes, RedisSubState, RedisValue, S3Bucket, S3BucketList, S3CopyReq, S3DeleteReq, S3Drop, S3Event, S3ListReq, S3MetaReq, S3ObjectHead, S3ObjectList, S3Preview, S3PresignReq, S3RenameReq, S3TagsReq, S3TransferReq } from "./types";
 import type { NetReport, NetReq, NetRoute } from "./types";
-import type { BrokerInfo, BrokerMessage, BrokerTailReq, BrokerTailState, KafkaCreateTopicReq, KafkaGroup, KafkaGroupInfo, KafkaPublishReq, KafkaReadReq, KafkaReadRes, KafkaResetReq, KafkaTopic, KafkaTopicInfo } from "./types";
+import type { KafkaACL, KafkaACLFilter, KafkaACLList, KafkaScramUser, KafkaScramReq, KafkaQuota, KafkaQuotaEntity, KafkaQuotaReq } from "./types";
+import type { KafkaConnectCluster, KafkaConnectorInfo, KafkaConnectPlugin, KafkaConnectorSaveReq, KafkaConnectValidation, KafkaConnectActionReq, KafkaKsqlReq, KafkaKsqlResult, KafkaKsqlLists, KafkaKsqlStarted, KafkaRedpandaState, KafkaDebugBundle } from "./types";
+import type { BrokerInfo, BrokerMessage, BrokerTailReq, BrokerTailState, KafkaCreateTopicReq, KafkaDeleteRecordsReq, KafkaExportReq, KafkaExportRes, KafkaGroup, KafkaGroupInfo, KafkaPublishReq, KafkaReadReq, KafkaReadRes, KafkaResetReq, KafkaEditOffsetsReq, KafkaOffsetPlan, KafkaDeleteOffsetsReq, KafkaTopicGroup, KafkaScanReq, KafkaClusterInfo, KafkaBrokerDetail, KafkaReassignReq, KafkaPartitionMove, KafkaReassignment, KafkaElection, KafkaMetricsReq, KafkaMetricsRes, KafkaSchemaCreateReq, KafkaSchemaDeleteReq, KafkaSchemaList, KafkaSchemaSubjectInfo, KafkaSchemaVersion, KafkaSerdeConfig, KafkaTopic, KafkaTopicInfo } from "./types";
 import type { RabbitBinding, RabbitConnection, RabbitExchange, RabbitExchangeInfo, RabbitExchangeReq, RabbitGetReq, RabbitOverview, RabbitPublishReq, RabbitQueue, RabbitQueueInfo, RabbitQueueReq } from "./types";
 import type { BrokerReadRes, NATSAccount, NATSBucket, NATSConsumer, NATSEntryRes, NATSKeys, NATSPublishReq, NATSReadReq, NATSReply, NATSStream } from "./types";
 import type { CodeSearchRes, CodeSearchStatus, Experience, ExperienceReport, ExperienceReportReq, ExpStatus, KnowCopy, KnowHealth, KnowInboxEntry, KnowItem, KnowProposal, KnowProposeReq, KnowProposals, PreferencesRes, ProjectKnowledgeReq, ProjectKnowledgeRes, SaveKnowledgeReq, SaveKnowledgeRes, SavePreferenceReq, SavePreferenceRes } from "./types";
@@ -1271,14 +1273,88 @@ export interface Api {
   kafkaDeleteGroup(id: string, name: string): Promise<void>;
   /** Moves an empty group's committed offsets. */
   kafkaResetOffsets(id: string, req: KafkaResetReq): Promise<void>;
+  /** US-P111.4.1: moves an empty group's offset partition by partition (preview: only where they'd go). */
+  kafkaEditOffsets(id: string, req: KafkaEditOffsetsReq): Promise<KafkaOffsetPlan[]>;
+  /** Deletes a group's committed offsets on a topic or one of its partitions. */
+  kafkaDeleteOffsets(id: string, req: KafkaDeleteOffsetsReq): Promise<void>;
+  /** The groups with offsets on a topic (its Consumers tab). Abortable. */
+  kafkaTopicGroups(id: string, topic: string, signal?: AbortSignal): Promise<KafkaTopicGroup[]>;
+  /** US-P111.5.1 — the cluster: version, controller, counts, the partitions that aren't healthy. Abortable. */
+  kafkaCluster(id: string, signal?: AbortSignal): Promise<KafkaClusterInfo>;
+  /** A broker's configs by source, its log dirs and topics by size. Abortable. */
+  kafkaBroker(id: string, broker: number, signal?: AbortSignal): Promise<KafkaBrokerDetail>;
+  /** Sets a dynamic config on a broker; null deletes it. */
+  kafkaSetBrokerConfig(id: string, broker: number, key: string, value: string | null): Promise<void>;
+  /** Several of a topic's configs in one change; null: back to the default. */
+  kafkaSetTopicConfigs(id: string, topic: string, set: Record<string, string | null>): Promise<void>;
+  /** Moves a topic's partitions (or only works out the moves, req.preview). */
+  kafkaReassign(id: string, req: KafkaReassignReq): Promise<KafkaPartitionMove[]>;
+  /** A topic's partitions still moving. Abortable. */
+  kafkaReassignments(id: string, topic: string, signal?: AbortSignal): Promise<KafkaReassignment[]>;
+  /** partitions []: all of the topic's moves. */
+  kafkaCancelReassign(id: string, topic: string, partitions: number[]): Promise<void>;
+  kafkaElectLeaders(id: string, topic: string): Promise<KafkaElection[]>;
+  kafkaCloneTopic(id: string, from: string, to: string): Promise<void>;
+  kafkaRecreateTopic(id: string, name: string): Promise<void>;
+  /** A topic's markdown note ("": none). Abortable. */
+  kafkaTopicNote(id: string, topic: string, signal?: AbortSignal): Promise<string>;
+  /** "" deletes the note. */
+  kafkaSaveTopicNote(id: string, topic: string, note: string): Promise<void>;
+  /** Throughput from the connection's Prometheus. Abortable. */
+  kafkaMetrics(id: string, req: KafkaMetricsReq, signal?: AbortSignal): Promise<KafkaMetricsRes>;
+  // US-P111.6.1: the Security page and a topic's ACLs tab (each needs Security).
+  kafkaACLs(id: string, filter: KafkaACLFilter, signal?: AbortSignal): Promise<KafkaACLList>;
+  kafkaTopicACLs(id: string, topic: string, signal?: AbortSignal): Promise<KafkaACLList>;
+  kafkaCreateACL(id: string, acl: KafkaACL): Promise<void>;
+  kafkaDeleteACL(id: string, acl: KafkaACL): Promise<void>;
+  kafkaScramUsers(id: string, signal?: AbortSignal): Promise<KafkaScramUser[]>;
+  kafkaScramSave(id: string, req: KafkaScramReq): Promise<void>;
+  kafkaScramDelete(id: string, user: string, mechanism: string): Promise<void>;
+  kafkaQuotas(id: string, signal?: AbortSignal): Promise<KafkaQuota[]>;
+  kafkaSetQuota(id: string, req: KafkaQuotaReq): Promise<void>;
+  kafkaDeleteQuota(id: string, entity: KafkaQuotaEntity[]): Promise<void>;
+  /** US-P111.7.1: the connection's Connect clusters with their connectors; one that doesn't answer has its error, the others still list. */
+  kafkaConnectClusters(id: string): Promise<KafkaConnectCluster[]>;
+  kafkaConnector(id: string, cluster: string, name: string): Promise<KafkaConnectorInfo>;
+  kafkaConnectPlugins(id: string, cluster: string): Promise<KafkaConnectPlugin[]>;
+  /** errors by field, from /connector-plugins/{plugin}/config/validate; Save saves only when there is none. */
+  kafkaConnectorValidate(id: string, req: KafkaConnectorSaveReq): Promise<KafkaConnectValidation>;
+  kafkaConnectorSave(id: string, req: KafkaConnectorSaveReq): Promise<KafkaConnectValidation>;
+  kafkaConnectorAction(id: string, req: KafkaConnectActionReq): Promise<void>;
+  kafkaKsqlInfo(id: string): Promise<KafkaKsqlLists>;
+  kafkaKsql(id: string, req: KafkaKsqlReq): Promise<KafkaKsqlResult[]>;
+  /** a SELECT or PRINT: poll its rows with brokerTailMessages, stop it with brokerUntail. */
+  kafkaKsqlStream(id: string, req: KafkaKsqlReq): Promise<KafkaKsqlStarted>;
+  kafkaKsqlTerminate(id: string, query: string): Promise<void>;
+  kafkaRedpanda(id: string): Promise<KafkaRedpandaState>;
+  kafkaTransformDelete(id: string, name: string): Promise<void>;
+  kafkaDebugBundleStart(id: string): Promise<KafkaDebugBundle>;
+  /** where the bundle was saved ("": the save was cancelled); on the web, the file's name. */
+  kafkaDebugBundleDownload(id: string, filename: string): Promise<string>;
   kafkaPublish(id: string, req: KafkaPublishReq): Promise<BrokerMessage>;
   /** Messages already in a topic, oldest first. Abortable. */
   kafkaRead(id: string, req: KafkaReadReq, signal?: AbortSignal): Promise<KafkaReadRes>;
+  /** The connection's Schema Registry subjects (configured false: it names none). Abortable. */
+  kafkaSchemas(id: string, signal?: AbortSignal): Promise<KafkaSchemaList>;
+  kafkaSchemaSubject(id: string, subject: string, signal?: AbortSignal): Promise<KafkaSchemaSubjectInfo>;
+  kafkaSchemaCreate(id: string, req: KafkaSchemaCreateReq): Promise<KafkaSchemaVersion>;
+  kafkaSchemaDelete(id: string, req: KafkaSchemaDeleteReq): Promise<void>;
+  /** subject "": the global level; level "": the subject follows the global one. Resolves the level now set. */
+  kafkaSchemaSetCompat(id: string, subject: string, level: string): Promise<string>;
+  /** US-P111.2.2: the connection's masking rules and .proto files (abortable); saving replaces them (needs DDL). */
+  kafkaSerdeConfig(id: string, signal?: AbortSignal): Promise<KafkaSerdeConfig>;
+  kafkaSaveSerdeConfig(id: string, cfg: KafkaSerdeConfig): Promise<KafkaSerdeConfig>;
   /** Starts a live tail; resolves its id. */
   brokerTail(id: string, req: BrokerTailReq): Promise<string>;
   /** What the tail heard after seq `after`. */
   brokerTailMessages(id: string, tail: string, after: number): Promise<BrokerTailState>;
   brokerUntail(id: string, tail: string): Promise<void>;
+  /** US-P111.3.1: starts a filtered scan on the server (a filter that doesn't parse rejects, with its line and column); poll it with brokerTailMessages (its counts in scan), stop it with brokerUntail. */
+  kafkaScan(id: string, req: KafkaScanReq): Promise<string>;
+  /** Writes messages as JSON or CSV: Melaio One asks where, the web downloads it (needs Export). Abortable. */
+  kafkaExport(id: string, req: KafkaExportReq, signal?: AbortSignal): Promise<KafkaExportRes>;
+  /** Deletes a partition's messages before an offset or a time (needs Write); resolves its start offset now. */
+  kafkaDeleteRecords(id: string, req: KafkaDeleteRecordsReq): Promise<number>;
   // NATS connections (driver "nats"): JetStream's streams, consumers and key-value; publish and request (tails: brokerTail on subjects).
   natsAccount(id: string, signal?: AbortSignal): Promise<NATSAccount>;
   natsStreams(id: string, signal?: AbortSignal): Promise<NATSStream[]>;
@@ -2570,11 +2646,62 @@ const wailsApi: Api = {
   kafkaGroup: (id, n, sig) => callC<KafkaGroupInfo>(sig, "KafkaGroup", id, n).then((r) => ({ ...r, group: { ...r.group, topics: r.group.topics ?? [] }, members: (r.members ?? []).map((m) => ({ ...m, assigned: m.assigned ?? [] })), offsets: r.offsets ?? [] })).catch(dbErr),
   kafkaDeleteGroup: (id, n) => call<void>("KafkaDeleteGroup", id, n).catch(dbErr),
   kafkaResetOffsets: (id, q) => call<void>("KafkaResetOffsets", id, q).catch(dbErr),
+  kafkaEditOffsets: (id, q) => call<KafkaOffsetPlan[] | null>("KafkaEditOffsets", id, q).then((x) => x ?? []).catch(dbErr),
+  kafkaDeleteOffsets: (id, q) => call<void>("KafkaDeleteOffsets", id, q).catch(dbErr),
+  kafkaTopicGroups: (id, t, sig) => callC<KafkaTopicGroup[] | null>(sig, "KafkaTopicGroups", id, t).then((x) => (x ?? []).map((g) => ({ ...g, offsets: g.offsets ?? [] }))).catch(dbErr),
+  kafkaCluster: (id, sig) => callC<KafkaClusterInfo>(sig, "KafkaCluster", id).then((c) => ({ ...c, brokers: c.brokers ?? [], problems: c.problems ?? [] })).catch(dbErr),
+  kafkaBroker: (id, b, sig) => callC<KafkaBrokerDetail>(sig, "KafkaBroker", id, b).then((d) => ({ ...d, configs: d.configs ?? [], dirs: d.dirs ?? [], topics: d.topics ?? [] })).catch(dbErr),
+  kafkaSetBrokerConfig: (id, b, k, v) => call<void>("KafkaSetBrokerConfig", id, b, k, v).catch(dbErr),
+  kafkaSetTopicConfigs: (id, t, set) => call<void>("KafkaSetTopicConfigs", id, t, set).catch(dbErr),
+  kafkaReassign: (id, q) => call<KafkaPartitionMove[] | null>("KafkaReassign", id, q).then((x) => x ?? []).catch(dbErr),
+  kafkaReassignments: (id, t, sig) => callC<KafkaReassignment[] | null>(sig, "KafkaReassignments", id, t).then((x) => x ?? []).catch(dbErr),
+  kafkaCancelReassign: (id, t, ps) => call<void>("KafkaCancelReassign", id, t, ps).catch(dbErr),
+  kafkaElectLeaders: (id, t) => call<KafkaElection[] | null>("KafkaElectLeaders", id, t).then((x) => x ?? []).catch(dbErr),
+  kafkaCloneTopic: (id, from, to) => call<void>("KafkaCloneTopic", id, from, to).catch(dbErr),
+  kafkaRecreateTopic: (id, n) => call<void>("KafkaRecreateTopic", id, n).catch(dbErr),
+  kafkaTopicNote: (id, t, sig) => callC<{ note?: string }>(sig, "KafkaTopicNote", id, t).then((x) => x?.note ?? "").catch(dbErr),
+  kafkaSaveTopicNote: (id, t, n) => call<void>("KafkaSaveTopicNote", id, t, n).catch(dbErr),
+  kafkaMetrics: (id, q, sig) => callC<KafkaMetricsRes>(sig, "KafkaMetrics", id, q).then((r) => ({ ...r, metrics: r.metrics ?? [] })).catch(dbErr),
+  kafkaACLs: (id, f, sig) => callC<KafkaACLList>(sig, "KafkaACLs", id, f).then((l) => ({ ...l, acls: l.acls ?? [] })).catch(dbErr),
+  kafkaTopicACLs: (id, t, sig) => callC<KafkaACLList>(sig, "KafkaTopicACLs", id, t).then((l) => ({ ...l, acls: l.acls ?? [] })).catch(dbErr),
+  kafkaCreateACL: (id, a) => call<void>("KafkaCreateACL", id, a).catch(dbErr),
+  kafkaDeleteACL: (id, a) => call<void>("KafkaDeleteACL", id, a).catch(dbErr),
+  kafkaScramUsers: (id, sig) => callC<KafkaScramUser[] | null>(sig, "KafkaScramUsers", id).then((u) => (u ?? []).map((x) => ({ ...x, mechanisms: x.mechanisms ?? [] }))).catch(dbErr),
+  kafkaScramSave: (id, r) => call<void>("KafkaScramSave", id, r).catch(dbErr),
+  kafkaScramDelete: (id, u, m) => call<void>("KafkaScramDelete", id, u, m).catch(dbErr),
+  kafkaQuotas: (id, sig) => callC<KafkaQuota[] | null>(sig, "KafkaQuotas", id).then((q) => (q ?? []).map((x) => ({ entity: x.entity ?? [], values: x.values ?? {} }))).catch(dbErr),
+  kafkaSetQuota: (id, r) => call<void>("KafkaSetQuota", id, r).catch(dbErr),
+  kafkaDeleteQuota: (id, e) => call<void>("KafkaDeleteQuota", id, e).catch(dbErr),
+  kafkaConnectClusters: (id) => call<KafkaConnectCluster[]>("KafkaConnectClusters", id).then((r) => (r ?? []).map((c) => ({ ...c, connectors: (c.connectors ?? []).map((k) => ({ ...k, tasks: k.tasks ?? [] })) }))).catch(dbErr),
+  kafkaConnector: (id, c, n) => call<KafkaConnectorInfo>("KafkaConnector", id, c, n).then((r) => ({ ...r, tasks: r.tasks ?? [], config: r.config ?? {} })).catch(dbErr),
+  kafkaConnectPlugins: (id, c) => call<KafkaConnectPlugin[]>("KafkaConnectPlugins", id, c).then((r) => r ?? []).catch(dbErr),
+  kafkaConnectorValidate: (id, r) => call<KafkaConnectValidation>("KafkaConnectorValidate", id, r).then((v) => ({ ...v, errors: v.errors ?? {} })).catch(dbErr),
+  kafkaConnectorSave: (id, r) => call<KafkaConnectValidation>("KafkaConnectorSave", id, r).then((v) => ({ ...v, errors: v.errors ?? {} })).catch(dbErr),
+  kafkaConnectorAction: (id, r) => call<void>("KafkaConnectorAction", id, r).catch(dbErr),
+  kafkaKsqlInfo: (id) => call<KafkaKsqlLists>("KafkaKsqlInfo", id).then((r) => ({ ...r, streams: r.streams ?? [], tables: r.tables ?? [], queries: r.queries ?? [] })).catch(dbErr),
+  kafkaKsql: (id, r) => call<KafkaKsqlResult[]>("KafkaKsql", id, r).then((v) => v ?? []).catch(dbErr),
+  kafkaKsqlStream: (id, r) => call<KafkaKsqlStarted>("KafkaKsqlStream", id, r).catch(dbErr),
+  kafkaKsqlTerminate: (id, q) => call<void>("KafkaKsqlTerminate", id, q).catch(dbErr),
+  kafkaRedpanda: (id) => call<KafkaRedpandaState>("KafkaRedpanda", id).then((r) => ({ ...r, transforms: (r.transforms ?? []).map((t) => ({ ...t, outputs: t.outputs ?? [], partitions: t.partitions ?? [] })) })).catch(dbErr),
+  kafkaTransformDelete: (id, n) => call<void>("KafkaTransformDelete", id, n).catch(dbErr),
+  kafkaDebugBundleStart: (id) => call<KafkaDebugBundle>("KafkaDebugBundleStart", id).catch(dbErr),
+  kafkaDebugBundleDownload: (id, f) => call<string>("KafkaDebugBundleDownload", id, f).catch(dbErr),
   kafkaPublish: (id, q) => call<BrokerMessage>("KafkaPublish", id, q).catch(dbErr),
   kafkaRead: (id, q, sig) => callC<KafkaReadRes>(sig, "KafkaRead", id, q).then((r) => ({ ...r, messages: r.messages ?? [] })).catch(dbErr),
+  kafkaSchemas: (id, sig) => callC<KafkaSchemaList>(sig, "KafkaSchemas", id).then((l) => ({ ...l, subjects: l.subjects ?? [] })).catch(dbErr),
+  kafkaSchemaSubject: (id, s, sig) => callC<KafkaSchemaSubjectInfo>(sig, "KafkaSchemaSubject", id, s)
+    .then((i) => ({ ...i, versions: (i.versions ?? []).map((v) => ({ ...v, references: v.references ?? [] })) })).catch(dbErr),
+  kafkaSchemaCreate: (id, q) => call<KafkaSchemaVersion>("KafkaSchemaCreate", id, q).catch(dbErr),
+  kafkaSchemaDelete: (id, q) => call<void>("KafkaSchemaDelete", id, q).catch(dbErr),
+  kafkaSchemaSetCompat: (id, s, l) => call<string>("KafkaSchemaSetCompat", id, s, l).catch(dbErr),
+  kafkaSerdeConfig: (id, sig) => callC<KafkaSerdeConfig>(sig, "KafkaSerdeConfig", id).then((c) => ({ ...c, masks: c.masks ?? [], protos: c.protos ?? [], types: c.types ?? [] })).catch(dbErr),
+  kafkaSaveSerdeConfig: (id, cfg) => call<KafkaSerdeConfig>("KafkaSerdeConfigSave", id, cfg).then((c) => ({ ...c, masks: c.masks ?? [], protos: c.protos ?? [], types: c.types ?? [] })).catch(dbErr),
   brokerTail: (id, q) => call<string>("BrokerTail", id, q).catch(dbErr),
   brokerTailMessages: (id, t, a) => call<BrokerTailState>("BrokerTailMessages", id, t, a).then((r) => ({ ...r, messages: r.messages ?? [] })),
   brokerUntail: (id, t) => call("BrokerUntail", id, t),
+  kafkaScan: (id, q) => call<string>("KafkaScan", id, q).catch(dbErr),
+  kafkaExport: (id, q, sig) => callC<KafkaExportRes>(sig, "KafkaExport", id, q).catch(dbErr),
+  kafkaDeleteRecords: (id, q) => call<number>("KafkaDeleteRecords", id, q).catch(dbErr),
   natsAccount: (id, sig) => callC<NATSAccount>(sig, "NATSAccount", id).catch(dbErr),
   natsStreams: (id, sig) => callC<NATSStream[] | null>(sig, "NATSStreams", id).then((x) => (x ?? []).map((s) => ({ ...s, subjects: s.subjects ?? [] }))).catch(dbErr),
   natsStream: (id, n, sig) => callC<NATSStream>(sig, "NATSStream", id, n).then((s) => ({ ...s, subjects: s.subjects ?? [] })).catch(dbErr),

@@ -1756,7 +1756,9 @@ export interface RedisSubState { messages: RedisMessage[]; error?: string; close
 export type BrokerDriver = "kafka" | "nats" | "rabbitmq";
 export interface BrokerNode { id: string; host: string; port: number; rack?: string; controller?: boolean }
 /** jetstream: the NATS account has JetStream. management: RabbitMQ's management API (absent: it doesn't answer — managementError says why). */
-export interface BrokerInfo { driver: BrokerDriver; version?: string; cluster?: string; nodes: BrokerNode[]; jetstream?: boolean; management?: string; managementError?: string }
+export interface BrokerInfo { driver: BrokerDriver; version?: string; cluster?: string; nodes: BrokerNode[]; jetstream?: boolean; management?: string; managementError?: string; /** Kafka Test connection with services named: why the brokers didn't answer */ brokerError?: string; /** Kafka Test connection: how each service answered */ services?: BrokerServiceCheck[] }
+/** How a service beside a Kafka cluster answered Test connection (US-P111.1.1). */
+export interface BrokerServiceCheck { kind: string; name?: string; url: string; ok: boolean; error?: string }
 /** bin: value is escaped (\xNN for bytes that aren't UTF-8). */
 export interface BrokerHeader { key: string; value: string; bin?: boolean }
 export interface BrokerMessage {
@@ -1765,31 +1767,136 @@ export interface BrokerMessage {
   /** NATS: the subject it asks to be answered on */ reply?: string;
   /** NATS JetStream: the stream it's stored in (offset: its sequence) */ stream?: string;
   /** RabbitMQ: the exchange it went to (topic: its routing key), delivered before, its AMQP properties */ exchange?: string; redelivered?: boolean; props?: Record<string, string>;
+  /** Kafka (US-P111.2.2): what key and value were read as, their registry schema, why one couldn't be read as asked (it's then in hex), and whether a masking rule hid part of them */
+  keyFormat?: string; keySchema?: KafkaSchemaUse; keyError?: string; valueFormat?: string; valueSchema?: KafkaSchemaUse; valueError?: string; masked?: boolean;
 }
 /** A live tail: what arrives on topics from now on (partition ≥ 0: that partition of the one topic). */
-export interface BrokerTailReq { topics: string[]; partition: number }
-export interface BrokerTailState { messages: BrokerMessage[]; error?: string; closed?: boolean }
-export interface KafkaTopic { name: string; partitions: number; replicas: number; internal?: boolean; /** about how many it holds (end − start) */ messages: number; error?: string }
+export interface BrokerTailReq { topics: string[]; partition: number; serde?: KafkaSerde }
+/** US-P111.2.2 — how keys and values are read (unset: auto); keyType/valueType: the message of Protobuf (file .proto). */
+export interface KafkaSerde { key?: string; value?: string; keyType?: string; valueType?: string }
+export interface KafkaSchemaUse { id: number; subject?: string; version?: number }
+/** The registry schema Publish sends with (version unset: the latest; message: Protobuf's, unset the first). */
+export interface KafkaSchemaPick { subject: string; version?: number; message?: string }
+/** A masking rule: topic regex ("": every topic), field path ("": the whole key or value), how (stars | remove | ends), on (value | key). */
+export interface KafkaMaskRule { topic: string; path: string; how: string; on: string }
+export interface KafkaProtoFile { name: string; text: string }
+/** A connection's masking rules and .proto files; types: the messages the files define. */
+export interface KafkaSerdeConfig { masks: KafkaMaskRule[]; protos: KafkaProtoFile[]; types: string[]; typesError?: string }
+export interface BrokerTailState { messages: BrokerMessage[]; error?: string; closed?: boolean; /** a filtered scan's counts (US-P111.3.1) */ scan?: KafkaScanStats }
+/** US-P111.3.1: a filtered scan — where it starts (as Read), at most limit matches, the JavaScript filter. */
+export interface KafkaScanReq extends KafkaReadReq { filter?: string }
+/** stop: why it stopped (absent while it scans); error: the first message the filter failed on. */
+export interface KafkaScanStats { scanned: number; matched: number; errors: number; error?: string; ms: number; stop?: "limit" | "end" | "max" | "time" | "stopped" | "error" }
+/** The messages shown, or every match of scan. */
+export interface KafkaExportReq { format: "json" | "csv"; messages?: BrokerMessage[]; scan?: KafkaScanReq }
+/** path "": the user cancelled Melaio One's save dialog. */
+export interface KafkaExportRes { messages: number; scan?: KafkaScanStats; path?: string }
+export interface KafkaDeleteRecordsReq { topic: string; partition: number; to: "offset" | "time"; offset?: number; time?: number }
+export interface KafkaTopic { name: string; partitions: number; replicas: number; internal?: boolean; /** about how many it holds (end − start) */ messages: number; error?: string; /** bytes on the brokers' disks, replicas included (-1: unknown) */ size?: number; /** partitions with fewer in-sync replicas than replicas */ underReplicated?: number }
 /** Offsets -1: unknown. */
 export interface KafkaPartition { id: number; leader: number; replicas: number[]; isr: number[]; offline?: number[]; start: number; end: number; error?: string }
 /** set: set on the topic (not the broker's default). */
-export interface KafkaTopicConfig { name: string; value: string; set?: boolean; sensitive?: boolean }
-export interface KafkaTopicInfo { topic: KafkaTopic; partitions: KafkaPartition[]; configs: KafkaTopicConfig[] }
+export interface KafkaTopicConfig { name: string; value: string; set?: boolean; sensitive?: boolean; /** where the value comes from: topic, static, default… */ source?: string; /** what it takes when not set on the topic */ default?: string }
+export interface KafkaTopicInfo { topic: KafkaTopic; partitions: KafkaPartition[]; configs: KafkaTopicConfig[]; /** bytes by broker ID */ sizeByBroker?: Record<string, number> }
 /** partitions, replicas 0: the cluster's defaults. */
 export interface KafkaCreateTopicReq { name: string; partitions: number; replicas: number; configs?: Record<string, string> }
 export interface KafkaGroup { name: string; state: string; type?: string; protocol?: string; members: number; lag: number; topics: string[]; error?: string }
-export interface KafkaMember { id: string; instance?: string; client: string; host: string; assigned: { topic: string; partitions: number[] }[] }
+/** lag: what it's behind on the partitions it was given. */
+export interface KafkaMember { id: string; instance?: string; client: string; host: string; assigned: { topic: string; partitions: number[] }[]; lag: number }
 /** committed -1: nothing yet; lag -1: unknown. */
 export interface KafkaGroupOffset { topic: string; partition: number; committed: number; end: number; lag: number; member?: string; error?: string }
 export interface KafkaGroupInfo { group: KafkaGroup; coordinator?: string; members: KafkaMember[]; offsets: KafkaGroupOffset[] }
+/** US-P111.4.1: one partition's move — to the start, the end, a time (unix ms) or an offset. */
+export interface KafkaOffsetEdit { topic: string; partition: number; to: "start" | "end" | "time" | "offset"; time?: number; offset?: number }
+/** preview: only work out where the offsets go, commit nothing. */
+export interface KafkaEditOffsetsReq { group: string; edits: KafkaOffsetEdit[]; preview?: boolean }
+/** old -1: nothing committed; lag: what the group is behind after the move. */
+export interface KafkaOffsetPlan { topic: string; partition: number; old: number; new: number; end: number; lag: number }
+/** partition -1: every partition of the topic. */
+export interface KafkaDeleteOffsetsReq { group: string; topic: string; partition: number }
+/** A group with offsets on a topic; lag: on that topic, summed. */
+export interface KafkaTopicGroup { name: string; state: string; members: number; lag: number; offsets: KafkaGroupOffset[]; error?: string }
+/** US-P111.5.1 — a partition that isn't healthy; kinds: no-leader, offline, under-replicated. */
+export interface KafkaPartitionProblem { topic: string; partition: number; leader: number; replicas: number[]; isr: number[]; offline?: number[]; kinds: string[] }
+/** replicas, leaders: the partitions it holds and leads. */
+export interface KafkaClusterBroker { id: number; host: string; port: number; rack?: string; controller?: boolean; version?: string; replicas: number; leaders: number }
+/** controller -1: unknown. */
+export interface KafkaClusterInfo { version?: string; cluster?: string; controller: number; brokers: KafkaClusterBroker[]; topics: number; partitions: number; underReplicated: number; offline: number; noLeader: number; problems: KafkaPartitionProblem[] }
+/** source: dynamic, dynamic-default, static, default…; default: what it goes back to when the dynamic value is deleted. */
+export interface KafkaBrokerConfig { name: string; value: string; source: string; default?: string; sensitive?: boolean }
+export interface KafkaLogDir { dir: string; size: number; total: number; usable: number; error?: string }
+export interface KafkaTopicSize { topic: string; size: number; partitions: number }
+export interface KafkaBrokerDetail { id: number; configs: KafkaBrokerConfig[]; dirs: KafkaLogDir[]; dirsError?: string; topics: KafkaTopicSize[] }
+/** replicas 0: as it is; brokers []: any; assign: partitions placed by hand; preview: only work out the moves. */
+export interface KafkaReassignReq { topic: string; replicas?: number; brokers?: number[]; assign?: Record<number, number[]>; preview?: boolean }
+export interface KafkaPartitionMove { partition: number; from: number[]; to: number[] }
+/** synced: the replicas being added that are in sync already. */
+export interface KafkaReassignment { partition: number; replicas: number[]; adding: number[]; removing: number[]; synced: number[] }
+export interface KafkaElection { partition: number; result: "elected" | "not-needed" | "failed"; error?: string }
+export interface KafkaMetricsReq { range: "1h" | "24h"; topic?: string }
+/** points: [unix seconds, per second]. */
+export interface KafkaMetricSeries { name: string; points: [number, number][] }
+export interface KafkaMetric { key: "bytesIn" | "bytesOut" | "messagesIn"; by: "broker" | "topic"; series: KafkaMetricSeries[] }
+/** enabled false: the connection names no Prometheus (the charts are hidden). */
+export interface KafkaMetricsRes { enabled: boolean; source?: "jmx" | "redpanda"; range?: string; step?: number; metrics: KafkaMetric[]; note?: string }
+/** US-P111.6.1: an ACL in Kafka's words (TOPIC, LITERAL, READ, ALLOW…). */
+export interface KafkaACL { resourceType: string; resourceName: string; pattern: string; principal: string; host: string; operation: string; permission: string }
+/** principal and resource: a part of it, any case; resourceType and operation: exactly. */
+export interface KafkaACLFilter { principal?: string; resourceType?: string; resource?: string; operation?: string }
+/** enabled false: the cluster has no authorizer. */
+export interface KafkaACLList { enabled: boolean; acls: KafkaACL[] }
+export interface KafkaScramUser { user: string; mechanisms: { mechanism: string; iterations: number }[] }
+/** create: refused when the user already has a password for that mechanism. */
+export interface KafkaScramReq { user: string; mechanism: string; password: string; iterations?: number; create?: boolean }
+/** type user, client-id or ip; no name: that type's default. */
+export interface KafkaQuotaEntity { type: string; name?: string | null }
+export interface KafkaQuota { entity: KafkaQuotaEntity[]; values: Record<string, number> }
+/** null removes that quota. */
+export interface KafkaQuotaReq { entity: KafkaQuotaEntity[]; set: Record<string, number | null> }
+/** US-P111.7.1: a Connect cluster's connectors; error: that cluster didn't answer (the others still show). */
+export interface KafkaConnectTask { id: number; state: string; worker?: string; trace?: string }
+export interface KafkaConnector { name: string; type: string; plugin: string; state: string; worker?: string; trace?: string; tasks: KafkaConnectTask[] }
+export interface KafkaConnectCluster { name: string; url: string; error?: string; connectors: KafkaConnector[] }
+/** config: a sensitive value shows as "******"; sent back as is, the saved one is kept. */
+export interface KafkaConnectorInfo extends KafkaConnector { cluster: string; config: Record<string, string> }
+export interface KafkaConnectPlugin { class: string; type: string; version?: string }
+export interface KafkaConnectorSaveReq { cluster: string; name: string; create?: boolean; config: Record<string, string> }
+/** errors by config field; saved: there was none, and it was saved. */
+export interface KafkaConnectValidation { errorCount: number; errors: Record<string, string[]>; saved?: boolean }
+export interface KafkaConnectActionReq { cluster: string; name: string; action: "pause" | "resume" | "restart" | "restart-task" | "delete"; task?: number }
+export interface KafkaKsqlReq { sql: string; properties?: Record<string, string> }
+/** One statement's answer: a table (columns, rows) or a message; json, the answer as ksqlDB gave it. */
+export interface KafkaKsqlResult { type: string; statement?: string; message?: string; list?: string; columns?: string[]; rows?: unknown[][]; warnings?: string[]; json: string }
+export interface KafkaKsqlSource { name: string; topic: string; keyFormat?: string; valueFormat?: string; isWindowed?: boolean }
+export interface KafkaKsqlQuery { id: string; queryType?: string; state?: string; queryString: string; sinks?: string[] }
+export interface KafkaKsqlLists { configured: boolean; url?: string; streams: KafkaKsqlSource[]; tables: KafkaKsqlSource[]; queries: KafkaKsqlQuery[] }
+/** tail: poll its rows with brokerTailMessages, stop it with brokerUntail; print: a PRINT, its lines as they come. */
+export interface KafkaKsqlStarted { tail: string; queryId?: string; columns?: string[]; types?: string[]; print?: boolean }
+export interface KafkaTransformPartition { node: number; partition: number; status: string; lag: number }
+/** env: the variables' names only. */
+export interface KafkaRedpandaTransform { name: string; input: string; outputs: string[]; env?: string[]; partitions: KafkaTransformPartition[] }
+export interface KafkaPartitionBalancer { status: string; secondsSinceLastTick: number; reassignments: number; unavailableNodes: number[]; overDiskLimitNodes: number[] }
+export interface KafkaDebugBundle { jobId: string; status: string; filename?: string; size?: number }
+/** configured: the connection names a Redpanda Admin API; each part has its own error. */
+export interface KafkaRedpandaState { configured: boolean; url?: string; transforms: KafkaRedpandaTransform[]; transformsError?: string; balancer?: KafkaPartitionBalancer; balancerError?: string; bundle?: KafkaDebugBundle; bundleError?: string }
 /** topic "": every topic the group has offsets on. */
 export interface KafkaResetReq { group: string; topic?: string; to: "start" | "end" | "time" | "offset"; time?: number; offset?: number }
 /** partition -1: by key; key "": none. */
-export interface KafkaPublishReq { topic: string; partition: number; key?: string; keyBin?: boolean; value: string; valueBin?: boolean; headers?: BrokerHeader[] }
-export interface KafkaReadReq { topic: string; partition: number; from: "newest" | "start" | "offset" | "time"; offset?: number; time?: number; limit?: number }
+export interface KafkaPublishReq { topic: string; partition: number; key?: string; keyBin?: boolean; value: string; valueBin?: boolean; headers?: BrokerHeader[]; /** string (unset), json, avro, protobuf, json-schema */ keyFormat?: string; keySchema?: KafkaSchemaPick; valueFormat?: string; valueSchema?: KafkaSchemaPick }
+export interface KafkaReadReq { topic: string; partition: number; from: "newest" | "start" | "offset" | "time"; offset?: number; time?: number; limit?: number; serde?: KafkaSerde }
 /** partial: it stopped waiting before every partition gave all it asked for. */
 export interface KafkaReadRes { messages: BrokerMessage[]; partial?: boolean }
 export type BrokerReadRes = KafkaReadRes;
+/** US-P111.2.1 — the Schema Registry page. configured false: the connection names no registry. */
+export interface KafkaSchemaList { configured: boolean; url?: string; compatibility?: string; subjects: KafkaSchemaSubject[] }
+/** compatibility "": the global level applies; deleted: soft deleted (a hard delete is open). */
+export interface KafkaSchemaSubject { subject: string; version: number; id: number; type: string; compatibility?: string; deleted?: boolean }
+export interface KafkaSchemaRef { name: string; subject: string; version: number }
+export interface KafkaSchemaVersion { version: number; id: number; type: string; schema: string; references: KafkaSchemaRef[]; deleted?: boolean }
+export interface KafkaSchemaSubjectInfo { subject: string; compatibility?: string; global: string; deleted?: boolean; versions: KafkaSchemaVersion[] }
+export interface KafkaSchemaCreateReq { subject: string; type?: string; schema: string; references?: KafkaSchemaRef[] }
+/** version unset: the whole subject; permanent needs confirm = the subject's name. */
+export interface KafkaSchemaDeleteReq { subject: string; version?: number; permanent?: boolean; confirm?: string }
 
 // ---------- NATS (a "broker" entry with driver nats) ----------
 /** The account's JetStream use and limits (-1: none); enabled false: no JetStream. */

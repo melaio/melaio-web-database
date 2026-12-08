@@ -6,7 +6,7 @@ import { api, errMsg } from "../lib/ipc";
 import type { BrokerDriver, BrokerInfo, DBDriver, VaultEntry } from "../lib/types";
 
 /** Kafka: topics … cluster; NATS: streams, kv, publish, live, server. */
-export type BrokerPage = "topics" | "groups" | "messages" | "publish" | "live" | "cluster" | "streams" | "kv" | "server"
+export type BrokerPage = "topics" | "groups" | "messages" | "publish" | "live" | "cluster" | "security" | "schemas" | "connect" | "ksqldb" | "redpanda" | "streams" | "kv" | "server"
   | "overview" | "queues" | "exchanges" | "connections"; // RabbitMQ (with publish, live)
 
 export const BROKERS: { v: BrokerDriver; label: string; port: number; ready: boolean; blurb: string }[] = [

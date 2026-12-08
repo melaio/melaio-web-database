@@ -5,13 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/sasl"
+	"github.com/twmb/franz-go/pkg/sasl/aws"
+	"github.com/twmb/franz-go/pkg/sasl/oauth"
 	"github.com/twmb/franz-go/pkg/sasl/plain"
 	"github.com/twmb/franz-go/pkg/sasl/scram"
 )
@@ -23,6 +29,7 @@ type KafkaConn struct {
 	opts []kgo.Opt
 	cl   *kgo.Client
 	adm  *kadm.Client
+	spec Spec // its registry, masking rules and .proto files (serde.go, mask.go)
 }
 
 func kafkaOpts(s Spec) ([]kgo.Opt, error) {
@@ -40,22 +47,46 @@ func kafkaOpts(s Spec) ([]kgo.Opt, error) {
 	if tc := tlsConfig(q, ""); tc != nil { // without servername, each broker's certificate is checked for its own name
 		opts = append(opts, kgo.DialTLSConfig(tc))
 	}
+	mech, err := kafkaSASL(s, q)
+	if err != nil {
+		return nil, err
+	}
+	if mech != nil {
+		opts = append(opts, kgo.SASL(mech))
+	}
+	return opts, nil
+}
+
+// kafkaSASL is the SASL mechanism the parameters ask for (nil: none).
+// oauthbearer sends the password as a static token; aws_msk_iam signs each
+// login with the user as the access key and the password as the secret key
+// (aws.session: a session token), in the region the broker's host names.
+func kafkaSASL(s Spec, q url.Values) (sasl.Mechanism, error) {
 	auth := strings.ToLower(strings.TrimSpace(q.Get("sasl")))
 	if auth == "" && s.User != "" {
 		auth = "plain"
 	}
 	switch auth {
 	case "", "none":
+		return nil, nil
 	case "plain":
-		opts = append(opts, kgo.SASL(plain.Auth{User: s.User, Pass: s.Password}.AsMechanism()))
+		return plain.Auth{User: s.User, Pass: s.Password}.AsMechanism(), nil
 	case "scram-sha-256":
-		opts = append(opts, kgo.SASL(scram.Auth{User: s.User, Pass: s.Password}.AsSha256Mechanism()))
+		return scram.Auth{User: s.User, Pass: s.Password}.AsSha256Mechanism(), nil
 	case "scram-sha-512":
-		opts = append(opts, kgo.SASL(scram.Auth{User: s.User, Pass: s.Password}.AsSha512Mechanism()))
-	default:
-		return nil, fmt.Errorf("unknown sasl=%s — plain, scram-sha-256 or scram-sha-512", auth)
+		return scram.Auth{User: s.User, Pass: s.Password}.AsSha512Mechanism(), nil
+	case "oauthbearer":
+		if s.Password == "" {
+			return nil, errors.New("sasl=oauthbearer needs the token in the password")
+		}
+		return oauth.Auth{Token: s.Password}.AsMechanism(), nil
+	case "aws_msk_iam":
+		if s.User == "" || s.Password == "" {
+			return nil, errors.New("sasl=aws_msk_iam needs the access key as the user and the secret key as the password")
+		}
+		return aws.Auth{AccessKey: s.User, SecretKey: s.Password, SessionToken: q.Get("aws.session"), UserAgent: "melaio"}.AsManagedStreamingIAMMechanism(), nil
 	}
-	return opts, nil
+	return nil, fmt.Errorf("unknown sasl=%s — plain, scram-sha-256, scram-sha-512, oauthbearer or aws_msk_iam", auth)
 }
 
 // OpenKafka connects to the cluster and checks a broker answers.
@@ -77,7 +108,7 @@ func OpenKafka(ctx context.Context, s Spec) (*KafkaConn, error) {
 		}
 		return nil, err
 	}
-	return &KafkaConn{opts: opts, cl: cl, adm: kadm.NewClient(cl)}, nil
+	return &KafkaConn{opts: opts, cl: cl, adm: kadm.NewClient(cl), spec: s}, nil
 }
 
 func (k *KafkaConn) Close() { k.cl.Close() }
@@ -117,7 +148,12 @@ type Topic struct {
 	Replicas   int    `json:"replicas"`
 	Internal   bool   `json:"internal,omitempty"`
 	Messages   int64  `json:"messages"`
-	Err        string `json:"error,omitempty"`
+	// Size is the bytes its replicas take on the brokers' disks (-1: no broker
+	// said); UnderReplicated, how many of its partitions have fewer in-sync
+	// replicas than replicas (US-P111.5.1/AC3).
+	Size            int64  `json:"size"`
+	UnderReplicated int    `json:"underReplicated,omitempty"`
+	Err             string `json:"error,omitempty"`
 }
 
 // Partition is one of a topic's partitions: its brokers and offsets (-1: unknown).
@@ -132,18 +168,24 @@ type Partition struct {
 	Err      string  `json:"error,omitempty"`
 }
 
-// TopicConfig is a topic's config. Set: set on the topic (not the broker's default).
+// TopicConfig is a topic's config. Set: set on the topic (not the broker's
+// default); Source: where its value comes from (sourceName); Default: the value
+// it goes back to once deleted from the topic.
 type TopicConfig struct {
 	Name      string `json:"name"`
 	Value     string `json:"value"`
 	Set       bool   `json:"set,omitempty"`
 	Sensitive bool   `json:"sensitive,omitempty"`
+	Source    string `json:"source,omitempty"`
+	Default   string `json:"default,omitempty"`
 }
 
+// TopicInfo: SizeByBroker, the bytes the topic takes on each broker.
 type TopicInfo struct {
-	Topic      Topic         `json:"topic"`
-	Partitions []Partition   `json:"partitions"`
-	Configs    []TopicConfig `json:"configs"`
+	Topic        Topic           `json:"topic"`
+	Partitions   []Partition     `json:"partitions"`
+	Configs      []TopicConfig   `json:"configs"`
+	SizeByBroker map[int32]int64 `json:"sizeByBroker,omitempty"`
 }
 
 // count is how many messages a partition holds (0 when its offsets are unknown).
@@ -169,13 +211,20 @@ func (k *KafkaConn) Topics(ctx context.Context) ([]Topic, error) {
 	names := td.Names()
 	starts, _ := k.adm.ListStartOffsets(ctx, names...) // a topic whose offsets can't be listed shows no count
 	ends, _ := k.adm.ListEndOffsets(ctx, names...)
+	sizes, sized := k.topicSizes(ctx, nil)
 	for _, t := range td.Sorted() {
-		x := Topic{Name: t.Topic, Partitions: len(t.Partitions), Replicas: t.Partitions.NumReplicas(), Internal: t.IsInternal}
+		x := Topic{Name: t.Topic, Partitions: len(t.Partitions), Replicas: t.Partitions.NumReplicas(), Internal: t.IsInternal, Size: -1}
 		if t.Err != nil {
 			x.Err = t.Err.Error()
 		}
-		for p := range t.Partitions {
+		if sized {
+			x.Size = sumSizes(sizes[t.Topic])
+		}
+		for p, pd := range t.Partitions {
 			x.Messages += count(starts, ends, t.Topic, p)
+			if len(pd.ISR) < len(pd.Replicas) {
+				x.UnderReplicated++
+			}
 		}
 		out = append(out, x)
 	}
@@ -206,14 +255,21 @@ func (k *KafkaConn) Topic(ctx context.Context, name string) (TopicInfo, error) {
 	starts, _ := k.adm.ListStartOffsets(ctx, name)
 	ends, _ := k.adm.ListEndOffsets(ctx, name)
 	info := TopicInfo{
-		Topic:      Topic{Name: name, Partitions: len(t.Partitions), Replicas: t.Partitions.NumReplicas(), Internal: t.IsInternal},
+		Topic:      Topic{Name: name, Partitions: len(t.Partitions), Replicas: t.Partitions.NumReplicas(), Internal: t.IsInternal, Size: -1},
 		Partitions: []Partition{},
 		Configs:    []TopicConfig{},
+	}
+	if sizes, sized := k.topicSizes(ctx, kadm.TopicDetails{name: t}.TopicsSet()); sized {
+		info.Topic.Size = sumSizes(sizes[name])
+		info.SizeByBroker = sizes[name]
 	}
 	for _, p := range t.Partitions.Sorted() {
 		x := Partition{ID: p.Partition, Leader: p.Leader, Replicas: p.Replicas, ISR: p.ISR, Offline: p.OfflineReplicas, Start: -1, End: -1}
 		if p.Err != nil {
 			x.Err = p.Err.Error()
+		}
+		if len(p.ISR) < len(p.Replicas) {
+			info.Topic.UnderReplicated++
 		}
 		if s, ok := starts.Lookup(name, p.Partition); ok && s.Err == nil {
 			x.Start = s.Offset
@@ -230,7 +286,10 @@ func (k *KafkaConn) Topic(ctx context.Context, name string) (TopicInfo, error) {
 	if err == nil && len(rcs) > 0 && rcs[0].Err == nil {
 		for _, c := range rcs[0].Configs {
 			// Source 1 is DYNAMIC_TOPIC_CONFIG: set on the topic itself.
-			info.Configs = append(info.Configs, TopicConfig{Name: c.Key, Value: c.MaybeValue(), Set: c.Source == 1, Sensitive: c.Sensitive})
+			info.Configs = append(info.Configs, TopicConfig{
+				Name: c.Key, Value: c.MaybeValue(), Set: c.Source == 1, Sensitive: c.Sensitive,
+				Source: sourceName(int8(c.Source)), Default: fallback(c),
+			})
 		}
 		sort.Slice(info.Configs, func(i, j int) bool { return info.Configs[i].Name < info.Configs[j].Name })
 	}
@@ -340,6 +399,7 @@ type Member struct {
 	Client   string       `json:"client"`
 	Host     string       `json:"host"`
 	Assigned []Assignment `json:"assigned"`
+	Lag      int64        `json:"lag"`
 }
 
 type Assignment struct {
@@ -401,26 +461,32 @@ func groupErr(ctx, pctx context.Context, err error) error {
 func (k *KafkaConn) Groups(ctx context.Context) ([]Group, error) {
 	pctx, cancel := context.WithTimeout(ctx, groupTimeout)
 	defer cancel()
-	lg, err := k.adm.ListGroups(pctx)
+	lags, err := k.allLags(pctx)
 	if err != nil {
 		return nil, groupErr(ctx, pctx, err)
 	}
 	out := []Group{}
-	if len(lg) == 0 {
-		return out, nil
+	for _, l := range lags {
+		out = append(out, groupOf(l))
+	}
+	return out, nil
+}
+
+// allLags is every group with its lag, sorted by name.
+func (k *KafkaConn) allLags(ctx context.Context) ([]kadm.DescribedGroupLag, error) {
+	lg, err := k.adm.ListGroups(ctx)
+	if err != nil || len(lg) == 0 {
+		return nil, err
 	}
 	names := make([]string, 0, len(lg))
 	for n := range lg {
 		names = append(names, n)
 	}
-	lags, err := k.adm.Lag(pctx, names...)
+	lags, err := k.adm.Lag(ctx, names...)
 	if err != nil {
-		return nil, groupErr(ctx, pctx, err)
+		return nil, err
 	}
-	for _, l := range lags.Sorted() {
-		out = append(out, groupOf(l))
-	}
-	return out, nil
+	return lags.Sorted(), nil
 }
 
 // Group is a group's members and where it is in each partition.
@@ -435,12 +501,20 @@ func (k *KafkaConn) Group(ctx context.Context, name string) (GroupInfo, error) {
 	if !ok {
 		return GroupInfo{}, fmt.Errorf("there's no group %q", name)
 	}
-	info := GroupInfo{Group: groupOf(l), Members: []Member{}, Offsets: []GroupOffset{}}
+	info := GroupInfo{Group: groupOf(l), Members: []Member{}, Offsets: groupOffsets(l, "")}
 	if l.Coordinator.Host != "" {
 		info.Coordinator = net.JoinHostPort(l.Coordinator.Host, strconv.Itoa(int(l.Coordinator.Port)))
 	}
+	behind := map[string]int64{} // member id → its lag on the partitions it was given
+	for _, ps := range l.Lag {
+		for _, ml := range ps {
+			if ml.Member != nil && ml.Lag > 0 {
+				behind[ml.Member.MemberID] += ml.Lag
+			}
+		}
+	}
 	for _, m := range l.Members {
-		x := Member{ID: m.MemberID, Client: m.ClientID, Host: m.ClientHost, Assigned: []Assignment{}}
+		x := Member{ID: m.MemberID, Client: m.ClientID, Host: m.ClientHost, Assigned: []Assignment{}, Lag: behind[m.MemberID]}
 		if m.InstanceID != nil {
 			x.Instance = *m.InstanceID
 		}
@@ -451,7 +525,17 @@ func (k *KafkaConn) Group(ctx context.Context, name string) (GroupInfo, error) {
 		}
 		info.Members = append(info.Members, x)
 	}
-	for _, ps := range l.Lag {
+	return info, nil
+}
+
+// groupOffsets is where the group is on each partition of topic ("": every
+// topic), sorted by topic and partition.
+func groupOffsets(l kadm.DescribedGroupLag, topic string) []GroupOffset {
+	out := []GroupOffset{}
+	for t, ps := range l.Lag {
+		if topic != "" && t != topic {
+			continue
+		}
 		for _, ml := range ps {
 			o := GroupOffset{Topic: ml.Topic, Partition: ml.Partition, Committed: ml.Commit.At, End: ml.End.Offset, Lag: ml.Lag}
 			if ml.Member != nil {
@@ -460,17 +544,17 @@ func (k *KafkaConn) Group(ctx context.Context, name string) (GroupInfo, error) {
 			if ml.Err != nil {
 				o.Err = ml.Err.Error()
 			}
-			info.Offsets = append(info.Offsets, o)
+			out = append(out, o)
 		}
 	}
-	sort.Slice(info.Offsets, func(i, j int) bool {
-		a, b := info.Offsets[i], info.Offsets[j]
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
 		if a.Topic != b.Topic {
 			return a.Topic < b.Topic
 		}
 		return a.Partition < b.Partition
 	})
-	return info, nil
+	return out
 }
 
 func (k *KafkaConn) DeleteGroup(ctx context.Context, name string) error {
@@ -507,7 +591,7 @@ func (k *KafkaConn) ResetOffsets(ctx context.Context, q ResetReq) error {
 		return l.DescribeErr
 	}
 	if len(l.Members) > 0 {
-		return fmt.Errorf("%s has %d consumers running — stop them first: Kafka only moves an empty group's offsets", q.Group, len(l.Members))
+		return stopFirst(q.Group, len(l.Members))
 	}
 	topics := []string{q.Topic}
 	if q.Topic == "" {
@@ -564,34 +648,254 @@ func (k *KafkaConn) ResetOffsets(ctx context.Context, q ResetReq) error {
 	return res.Error()
 }
 
-// ---------- messages ----------
-
-func kafkaMessage(r *kgo.Record) Message {
-	m := Message{At: r.Timestamp.UnixMilli(), Topic: r.Topic, Partition: r.Partition, Offset: r.Offset, Size: len(r.Value)}
-	if r.Key != nil {
-		m.Key, m.KeyBin = shown(r.Key)
-	}
-	m.Value, m.ValueBin, m.Cut = value(r.Value)
-	for _, h := range r.Headers {
-		v, bin := shown(h.Value)
-		m.Headers = append(m.Headers, Header{Key: h.Key, Value: v, Bin: bin})
-	}
-	return m
+// stopFirst is why Kafka won't move the offsets of a group consumers are in.
+func stopFirst(group string, members int) error {
+	return fmt.Errorf("%s has %d consumers running — stop them first: Kafka only moves an empty group's offsets", group, members)
 }
+
+// ---------- one partition at a time (US-P111.4.1) ----------
+
+// OffsetEdit moves a group's committed offset on one partition: to the
+// start, the end, the first message at or after Time (unix ms), or Offset.
+type OffsetEdit struct {
+	Topic     string `json:"topic"`
+	Partition int32  `json:"partition"`
+	To        string `json:"to"`
+	Time      int64  `json:"time,omitempty"`
+	Offset    int64  `json:"offset,omitempty"`
+}
+
+// EditOffsetsReq is the partitions to move; Preview: only work out where
+// they'd go, commit nothing.
+type EditOffsetsReq struct {
+	Group   string       `json:"group"`
+	Edits   []OffsetEdit `json:"edits"`
+	Preview bool         `json:"preview,omitempty"`
+}
+
+// OffsetPlan is a partition's committed offset before an edit (Old, -1:
+// nothing committed) and after it (New), and the lag it leaves (End - New).
+type OffsetPlan struct {
+	Topic     string `json:"topic"`
+	Partition int32  `json:"partition"`
+	Old       int64  `json:"old"`
+	New       int64  `json:"new"`
+	End       int64  `json:"end"`
+	Lag       int64  `json:"lag"`
+}
+
+// EditOffsets works out each partition's new offset and, unless Preview,
+// commits them. Kafka only moves an empty group's offsets: with consumers in
+// it the commit is refused (a preview still answers).
+func (k *KafkaConn) EditOffsets(ctx context.Context, q EditOffsetsReq) ([]OffsetPlan, error) {
+	if len(q.Edits) == 0 {
+		return nil, errors.New("choose the partitions to move")
+	}
+	pctx, cancel := context.WithTimeout(ctx, groupTimeout)
+	defer cancel()
+	plan, err := k.planOffsets(pctx, q)
+	if err != nil {
+		return nil, groupErr(ctx, pctx, err)
+	}
+	return plan, nil
+}
+
+func (k *KafkaConn) planOffsets(ctx context.Context, q EditOffsetsReq) ([]OffsetPlan, error) {
+	lags, err := k.adm.Lag(ctx, q.Group)
+	if err != nil {
+		return nil, err
+	}
+	l := lags[q.Group] // a group that doesn't exist yet has none: the commit makes it
+	if l.DescribeErr != nil && !errors.Is(l.DescribeErr, kerr.GroupIDNotFound) {
+		return nil, l.DescribeErr
+	}
+	if !q.Preview && len(l.Members) > 0 {
+		return nil, stopFirst(q.Group, len(l.Members))
+	}
+	var topics []string
+	for _, e := range q.Edits {
+		if !slices.Contains(topics, e.Topic) {
+			topics = append(topics, e.Topic)
+		}
+	}
+	starts, err := k.adm.ListStartOffsets(ctx, topics...)
+	if err != nil {
+		return nil, err
+	}
+	ends, err := k.adm.ListEndOffsets(ctx, topics...)
+	if err != nil {
+		return nil, err
+	}
+	plan := make([]OffsetPlan, 0, len(q.Edits))
+	offs := make(kadm.Offsets)
+	for _, e := range q.Edits {
+		if _, twice := offs.Lookup(e.Topic, e.Partition); twice {
+			return nil, fmt.Errorf("%s/%d is in the list twice", e.Topic, e.Partition)
+		}
+		st, ok1 := starts.Lookup(e.Topic, e.Partition)
+		end, ok2 := ends.Lookup(e.Topic, e.Partition)
+		if !ok1 || !ok2 {
+			return nil, fmt.Errorf("%s has no partition %d", e.Topic, e.Partition)
+		}
+		if st.Err != nil {
+			return nil, st.Err
+		}
+		if end.Err != nil {
+			return nil, end.Err
+		}
+		at := end.Offset
+		switch e.To {
+		case "end":
+		case "start":
+			at = st.Offset
+		case "time":
+			after, err := k.adm.ListOffsetsAfterMilli(ctx, e.Time, e.Topic)
+			if err != nil {
+				return nil, err
+			}
+			o, ok := after.Lookup(e.Topic, e.Partition)
+			if ok && o.Err != nil {
+				return nil, o.Err
+			}
+			if ok && o.Offset >= 0 { // none at or after that time: the end
+				at = o.Offset
+			}
+		case "offset":
+			if e.Offset < st.Offset || e.Offset > end.Offset {
+				return nil, fmt.Errorf("%s/%d holds offsets %d to %d — %d is outside them", e.Topic, e.Partition, st.Offset, end.Offset, e.Offset)
+			}
+			at = e.Offset
+		default:
+			return nil, fmt.Errorf("move %s/%d to %q? start, end, time or offset", e.Topic, e.Partition, e.To)
+		}
+		old := int64(-1)
+		if ml, ok := l.Lag.Lookup(e.Topic, e.Partition); ok {
+			old = ml.Commit.At
+		}
+		offs.AddOffset(e.Topic, e.Partition, at, -1)
+		plan = append(plan, OffsetPlan{Topic: e.Topic, Partition: e.Partition, Old: old, New: at, End: end.Offset, Lag: end.Offset - at})
+	}
+	sort.Slice(plan, func(i, j int) bool {
+		if plan[i].Topic != plan[j].Topic {
+			return plan[i].Topic < plan[j].Topic
+		}
+		return plan[i].Partition < plan[j].Partition
+	})
+	if q.Preview {
+		return plan, nil
+	}
+	res, err := k.adm.CommitOffsets(ctx, q.Group, offs)
+	if err != nil {
+		return nil, err
+	}
+	if err := res.Error(); err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+// DeleteOffsetsReq deletes a group's committed offsets on a topic, or on one
+// of its partitions (Partition -1: every one).
+type DeleteOffsetsReq struct {
+	Group     string `json:"group"`
+	Topic     string `json:"topic"`
+	Partition int32  `json:"partition"`
+}
+
+// DeleteOffsets makes the group forget where it was there.
+func (k *KafkaConn) DeleteOffsets(ctx context.Context, q DeleteOffsetsReq) error {
+	pctx, cancel := context.WithTimeout(ctx, groupTimeout)
+	defer cancel()
+	return groupErr(ctx, pctx, k.deleteOffsets(pctx, q))
+}
+
+func (k *KafkaConn) deleteOffsets(ctx context.Context, q DeleteOffsetsReq) error {
+	committed, err := k.adm.FetchOffsets(ctx, q.Group)
+	if err != nil {
+		return err
+	}
+	set := make(kadm.TopicsSet)
+	for p, o := range committed[q.Topic] {
+		if o.Err == nil && o.At >= 0 && (q.Partition < 0 || p == q.Partition) {
+			set.Add(q.Topic, p)
+		}
+	}
+	if len(set) == 0 {
+		where := q.Topic
+		if q.Partition >= 0 {
+			where = fmt.Sprintf("%s/%d", q.Topic, q.Partition)
+		}
+		return fmt.Errorf("%s has no committed offset on %s", q.Group, where)
+	}
+	res, err := k.adm.DeleteOffsets(ctx, q.Group, set)
+	if err == nil {
+		err = res.Error()
+	}
+	if errors.Is(err, kerr.GroupSubscribedToTopic) {
+		return fmt.Errorf("%s's consumers are reading %s — stop them first: Kafka only deletes the offsets of a topic no consumer of the group reads", q.Group, q.Topic)
+	}
+	return err
+}
+
+// TopicGroup is a group with offsets on a topic (or consumers given its
+// partitions): its state and where it is on each partition (Lag: summed).
+type TopicGroup struct {
+	Name    string        `json:"name"`
+	State   string        `json:"state"`
+	Members int           `json:"members"`
+	Lag     int64         `json:"lag"`
+	Offsets []GroupOffset `json:"offsets"`
+	Err     string        `json:"error,omitempty"`
+}
+
+// TopicGroups is a topic's Consumers tab: the groups reading it.
+func (k *KafkaConn) TopicGroups(ctx context.Context, topic string) ([]TopicGroup, error) {
+	pctx, cancel := context.WithTimeout(ctx, groupTimeout)
+	defer cancel()
+	lags, err := k.allLags(pctx)
+	if err != nil {
+		return nil, groupErr(ctx, pctx, err)
+	}
+	out := []TopicGroup{}
+	for _, l := range lags {
+		if _, ok := l.Lag[topic]; !ok {
+			continue
+		}
+		g := groupOf(l)
+		tg := TopicGroup{Name: g.Name, State: g.State, Members: g.Members, Err: g.Err, Offsets: groupOffsets(l, topic)}
+		for _, o := range tg.Offsets {
+			if o.Lag > 0 {
+				tg.Lag += o.Lag
+			}
+		}
+		out = append(out, tg)
+	}
+	return out, nil
+}
+
+// ---------- messages ----------
 
 // PublishReq is a message to send. Partition -1: chosen by the key (or spread
 // when there's none); Key "": no key. *Bin: that text is escaped (see Unescape).
+// *Format: what the text is sent as ("": string; see SendFormats), with
+// *Schema the registry schema avro, protobuf and json-schema need (US-P111.2.2 AC4).
 type PublishReq struct {
-	Topic     string   `json:"topic"`
-	Partition int32    `json:"partition"`
-	Key       string   `json:"key,omitempty"`
-	KeyBin    bool     `json:"keyBin,omitempty"`
-	Value     string   `json:"value"`
-	ValueBin  bool     `json:"valueBin,omitempty"`
-	Headers   []Header `json:"headers,omitempty"`
+	Topic       string      `json:"topic"`
+	Partition   int32       `json:"partition"`
+	Key         string      `json:"key,omitempty"`
+	KeyBin      bool        `json:"keyBin,omitempty"`
+	KeyFormat   string      `json:"keyFormat,omitempty"`
+	KeySchema   *SchemaPick `json:"keySchema,omitempty"`
+	Value       string      `json:"value"`
+	ValueBin    bool        `json:"valueBin,omitempty"`
+	ValueFormat string      `json:"valueFormat,omitempty"`
+	ValueSchema *SchemaPick `json:"valueSchema,omitempty"`
+	Headers     []Header    `json:"headers,omitempty"`
 }
 
-// Publish sends one message and says where it landed.
+// Publish sends one message and says where it landed, read back the way Read
+// reads it. A key or value that doesn't fit its format or schema is an
+// error, and nothing is sent.
 func (k *KafkaConn) Publish(ctx context.Context, q PublishReq) (Message, error) {
 	t, err := k.topic(ctx, q.Topic)
 	if err != nil {
@@ -600,24 +904,35 @@ func (k *KafkaConn) Publish(ctx context.Context, q PublishReq) (Message, error) 
 	if n := int32(len(t.Partitions)); q.Partition >= n {
 		return Message{}, fmt.Errorf("%s has partitions 0–%d", q.Topic, n-1)
 	}
-	r := &kgo.Record{Topic: q.Topic, Partition: -1, Value: bytesOf(q.Value, q.ValueBin)}
+	val, err := encode(ctx, k.spec, "the value", q.Value, q.ValueBin, q.ValueFormat, q.ValueSchema)
+	if err != nil {
+		return Message{}, err
+	}
+	r := &kgo.Record{Topic: q.Topic, Partition: -1, Value: val}
 	if q.Partition >= 0 {
 		r.Partition = q.Partition
 	}
 	if q.Key != "" {
-		r.Key = bytesOf(q.Key, q.KeyBin)
+		if r.Key, err = encode(ctx, k.spec, "the key", q.Key, q.KeyBin, q.KeyFormat, q.KeySchema); err != nil {
+			return Message{}, err
+		}
 	}
 	for _, h := range q.Headers {
 		if h.Key != "" {
 			r.Headers = append(r.Headers, kgo.RecordHeader{Key: h.Key, Value: bytesOf(h.Value, h.Bin)})
 		}
 	}
+	c, err := newCodec(k.spec, Serde{})
+	if err != nil {
+		return Message{}, err
+	}
+	defer c.close()
 	pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := k.cl.ProduceSync(pctx, r).FirstErr(); err != nil {
 		return Message{}, err
 	}
-	return kafkaMessage(r), nil
+	return c.message(ctx, r), nil
 }
 
 // pickPartitioner sends a record to the partition it names (Partition ≥ 0)
@@ -658,6 +973,7 @@ type ReadReq struct {
 	Offset    int64  `json:"offset,omitempty"`
 	Time      int64  `json:"time,omitempty"` // unix ms
 	Limit     int    `json:"limit,omitempty"`
+	Serde     Serde  `json:"serde,omitempty"` // how keys and values are read (US-P111.2.2)
 }
 
 // ReadRes is what was read, oldest first. Partial: it stopped waiting before
@@ -667,29 +983,27 @@ type ReadRes struct {
 	Partial  bool      `json:"partial,omitempty"`
 }
 
-func (k *KafkaConn) Read(ctx context.Context, q ReadReq) (ReadRes, error) {
-	if q.Limit <= 0 {
-		q.Limit = 100
-	}
-	if q.Limit > 1000 {
-		q.Limit = 1000
-	}
+// ranges is where q reads each of its partitions from, and up to (not
+// including): its start, Offset, the first message at or after Time, or its
+// newest Limit messages — up to its end now, or Limit messages on when capped
+// (Read; a filtered scan reads to the end).
+func (k *KafkaConn) ranges(ctx context.Context, q ReadReq, capped bool) (map[int32]kgo.Offset, map[int32]int64, error) {
 	t, err := k.topic(ctx, q.Topic)
 	if err != nil {
-		return ReadRes{}, err
+		return nil, nil, err
 	}
 	starts, err := k.adm.ListStartOffsets(ctx, q.Topic)
 	if err != nil {
-		return ReadRes{}, err
+		return nil, nil, err
 	}
 	ends, err := k.adm.ListEndOffsets(ctx, q.Topic)
 	if err != nil {
-		return ReadRes{}, err
+		return nil, nil, err
 	}
 	var after kadm.ListedOffsets
 	if q.From == "time" {
 		if after, err = k.adm.ListOffsetsAfterMilli(ctx, q.Time, q.Topic); err != nil {
-			return ReadRes{}, err
+			return nil, nil, err
 		}
 	}
 	n := int64(q.Limit)
@@ -716,10 +1030,33 @@ func (k *KafkaConn) Read(ctx context.Context, q ReadReq) (ReadRes, error) {
 				begin = max(a.Offset, s.Offset)
 			}
 		}
-		if end := min(e.Offset, begin+n); begin < end {
+		end := e.Offset
+		if capped {
+			end = min(end, begin+n)
+		}
+		if begin < end {
 			from[p], stop[p] = kgo.NewOffset().At(begin), end
 		}
 	}
+	return from, stop, nil
+}
+
+func (k *KafkaConn) Read(ctx context.Context, q ReadReq) (ReadRes, error) {
+	if q.Limit <= 0 {
+		q.Limit = 100
+	}
+	if q.Limit > 1000 {
+		q.Limit = 1000
+	}
+	from, stop, err := k.ranges(ctx, q, true)
+	if err != nil {
+		return ReadRes{}, err
+	}
+	c, err := newCodec(k.spec, q.Serde)
+	if err != nil {
+		return ReadRes{}, err
+	}
+	defer c.close()
 	res := ReadRes{Messages: []Message{}}
 	if len(from) == 0 {
 		return res, nil
@@ -754,7 +1091,7 @@ func (k *KafkaConn) Read(ctx context.Context, q ReadReq) (ReadRes, error) {
 			if !ok || r.Offset >= end {
 				return
 			}
-			res.Messages = append(res.Messages, kafkaMessage(r))
+			res.Messages = append(res.Messages, c.message(ctx, r))
 			if r.Offset+1 >= end {
 				delete(stop, r.Partition)
 			}
@@ -797,8 +1134,9 @@ func (k *KafkaConn) Read(ctx context.Context, q ReadReq) (ReadRes, error) {
 }
 
 // Tail listens to topics from their end on (partition ≥ 0: only that
-// partition of the one topic), on a client of its own; Close stops it.
-func (k *KafkaConn) Tail(ctx context.Context, topics []string, partition int32) (*Tail, error) {
+// partition of the one topic), on a client of its own, reading each message
+// as serde says and masking it; Close stops it.
+func (k *KafkaConn) Tail(ctx context.Context, topics []string, partition int32, serde Serde) (*Tail, error) {
 	var names []string
 	for _, t := range topics {
 		if t = strings.TrimSpace(t); t != "" {
@@ -821,6 +1159,10 @@ func (k *KafkaConn) Tail(ctx context.Context, topics []string, partition int32) 
 			return nil, fmt.Errorf("%s: %w", n, t.Err)
 		}
 	}
+	c, err := newCodec(k.spec, serde)
+	if err != nil {
+		return nil, err
+	}
 	opts := append([]kgo.Opt(nil), k.opts...)
 	if partition >= 0 && len(names) == 1 {
 		opts = append(opts, kgo.ConsumePartitions(map[string]map[int32]kgo.Offset{names[0]: {partition: kgo.NewOffset().AtEnd()}}))
@@ -829,10 +1171,11 @@ func (k *KafkaConn) Tail(ctx context.Context, topics []string, partition int32) 
 	}
 	cl, err := kgo.NewClient(opts...)
 	if err != nil {
+		c.close()
 		return nil, err
 	}
 	lctx, cancel := context.WithCancel(context.Background())
-	t := &Tail{stop: func() { cancel(); cl.Close() }}
+	t := &Tail{stop: func() { cancel(); cl.Close(); c.close() }}
 	go func() {
 		for {
 			fs := cl.PollFetches(lctx)
@@ -843,7 +1186,7 @@ func (k *KafkaConn) Tail(ctx context.Context, topics []string, partition int32) 
 			got := false
 			fs.EachRecord(func(r *kgo.Record) {
 				got = true
-				t.add(kafkaMessage(r))
+				t.add(c.message(lctx, r))
 			})
 			failed := false
 			fs.EachError(func(topic string, p int32, err error) {

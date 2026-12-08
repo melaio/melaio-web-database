@@ -8,6 +8,7 @@ import (
 
 	"github.com/melaio/melaio-web-db/internal/conn"
 	"github.com/melaio/melaio-web-db/internal/store"
+	"github.com/melaio/melaio-web-db/pkgs/brokerc"
 )
 
 // connectionJSON is what an admin sees: every field but a secret, which is
@@ -20,9 +21,13 @@ func connectionJSON(c conn.Connection) map[string]any {
 			"readOnly": p.ReadOnly, "hasSecret": p.Secret != "",
 		})
 	}
+	params := c.Params
+	if c.Driver == conn.BrokerKafka {
+		params = brokerc.RedactParams(params) // a service's saved password or token: there, empty
+	}
 	m := map[string]any{
 		"id": c.ID, "name": c.Name, "driver": c.Driver,
-		"host": c.Host, "port": c.Port, "database": c.Database, "params": c.Params,
+		"host": c.Host, "port": c.Port, "database": c.Database, "params": params,
 		"profiles": profiles,
 	}
 	if c.SSH != nil {
