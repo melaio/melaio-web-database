@@ -5,6 +5,8 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import { Icon, Logo } from "../components/Icon";
 import { useApp, type View } from "../store/shell";
 import { toggleTheme, useTheme } from "../lib/theme";
+import { createPortal } from "react-dom";
+import { DisplaySettingsDialog } from "../components/DisplaySettings";
 
 /** The drag type the Database tab strip uses (kept for that code). */
 export const DT_TOOL_ITEM = "application/x-bee-tool-item";
@@ -107,7 +109,11 @@ export function WebNav() {
 /** The logo at the right end, as in Melaio One: it opens the signed-in account and the way out. */
 function ServerMenu({ me }: { me: ServerMe | null | undefined }) {
   const [open, setOpen] = useState(false);
+  const [settings, setSettings] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const settingsItem = (
+    <button type="button" role="menuitem" className="bm-item" onClick={() => { setOpen(false); setSettings(true); }}><Icon name="type" size={13} />Display settings…</button>
+  );
   useEffect(() => {
     if (!open) return;
     const off = (e: Event) => {
@@ -132,13 +138,18 @@ function ServerMenu({ me }: { me: ServerMe | null | undefined }) {
                 <Icon name="user" size={13} /><span className="ellipsis">{me.email}</span>
                 {me.isAdmin && <span className="bm-role">Admin</span>}
               </div>
+              {settingsItem}
               <button type="button" role="menuitem" className="bm-item" onClick={() => void signOut(me.csrf)}><Icon name="logOut" size={13} />Sign out</button>
             </>
           ) : (
-            <div className="bm-acct"><Icon name="user" size={13} /><span className="ellipsis">Not signed in</span></div>
+            <>
+              <div className="bm-acct"><Icon name="user" size={13} /><span className="ellipsis">Not signed in</span></div>
+              {settingsItem}
+            </>
           )}
         </div>
       )}
+      {settings && createPortal(<DisplaySettingsDialog onClose={() => setSettings(false)} />, document.body)}
     </div>
   );
 }

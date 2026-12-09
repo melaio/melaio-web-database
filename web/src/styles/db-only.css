@@ -44,4 +44,17 @@
 .webshell > .tabsbar .brand-menu .bm-role { flex: none; margin-left: auto; padding: 0 6px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .webshell > .tabsbar .brand-menu .bm-item { display: flex; align-items: center; gap: 8px; width: 100%; height: calc(30 * var(--u)); padding: 0 10px; border: 0; border-radius: var(--radius-8); background: transparent; color: var(--fg); font: inherit; font-size: var(--fs-sm); font-weight: 600; text-align: left; cursor: pointer; }
 .webshell > .tabsbar .brand-menu .bm-item:hover { background: var(--bg-hover); }
+/* Display settings (components/DisplaySettings.tsx). */
+.dispcfg { display: flex; flex-direction: column; gap: 16px; width: min(560px, calc(100vw - 64px)); }
+.dispcfg-sec { display: flex; flex-direction: column; gap: 10px; }
+.dispcfg-sec > h4 { margin: 0; color: var(--fg-3); font-size: var(--fs-xs); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.dispcfg-row { display: grid; grid-template-columns: minmax(0, 190px) minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.dispcfg-lbl { display: flex; flex-direction: column; gap: 1px; min-width: 0; color: var(--fg); font-size: var(--fs-sm); font-weight: 600; }
+.dispcfg-lbl small { color: var(--fg-3); font-size: var(--fs-xs); font-weight: 400; }
+.dispcfg-row input[type="range"] { width: 100%; margin: 0; accent-color: var(--brand); cursor: pointer; }
+.dispcfg-num { display: inline-flex; align-items: center; gap: 4px; color: var(--fg-3); font-size: var(--fs-xs); }
+/* No spin buttons: they covered the last digit (13.5 read 13.); the slider and ↑/↓ still step it. */
+.dispcfg-num .input { width: calc(72 * var(--u)); height: var(--h-sm); padding: 0 8px; text-align: right; font-variant-numeric: tabular-nums; appearance: textfield; -moz-appearance: textfield; }
+.dispcfg-num .input::-webkit-inner-spin-button,
+.dispcfg-num .input::-webkit-outer-spin-button { margin: 0; -webkit-appearance: none; appearance: none; }
 @media (max-width: 980px) { .webshell > .tabsbar .brandmark { gap: 6px; } .webshell > .tabsbar .brandmark > span { display: none; } }

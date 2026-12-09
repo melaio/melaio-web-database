@@ -9,6 +9,17 @@
           const saved = localStorage.getItem("melaio.theme") || localStorage.getItem("melaio.login.theme");
           if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
         } catch { /* private mode: the dark look */ }
+        // The text size (src/lib/textsize.ts), so the page does not paint at the default first.
+        try {
+          const px = Number(localStorage.getItem("melaio.textSize"));
+          if (px >= 12 && px <= 20) {
+            const s = document.documentElement.style;
+            s.setProperty("--fs", px + "px");
+            s.setProperty("--fs-sm", px - 1 + "px");
+            s.setProperty("--fs-xs", px - 2 + "px");
+            s.setProperty("--fs-mono", px - 1.5 + "px");
+          }
+        } catch { /* private mode: the default size */ }
       })();
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />

@@ -193,20 +193,22 @@ export type Side = "left" | "right";
 export const sideOf = (t?: DBTab): Side => (t?.side === "right" ? "right" : "left");
 
 /** Database UI preferences, kept with the Database workspace. */
-export interface DBGridConfig { fontSize?: number; lineHeight?: number; rowHeight?: number }
+/** maxColWidth: the widest a column opens at (px); dragging its edge goes past it. */
+export interface DBGridConfig { fontSize?: number; lineHeight?: number; rowHeight?: number; maxColWidth?: number }
 /** hideAddr: hosts and ports blurred on screen (screen sharing, demos). */
 export interface DBConfig { grid?: DBGridConfig; hideAddr?: boolean }
-export const DB_GRID_DEFAULT: Required<DBGridConfig> = { fontSize: 12.5, lineHeight: 20, rowHeight: 32 };
+export const DB_GRID_DEFAULT: Required<DBGridConfig> = { fontSize: 13.5, lineHeight: 21, rowHeight: 32, maxColWidth: 360 };
 const clampNum = (v: unknown, min: number, max: number, fallback: number) => {
   const n = typeof v === "number" && Number.isFinite(v) ? v : fallback;
   return Math.min(max, Math.max(min, n));
 };
 export const dbGridConfig = (config?: DBConfig): Required<DBGridConfig> => {
   const g = config?.grid ?? {};
-  const fontSize = clampNum(g.fontSize, 10, 16, DB_GRID_DEFAULT.fontSize);
-  const lineHeight = clampNum(g.lineHeight, 16, 28, DB_GRID_DEFAULT.lineHeight);
-  const rowHeight = Math.min(48, Math.max(clampNum(g.rowHeight, 24, 48, DB_GRID_DEFAULT.rowHeight), Math.ceil(lineHeight + 10)));
-  return { fontSize, lineHeight, rowHeight };
+  const fontSize = clampNum(g.fontSize, 10, 20, DB_GRID_DEFAULT.fontSize);
+  const lineHeight = clampNum(g.lineHeight, 16, 32, DB_GRID_DEFAULT.lineHeight);
+  const rowHeight = Math.min(56, Math.max(clampNum(g.rowHeight, 24, 56, DB_GRID_DEFAULT.rowHeight), Math.ceil(lineHeight + 10)));
+  const maxColWidth = Math.round(clampNum(g.maxColWidth, 160, 1200, DB_GRID_DEFAULT.maxColWidth));
+  return { fontSize, lineHeight, rowHeight, maxColWidth };
 };
 
 const KEY = "melaio:db";

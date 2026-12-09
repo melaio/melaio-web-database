@@ -88,7 +88,7 @@
 .dbx-filter { padding: 6px 10px; flex: none; }
 .dbx-filter .input { width: 100%; box-sizing: border-box; }
 .dbx-tree { flex: 1; min-height: 0; overflow: auto; padding: 4px 0 12px; }
-.dbx-node { display: flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: var(--fs-sm); color: var(--fg-2); cursor: pointer; user-select: none; min-width: 0; }
+.dbx-node { display: flex; align-items: center; gap: 6px; padding: var(--dbx-tree-py, 3px) 10px; font-size: var(--fs-sm); color: var(--fg-2); cursor: pointer; user-select: none; min-width: 0; }
 .dbx-node:hover { background: var(--bg-hover); color: var(--fg); }
 .dbx-node > svg { flex: none; color: var(--fg-3); }
 .dbx-node .grow { flex: 1; min-width: 0; }

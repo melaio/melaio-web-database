@@ -1129,7 +1129,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
    ===================================================================== */
 :root {
   --font-ui: "Nunito", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-  --fs: 13.5px; --fs-sm: 12.5px; --fs-xs: 11.5px;
+  /* The default text size; lib/textsize.ts overrides these on <html> with the user's pick. */
+  --fs: 14.5px; --fs-sm: 13.5px; --fs-xs: 12.5px; --fs-mono: 13px;
   --radius: 9px; --radius-lg: 14px;
   --h-tabs: calc(34 * var(--u)); --h-toolbar: calc(48 * var(--u)); --row: calc(30 * var(--u));
   --h-xs: calc(24 * var(--u)); --h-sm: calc(28 * var(--u)); --h-md: calc(32 * var(--u));

@@ -38,6 +38,7 @@ import { DB_GRID_DEFAULT, browses, connLabel, connURI, dbConns, dbGridConfig, de
 import { DRIVER_DBMS, dbmsLabel, detect, fmtPct, metricsOf, parsePlan, planOfResult, shares, type Dbms } from "../lib/explain";
 import { useExplain } from "../store/explain";
 import { DeleteButton, Dialog, ErrLine, SecretInput } from "./ssh/parts";
+import { DisplaySettingsDialog } from "../components/DisplaySettings";
 import { RedisNav, RedisWorkspace, redisViews } from "./Redis";
 import { ESNav, ESWorkspace } from "./Elastic";
 import { S3Nav, S3Workspace } from "./S3";
@@ -1464,7 +1465,7 @@ function Elapsed() {
 
 /** A column's width guessed from its header and some of its values. */
 function guessWidth(name: string, type: string, texts: string[], max = 360, fontSize = DB_GRID_DEFAULT.fontSize) {
-  const mono = fontSize / DB_GRID_DEFAULT.fontSize;
+  const mono = fontSize / 12.5; // 7.6px is a mono character at 12.5px
   const head = name.length * 7.8 + type.length * 6.4 + 42;
   const body = texts.reduce((m, t) => Math.max(m, Math.min(t.length, 240)), 0) * 7.6 * mono + 20;
   return Math.round(Math.min(max, Math.max(64, head, body)));
@@ -1859,8 +1860,8 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   const toggleBlur = (c: string) => useDB.getState().patchTab(tab.id, { blurred: blurred.includes(c) ? blurred.filter((x) => x !== c) : [...blurred, c] });
   const toggleSeen = (c: string) => setSeen((s) => (s.cols.includes(c) ? { cols: s.cols.filter((x) => x !== c), cells: s.cells.filter((k) => !k.endsWith("\u0000" + c)) } : { ...s, cols: [...s.cols, c] }));
   const shown = ruled.order.filter((c) => !hidden.includes(c)); // the columns on screen, in order
-  const widthReset = useMemo(() => `${colKey}\u0001${grid.fontSize}`, [colKey, grid.fontSize]);
-  const cw = useColWidths(widthReset, (n, max) => guessWidth(n, typeOf(n), res ? res.rows.slice(0, 80).map((x) => cellText(x[cols.indexOf(n)] ?? null)) : [], max, grid.fontSize));
+  const widthReset = useMemo(() => `${colKey}\u0001${grid.fontSize}\u0001${grid.maxColWidth}`, [colKey, grid.fontSize, grid.maxColWidth]);
+  const cw = useColWidths(widthReset, (n, max) => guessWidth(n, typeOf(n), res ? res.rows.slice(0, 80).map((x) => cellText(x[cols.indexOf(n)] ?? null)) : [], max ?? grid.maxColWidth, grid.fontSize));
   const orig = (i: number, c: string): DBValue => res!.rows[i][cols.indexOf(c)];
   const valueAt = (i: number, c: string): DBValue => (edits[i] && c in edits[i] ? edits[i][c] : orig(i, c));
   const canEdit = (c: string) => editable && !BINARY.test(typeOf(c));
@@ -2213,7 +2214,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
             extra={<>
               {tab.hidden && ruled.hide.length > 0 && <button className="btn ghost xs" title="Hide what the column rules hide again" onClick={() => useDB.getState().patchTab(tab.id, { hidden: undefined })}>Rules' pick</button>}
               <button className="btn ghost xs" title="Columns placed first or last, or hidden, in every table" onClick={() => { close(); setRulesOpen(true); }}>Column rules…</button>
-              <button className="btn ghost xs" title="Font size, line height and row height for database grids" onClick={() => { close(); setConfigOpen(true); }}>Grid config…</button>
+              <button className="btn ghost xs" title="Text size, spacing, and the grid's font, line, row and column width" onClick={() => { close(); setConfigOpen(true); }}>Display settings…</button>
             </>} />}
         </PopButton>}
         {!docs && moved > 0 && <button className={"btn ghost sm" + (tab.raw ? "" : " on")} onClick={() => useDB.getState().patchTab(tab.id, { raw: !tab.raw || undefined })}
@@ -2268,7 +2269,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
       {values && <ValuesDialog tab={tab} conn={conn} col={values} where={where} onClose={() => setValues(undefined)}
         onApply={(c) => { setValues(undefined); applyWhere(where ? `(${where}) AND ${c}` : c); }} />}
       {rulesOpen && <ColumnRules onClose={() => setRulesOpen(false)} />}
-      {configOpen && <DBGridConfigDialog onClose={() => setConfigOpen(false)} />}
+      {configOpen && <DisplaySettingsDialog onClose={() => setConfigOpen(false)} />}
       {!docs && cols.length > 0 && !shown.length && <div className="dbx-hint">Every column is hidden — pick some in Columns.</div>}
       {editable && conn.driver === "clickhouse" && <div className="dbx-hint">ClickHouse saves edits as mutations (ALTER TABLE … UPDATE / DELETE): they rewrite data parts and can be slow on big tables. A row is found by all its values; key columns (ORDER BY) can't be changed.</div>}
       {editable && conn.driver !== "clickhouse" && !keyCols.length && <div className="dbx-hint">This table has no primary key: a row you edit or delete is found by all its values — when two rows are the same, nothing is saved.</div>}
@@ -2940,44 +2941,6 @@ function ColumnRules({ onClose }: { onClose(): void }) {
         </div>
         <div className="hint">A moved column shows ⇤ (first) or ⇥ (last) in its header, and the bar says “Rules · n moved” — click it to see a table in its own order. Hidden columns come back in Columns.
           A blurred column's values stay blurred (for screenshots and presenting) — the eye in its header shows them, a click shows one cell.</div>
-      </div>
-    </Dialog>
-  );
-}
-
-function DBGridConfigDialog({ onClose }: { onClose(): void }) {
-  const [grid, setGrid] = useState<Required<DBGridConfig>>(() => dbGridConfig(useDB.getState().config));
-  const put = (p: DBGridConfig) => setGrid((g) => dbGridConfig({ grid: { ...g, ...p } }));
-  const save = () => { useDB.getState().setGridConfig(grid); onClose(); };
-  const reset = () => setGrid(DB_GRID_DEFAULT);
-  const field = (label: string, key: keyof DBGridConfig, min: number, max: number, step: number) => (
-    <label className="dbx-gridcfg-field">
-      <span>{label}</span>
-      <input className="input mono" type="number" min={min} max={max} step={step} value={grid[key]}
-        onChange={(e) => put({ [key]: Number(e.target.value) } as DBGridConfig)} />
-    </label>
-  );
-  return (
-    <Dialog title="Grid config" sub="Database result rows" plain onClose={onClose} onSubmit={save}
-      foot={<><button type="button" className="btn ghost" onClick={reset}>Reset</button><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="submit" className="btn primary">Save</button></>}>
-      <div className="dbx-gridcfg">
-        <div className="dbx-gridcfg-fields">
-          {field("Font", "fontSize", 10, 16, 0.5)}
-          {field("Line", "lineHeight", 16, 28, 1)}
-          {field("Row", "rowHeight", 24, 48, 1)}
-        </div>
-        <div className="dbx-gridcfg-preview" style={gridCSS(grid)}>
-          <div className="dbx-grid-wrap">
-            <table className="dbx-grid fixed">
-              <colgroup><col style={{ width: 52 }} /><col style={{ width: 116 }} /><col style={{ width: 164 }} /><col /></colgroup>
-              <thead><tr><th className="rn">#</th><th>id</th><th>name</th><th className="fill" /></tr></thead>
-              <tbody>
-                <tr><td className="rn">1</td><td className="num">1024</td><td>database_result</td><td className="fill" /></tr>
-                <tr><td className="rn">2</td><td className="num">1025</td><td>customer_events</td><td className="fill" /></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
       </div>
     </Dialog>
   );
@@ -6244,8 +6207,8 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
   const gwrap = useRef<HTMLDivElement>(null);
   const win = useRowWindow(gwrap, order.length, mode, grid.rowHeight);
   useEffect(() => { gwrap.current?.scrollTo({ top: 0 }); }, [r]);
-  const widthReset = useMemo(() => ({ r, fontSize: grid.fontSize }), [r, grid.fontSize]);
-  const cw = useColWidths(widthReset, (n, max) => { const j = +n, c = r.columns[j]; return guessWidth(c?.name ?? "", c?.type ?? "", r.rows.slice(0, 80).map((x) => cellText(x[j] ?? null)), max ?? (plan ? 1600 : 360), grid.fontSize); });
+  const widthReset = useMemo(() => ({ r, fontSize: grid.fontSize, maxColWidth: grid.maxColWidth }), [r, grid.fontSize, grid.maxColWidth]);
+  const cw = useColWidths(widthReset, (n, max) => { const j = +n, c = r.columns[j]; return guessWidth(c?.name ?? "", c?.type ?? "", r.rows.slice(0, 80).map((x) => cellText(x[j] ?? null)), max ?? (plan ? 1600 : grid.maxColWidth), grid.fontSize); });
   /** A click adds the column to the sort (ascending) or turns its direction; ⇧-click sorts by it alone; the menu replaces, removes or clears. */
   const sortBy = (j: number, desc?: boolean, only = false) => setSort((s) => {
     const at = s.findIndex((t) => t.j === j);
@@ -6346,10 +6309,10 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
         <button className={mode === "text" ? "on" : ""} title="Text — a plan line by line, rows as an aligned table" onClick={() => setMode("text")}><Icon name="file" size={13} /></button>
         {hint && <button title="Open in Explain — the plan as a map" onClick={() => onPlan?.(hint.dbms, hint.text)}><Icon name="chart" size={13} /></button>}
         {picked && mode === "grid" && <button className={record ? "on" : ""} title="The picked row as fields and values" onClick={() => setRecord(!record)}><Icon name="columns" size={13} /></button>}
-        {mode === "grid" && <button title="Grid config" onClick={() => setConfigOpen(true)}><Icon name="settings" size={13} /></button>}
+        {mode === "grid" && <button title="Display settings" onClick={() => setConfigOpen(true)}><Icon name="settings" size={13} /></button>}
       </div>
     </div>
-    {configOpen && <DBGridConfigDialog onClose={() => setConfigOpen(false)} />}
+    {configOpen && <DisplaySettingsDialog onClose={() => setConfigOpen(false)} />}
     <div className="dbx-selbar">
       {mode === "grid" && (picked ? <span className="dbx-picked">Row {order.indexOf(sel!) + 1} picked</span> : <span className="faint">Click a row to pick it — double-click shows its fields</span>)}
       <span className="spacer" />
