@@ -660,7 +660,7 @@ func (s *Service) OpenS3Profile(ctx context.Context, id, profileName string) (*s
 	}
 	// Same scheme and port as the probe: a bare host is http unless the params
 	// ask for TLS, and Addr carries the port the S3 client must dial.
-	cfg, err := s3c.Parse(schemeOf(c)+"://"+c.Addr(), c.Params)
+	cfg, err := s3c.Parse(s3Endpoint(c), c.Params)
 	if err != nil {
 		return nil, nil, err
 	}

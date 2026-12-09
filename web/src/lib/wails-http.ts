@@ -178,9 +178,12 @@ function s3Parts(host: string | undefined, port: number | undefined, params: str
     if (!n && hp[2]) n = Number(hp[2]);
     h = hp[1];
   }
-  if (!h) {
-    h = `s3.${q.get("region") || "us-east-1"}.amazonaws.com`;
+  // Empty or AWS's global endpoint: the region's own (the global one refuses opt-in regions' buckets).
+  if (!h || /^s3(-external-1)?\.amazonaws\.com$/i.test(h)) h = `s3.${q.get("region") || "us-east-1"}.amazonaws.com`;
+  // AWS is always https on 443.
+  if (/\.amazonaws\.com$/i.test(h)) {
     q.set("tls", "true");
+    n = 443;
   }
   if (!n) n = q.get("tls") === "true" ? 443 : 80;
   return { host: h, port: n, params: q.toString() };

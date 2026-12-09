@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
@@ -97,6 +98,21 @@ func BucketNames(s string) []string {
 		}
 	}
 	return out
+}
+
+// regionalAWS turns AWS's global endpoint (s3.amazonaws.com, s3-external-1) into
+// the region's own, https://s3.<region>.amazonaws.com: the global one refuses the
+// buckets of opt-in regions such as ap-east-1 (SDKs like minio-go do the same).
+// Any other endpoint is kept as it is.
+func regionalAWS(ep, region string) string {
+	u, err := url.Parse(ep)
+	if ep == "" || err != nil || region == "" {
+		return ep
+	}
+	if h := strings.ToLower(u.Hostname()); h != "s3.amazonaws.com" && h != "s3-external-1.amazonaws.com" {
+		return ep
+	}
+	return "https://s3." + region + ".amazonaws.com"
 }
 
 func okAuth(a string) bool {
@@ -194,7 +210,7 @@ func New(ctx context.Context, c Config) (*Client, error) {
 		})
 		cfg.Credentials = aws.NewCredentialsCache(prov)
 	}
-	ep := EndpointURL(c.Endpoint)
+	ep := regionalAWS(EndpointURL(c.Endpoint), cfg.Region)
 	cl := s3.NewFromConfig(cfg, func(o *s3.Options) {
 		o.UsePathStyle = c.PathStyle
 		if ep != "" {
@@ -315,6 +331,9 @@ func (c *Client) CheckBucket(ctx context.Context, bucket string) (Bucket, error)
 	}
 	r, err := c.S3.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(bucket)})
 	if err != nil {
+		if where := bucketRegion(err); where != "" && where != c.region {
+			return Bucket{}, &Error{Kind: KindRegion, Err: err, Msg: fmt.Sprintf("bucket %s is in %s, but the connection signs for %s: set Region to %s", bucket, where, c.region, where)}
+		}
 		return Bucket{}, c.Explain(err)
 	}
 	reg := aws.ToString(r.BucketRegion)
@@ -332,7 +351,18 @@ const (
 	KindNetwork  = "network"   // the endpoint couldn't be reached
 	// KindUnsupported: the service doesn't implement the feature (object tags, say).
 	KindUnsupported = "unsupported"
+	// KindRegion: the bucket is in another region than the connection signs for.
+	KindRegion = "region"
 )
+
+// bucketRegion is the region S3 names in a refusal's x-amz-bucket-region ("" when none).
+func bucketRegion(err error) string {
+	var re *awshttp.ResponseError
+	if errors.As(err, &re) && re.Response != nil && re.Response.Response != nil {
+		return re.Response.Header.Get("x-amz-bucket-region")
+	}
+	return ""
+}
 
 // Error is a failure said plainly; Kind tells which.
 type Error struct {

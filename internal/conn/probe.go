@@ -45,6 +45,25 @@ func schemeOf(c Connection) string {
 	return "http"
 }
 
+// s3Endpoint is an S3 connection's base URL. An AWS host (*.amazonaws.com) is
+// always https on its own port, and AWS's global endpoint (s3.amazonaws.com)
+// becomes the region's (s3.<region>.amazonaws.com): the global one refuses the
+// buckets of opt-in regions such as ap-east-1 — SDKs like minio-go do the same.
+// Any other host (MinIO, R2…) keeps its scheme and port.
+func s3Endpoint(c Connection) string {
+	host := strings.ToLower(strings.TrimSpace(c.Host))
+	if !strings.HasSuffix(host, ".amazonaws.com") {
+		return schemeOf(c) + "://" + c.Addr()
+	}
+	if host == "s3.amazonaws.com" || host == "s3-external-1.amazonaws.com" {
+		q, _ := url.ParseQuery(strings.TrimPrefix(strings.TrimSpace(c.Params), "?"))
+		if reg := strings.TrimSpace(q.Get("region")); reg != "" {
+			host = "s3." + reg + ".amazonaws.com"
+		}
+	}
+	return "https://" + host
+}
+
 // probeRedis signs in, answers PING and lists the numbered databases Redis
 // offers.
 func probeRedis(ctx context.Context, c Connection, p Profile, dial dbc.DialFunc) (string, []string, error) {
@@ -235,7 +254,7 @@ func probeS3(ctx context.Context, c Connection, p Profile, dial dbc.DialFunc) (s
 	if names := s3c.BucketNames(q.Get("buckets")); len(names) > 0 {
 		return probeS3Buckets(ctx, c, p, dial, region, names)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, schemeOf(c)+"://"+c.Addr()+"/", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s3Endpoint(c)+"/", nil)
 	if err != nil {
 		return "", nil, err
 	}
@@ -269,12 +288,14 @@ func probeS3(ctx context.Context, c Connection, p Profile, dial dbc.DialFunc) (s
 
 // probeS3Buckets signs a HeadBucket (path-style) for each name: the ones that
 // answer 200 are the databases; none of them means the test fails with the first refusal.
+// A bucket in another region than the connection's is refused (400 or 301, no body
+// on a HEAD) with x-amz-bucket-region saying where it is: the error names it.
 func probeS3Buckets(ctx context.Context, c Connection, p Profile, dial dbc.DialFunc, region string, names []string) (string, []string, error) {
 	cl := probeClient(dial, 20*time.Second)
 	dbs := make([]string, 0, len(names))
 	var first error
 	for _, b := range names {
-		req, err := http.NewRequestWithContext(ctx, http.MethodHead, schemeOf(c)+"://"+c.Addr()+"/"+url.PathEscape(b), nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, s3Endpoint(c)+"/"+url.PathEscape(b), nil)
 		if err != nil {
 			return "", nil, err
 		}
@@ -285,10 +306,15 @@ func probeS3Buckets(ctx context.Context, c Connection, p Profile, dial dbc.DialF
 			return "", nil, err
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusOK {
+		where := resp.Header.Get("x-amz-bucket-region")
+		switch {
+		case resp.StatusCode == http.StatusOK:
 			dbs = append(dbs, b)
-		} else if first == nil {
-			first = fmt.Errorf("bucket %s: the S3 endpoint answered %s (403: the key isn't allowed into it; 301: it is in another region)", b, resp.Status)
+		case first != nil:
+		case where != "" && where != region:
+			first = fmt.Errorf("bucket %s is in %s, but the connection signs for %s: set Region to %s", b, where, region, where)
+		default:
+			first = fmt.Errorf("bucket %s: the S3 endpoint answered %s (400: usually the wrong Region, or an endpoint that doesn't take path-style; 403: the key isn't allowed into it; 301: it is in another region)", b, resp.Status)
 		}
 	}
 	if len(dbs) == 0 {
