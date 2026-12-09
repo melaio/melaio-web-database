@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { Icon } from "../components/Icon";
+import { PanelEdge } from "../components/PanelEdge";
 import { Select } from "../components/Select";
 import { askText } from "../lib/menu";
 import { api, errMsg, isCancelled } from "../lib/ipc";
@@ -121,6 +122,7 @@ function MessageDetail({ conn, m: picked, serde, onClose }: { conn: string; m: B
   };
   return (
     <div className="bk-panel">
+      <PanelEdge name="bk" />
       <div className="bk-ph">
         <Icon name="message" size={13} />
         <b className="mono ellipsis grow" title={`${m.topic} · partition ${m.partition} · offset ${m.offset}`}>{m.topic} · {m.partition} · {m.offset}</b>
@@ -669,6 +671,7 @@ function GroupPanel({ conn, name, tick, onClose, onChanged }: { conn: string; na
   const g = info?.group;
   return (
     <div className="bk-panel">
+      <PanelEdge name="bk" />
       <div className="bk-ph">
         <Icon name="users" size={13} />
         <b className="mono ellipsis grow" title={name}>{name}</b>

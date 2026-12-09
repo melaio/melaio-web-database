@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { Icon } from "../components/Icon";
+import { PanelEdge } from "../components/PanelEdge";
 import { Select } from "../components/Select";
 import { Seg } from "../components/Seg";
 import { askText, openMenu } from "../lib/menu";
@@ -170,6 +171,7 @@ function StreamPanel({ conn, s, onClose, onRead, onEdit, onAct }: { conn: string
   const [tab, setTab] = useState<"overview" | "consumers">("overview");
   return (
     <div className="bk-panel">
+      <PanelEdge name="bk" />
       <div className="bk-ph">
         <Icon name="rows" size={13} />
         <b className="mono ellipsis grow" title={s.name}>{s.name}</b>
@@ -387,6 +389,7 @@ export function NatsMessageDetail({ m, onClose, actions }: { m: BrokerMessage; o
   const json = pretty(m);
   return (
     <div className="bk-panel">
+      <PanelEdge name="bk" />
       <div className="bk-ph">
         <Icon name="message" size={13} />
         <b className="mono ellipsis grow" title={m.topic}>{m.topic}{m.offset ? ` · ${m.offset}` : ""}</b>
@@ -701,6 +704,7 @@ function EntryPanel({ conn, bucket, k, onClose, onEdit, onChanged }: { conn: str
   const current = res?.entry?.revision;
   return (
     <div className="bk-panel">
+      <PanelEdge name="bk" />
       <div className="bk-ph">
         <Icon name="key" size={13} />
         <b className="mono ellipsis grow" title={k}>{k}</b>

@@ -26,7 +26,7 @@
 /* a list on the left, the picked item's panel on the right */
 .bk-split { flex: 1; min-height: 0; display: flex; }
 .bk-list { flex: 1; min-width: 0; overflow: auto; display: flex; flex-direction: column; }
-.bk-panel { flex: none; width: 480px; max-width: 55%; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--bg-main); }
+.bk-panel { flex: none; position: relative; width: var(--w-bk-panel, 480px); max-width: calc(100% - 240px); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--bg-main); }
 .bk-ph { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); flex: none; }
 .bk-ph > svg { color: var(--fg-3); flex: none; }
 .bk-ph .grow { flex: 1; min-width: 0; }

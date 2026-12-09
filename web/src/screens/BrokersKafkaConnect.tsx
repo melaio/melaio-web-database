@@ -4,6 +4,7 @@
 // working (AC5). A connection naming none of a service only says how to add it.
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
+import { PanelEdge } from "../components/PanelEdge";
 import { Select } from "../components/Select";
 import { api, errMsg, isCancelled } from "../lib/ipc";
 import type { BrokerTailState, KafkaConnectActionReq, KafkaConnectCluster, KafkaConnectorInfo, KafkaConnectPlugin, KafkaConnectValidation, KafkaKsqlLists, KafkaKsqlResult, KafkaKsqlSource, KafkaRedpandaState } from "../lib/types";
@@ -136,6 +137,7 @@ function ConnectorPanel({ conn, cluster, name, tick, onClose, onChanged, onEdit 
   const config = Object.entries(info?.config ?? {}).sort(([a], [b]) => a.localeCompare(b));
   return (
     <div className="bk-panel">
+      <PanelEdge name="bk" />
       <div className="bk-ph">
         <Icon name="plug" size={13} />
         <b className="mono ellipsis grow" title={name}>{name}</b>
@@ -374,6 +376,7 @@ export function KsqlPage({ conn }: { conn: string }) {
           {results?.map((r, i) => <KsqlAnswer key={i} r={r} />)}
         </div>
         <div className="bk-panel">
+          <PanelEdge name="bk" />
           {infoErr && <div className="bk-note"><ErrLine err={infoErr} /></div>}
           {!info && !infoErr && <div className="dbx-empty"><span className="spinner" /></div>}
           {info && (

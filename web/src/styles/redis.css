@@ -30,6 +30,9 @@
 /* the line between the keys and the value: drag it */
 .rds-gutter { flex: none; width: 5px; margin: 0 -2px; position: relative; z-index: 2; cursor: col-resize; background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat; }
 .rds-gutter:hover, body.resizing-x .rds-gutter { background-image: linear-gradient(var(--brand), var(--brand)); background-size: 2px 100%; }
+/* PanelEdge: the resize handle on a right panel's left edge (the panel is position: relative). */
+.panel-edge { position: absolute; top: 0; bottom: 0; left: -3px; width: 6px; z-index: 3; cursor: col-resize; touch-action: none; outline: none; }
+.panel-edge:hover, .panel-edge:focus-visible, body.resizing-x .panel-edge:active { background: linear-gradient(var(--brand), var(--brand)) center / 2px 100% no-repeat; }
 .rds-keys-in { flex: 1; min-height: 0; overflow: auto; padding: 2px 0; }
 .rds-key, .rds-folder { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: var(--fs-sm); color: var(--fg-2); cursor: pointer; user-select: none; min-width: 0; }
 .rds-key:hover, .rds-folder:hover { background: var(--bg-hover); color: var(--fg); }

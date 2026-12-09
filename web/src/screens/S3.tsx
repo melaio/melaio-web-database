@@ -5,6 +5,7 @@ import "../styles/s3.css";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { create } from "zustand";
 import { Icon } from "../components/Icon";
+import { PanelEdge } from "../components/PanelEdge";
 import { api, errMsg, isCancelled } from "../lib/ipc";
 import { keyClick } from "../lib/a11y";
 import { askText } from "../lib/menu";
@@ -676,6 +677,7 @@ function ObjectDetail({ conn, bucket, objKey, onClose }: { conn: VaultEntry; buc
 
   return (
     <aside className="s3-detail" data-s3="object-detail">
+      <PanelEdge name="s3" />
       <div className="s3-detail-head">
         <Icon name="file" size={13} />
         <span className="mono ellipsis grow" title={objKey}>{objKey.split("/").pop()}</span>

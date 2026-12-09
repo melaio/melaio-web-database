@@ -5,6 +5,7 @@
 // without a registry URL only says how to add one.
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../components/Icon";
+import { PanelEdge } from "../components/PanelEdge";
 import { Select } from "../components/Select";
 import { askText } from "../lib/menu";
 import { api, errMsg, isCancelled } from "../lib/ipc";
@@ -145,6 +146,7 @@ function SubjectPanel({ conn, subject, tick, onClose, onChanged, onNewVersion }:
   };
   return (
     <div className="bk-panel">
+      <PanelEdge name="bk" />
       <div className="bk-ph">
         <Icon name="file" size={13} />
         <b className="mono ellipsis grow" title={subject}>{subject}</b>

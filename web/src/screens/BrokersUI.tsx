@@ -8,6 +8,7 @@ import "../styles/redis.css";
 import "../styles/brokers.css";
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../components/Icon";
+import { PanelEdge } from "../components/PanelEdge";
 import { Select } from "../components/Select";
 import { dbIconUrl } from "../lib/dbicons";
 import { askText, openMenu } from "../lib/menu";
@@ -455,6 +456,7 @@ function TopicPanel({ conn, name, onClose, onChanged }: { conn: string; name: st
   const bySize = Object.entries(info?.sizeByBroker ?? {}).map(([b, n]) => `broker ${b}: ${fmtBytes(n)}`).join(" · ");
   return (
     <div className="bk-panel">
+      <PanelEdge name="bk" />
       <div className="bk-ph">
         <Icon name="rows" size={13} />
         <b className="mono ellipsis grow" title={name}>{name}</b>

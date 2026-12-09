@@ -54,7 +54,7 @@
 .s3-num { text-align: right; font-variant-numeric: tabular-nums; }
 .s3-more { display: flex; justify-content: center; padding: 10px; }
 
-.s3-detail { width: 380px; flex: none; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--bg-panel); }
+.s3-detail { position: relative; width: var(--w-s3-panel, 380px); max-width: calc(100% - 240px); flex: none; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--bg-panel); }
 .s3-detail-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
 .s3-detail-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .s3-props { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; margin: 0; font-size: var(--fs-xs); }

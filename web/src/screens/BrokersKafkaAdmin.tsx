@@ -8,6 +8,7 @@
 // Prometheus.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Icon } from "../components/Icon";
+import { PanelEdge } from "../components/PanelEdge";
 import { askText, openMenu } from "../lib/menu";
 import { api, errMsg, isCancelled } from "../lib/ipc";
 import type { KafkaBrokerConfig, KafkaBrokerDetail, KafkaClusterBroker, KafkaClusterInfo, KafkaMetric, KafkaMetricSeries, KafkaMetricsRes, KafkaPartitionMove, KafkaReassignment, KafkaTopicConfig, KafkaTopicInfo } from "../lib/types";
@@ -167,6 +168,7 @@ function BrokerPanel({ conn, id, onClose }: { conn: string; id: number; onClose(
   }, [info, only, q]);
   return (
     <div className="bk-panel">
+      <PanelEdge name="bk" />
       <div className="bk-ph">
         <Icon name="server" size={13} />
         <b className="grow">Broker {id}</b>

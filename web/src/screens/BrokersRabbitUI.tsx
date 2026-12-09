@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { Icon } from "../components/Icon";
+import { PanelEdge } from "../components/PanelEdge";
 import { Select } from "../components/Select";
 import { askText, openMenu } from "../lib/menu";
 import { api, errMsg, isCancelled } from "../lib/ipc";
@@ -260,6 +261,7 @@ function QueuePanel({ conn, name, onClose, onRead, onAct }: { conn: string; name
   const q = info?.queue;
   return (
     <div className="bk-panel">
+      <PanelEdge name="bk" />
       <div className="bk-ph">
         <Icon name="rows" size={13} />
         <b className="mono ellipsis grow" title={name}>{name}</b>
@@ -432,6 +434,7 @@ export function RabbitMessageDetail({ m, onClose, actions }: { m: BrokerMessage;
   const props = Object.entries(m.props ?? {}).sort(([a], [b]) => a.localeCompare(b));
   return (
     <div className="bk-panel">
+      <PanelEdge name="bk" />
       <div className="bk-ph">
         <Icon name="message" size={13} />
         <b className="mono ellipsis grow" title={m.topic}>{m.topic || "(no routing key)"}</b>
@@ -604,6 +607,7 @@ function ExchangePanel({ conn, name, onClose, onDelete }: { conn: string; name: 
   const e = info?.exchange;
   return (
     <div className="bk-panel">
+      <PanelEdge name="bk" />
       <div className="bk-ph">
         <Icon name="route" size={13} />
         <b className="mono ellipsis grow" title={exLabel(name)}>{exLabel(name)}</b>
