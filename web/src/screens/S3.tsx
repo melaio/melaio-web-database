@@ -192,7 +192,7 @@ function BucketListView({ conn, onOpen }: { conn: VaultEntry; onOpen(bucket: str
           <input className="input search rds-search" value={q} placeholder="Filter buckets" onChange={(e) => setQ(e.target.value)} />
         )}
         {res && !res.listDenied && (
-          <span className="faint rds-count">{buckets.length} {buckets.length === 1 ? "bucket" : "buckets"}</span>
+          <span className="faint rds-count" title={res.fixed ? "The buckets set on the connection (its Buckets field), not every bucket of the account" : undefined}>{buckets.length} {buckets.length === 1 ? "bucket" : "buckets"}{res.fixed ? " · set on the connection" : ""}</span>
         )}
         <span className="spacer" />
         {!res?.listDenied && (

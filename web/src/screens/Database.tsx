@@ -6811,6 +6811,9 @@ export function ConnEditor({ draft, onClose, connectOnSave = true }: { draft: Pa
             <input className="input mono" value={pv("region")} placeholder="us-east-1" spellCheck={false} onChange={(x) => setP({ region: x.target.value.trim() || undefined })} />
           </label>
           <label className="dbx-check"><input type="checkbox" checked={pv("pathStyle") === "true"} onChange={(x) => setP({ pathStyle: x.target.checked ? "true" : undefined })} /><span>Path-style addressing</span><Tip text="endpoint/bucket/key instead of bucket.endpoint/key — MinIO and most self-hosted services need it." /></label>
+          <label className="f"><span className="vault-lbl">Buckets (optional)<Tip text="Comma-separated. When set, the browser shows these buckets instead of listing them all (ListBuckets), and Test connection checks each one — for a key allowed into some buckets but not to list every bucket. What the key may do in them is still up to its IAM policy." /></span>
+            <input className="input mono" value={pv("buckets")} placeholder="empty — list every bucket (ListBuckets)" spellCheck={false} onChange={(x) => setP({ buckets: x.target.value.replace(/\s+/g, "") || undefined })} />
+          </label>
         </> : <>
           {mongo && <div className="f"><span className="vault-lbl">Connect to</span><Seg value={mKind} onChange={pickKind} options={[{ v: "single", label: "One server" }, { v: "set", label: "Replica set" }, { v: "srv", label: "Atlas / SRV" }]} /></div>}
           {mongo && mKind !== "single" ? (

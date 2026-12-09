@@ -22,6 +22,7 @@ import (
 
 	"github.com/melaio/melaio-web-db/internal/dbc"
 	"github.com/melaio/melaio-web-db/internal/esc"
+	"github.com/melaio/melaio-web-db/internal/s3c"
 )
 
 // emptyPayloadSHA is SHA-256 of an empty body, the payload hash of every
@@ -219,7 +220,9 @@ func probeElastic(ctx context.Context, c Connection, p Profile, dial dbc.DialFun
 	return got.Version.Number, dbs, nil
 }
 
-// probeS3 signs a ListBuckets and lists the buckets as databases.
+// probeS3 signs a ListBuckets and lists the buckets as databases. A connection
+// that names its buckets (buckets param) checks each with a HEAD instead: its key
+// may be allowed into them without being allowed to list them all.
 func probeS3(ctx context.Context, c Connection, p Profile, dial dbc.DialFunc) (string, []string, error) {
 	if p.User == "" || p.Secret == "" {
 		return "", nil, errors.New("an S3 profile needs an access key in user and a secret key in secret")
@@ -228,6 +231,9 @@ func probeS3(ctx context.Context, c Connection, p Profile, dial dbc.DialFunc) (s
 	region := q.Get("region")
 	if region == "" {
 		region = "us-east-1"
+	}
+	if names := s3c.BucketNames(q.Get("buckets")); len(names) > 0 {
+		return probeS3Buckets(ctx, c, p, dial, region, names)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, schemeOf(c)+"://"+c.Addr()+"/", nil)
 	if err != nil {
@@ -257,6 +263,36 @@ func probeS3(ctx context.Context, c Connection, p Profile, dial dbc.DialFunc) (s
 		if b.Name != "" {
 			dbs = append(dbs, b.Name)
 		}
+	}
+	return "S3", dbs, nil
+}
+
+// probeS3Buckets signs a HeadBucket (path-style) for each name: the ones that
+// answer 200 are the databases; none of them means the test fails with the first refusal.
+func probeS3Buckets(ctx context.Context, c Connection, p Profile, dial dbc.DialFunc, region string, names []string) (string, []string, error) {
+	cl := probeClient(dial, 20*time.Second)
+	dbs := make([]string, 0, len(names))
+	var first error
+	for _, b := range names {
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, schemeOf(c)+"://"+c.Addr()+"/"+url.PathEscape(b), nil)
+		if err != nil {
+			return "", nil, err
+		}
+		req.Header.Set("x-amz-content-sha256", emptyPayloadSHA)
+		signS3(req, p.User, p.Secret, region, time.Now().UTC())
+		resp, err := cl.Do(req)
+		if err != nil {
+			return "", nil, err
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			dbs = append(dbs, b)
+		} else if first == nil {
+			first = fmt.Errorf("bucket %s: the S3 endpoint answered %s (403: the key isn't allowed into it; 301: it is in another region)", b, resp.Status)
+		}
+	}
+	if len(dbs) == 0 {
+		return "", nil, first
 	}
 	return "S3", dbs, nil
 }

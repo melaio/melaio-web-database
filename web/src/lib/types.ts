@@ -1710,7 +1710,7 @@ export interface ESResponse { status: number; body: string; ms: number; cut?: bo
 
 // ---------- S3 (a "db" connection with driver s3) ----------
 export interface S3Bucket { name: string; region?: string; created?: string }
-export interface S3BucketList { buckets: S3Bucket[]; listDenied?: boolean; error?: string }
+export interface S3BucketList { buckets: S3Bucket[]; listDenied?: boolean; error?: string; /** The connection's own bucket list (its buckets param), not ListBuckets. */ fixed?: boolean }
 /** One page of a bucket's listing: under prefix (the folder plus the filter, matched by S3), from token (the previous page's next). */
 export interface S3ListReq { bucket: string; prefix?: string; token?: string }
 /** One object of a listing; modified: RFC 3339. */

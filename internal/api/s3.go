@@ -58,6 +58,11 @@ func (a *API) s3Buckets(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 		return
 	}
 	a.withS3(w, r, in.connection(), d.Profile, func(ctx context.Context, cl *s3c.Client) error {
+		// The connection names its buckets: show those, without ListBuckets (the key may not be allowed it).
+		if known := cl.KnownBuckets(); known != nil {
+			writeJSON(w, http.StatusOK, s3c.BucketList{Buckets: known, Fixed: true})
+			return nil
+		}
 		bs, err := cl.ListBuckets(ctx)
 		if err != nil {
 			var se *s3c.Error

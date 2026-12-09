@@ -56,10 +56,14 @@ type Config struct {
 	RoleARN, ExternalID, SessionName, Source string
 	// Dial opens every connection the client makes (nil: the system's own).
 	Dial DialFunc
+	// Buckets: the connection's own bucket list (its buckets param). When set, the
+	// browser shows these instead of calling ListBuckets — for a key allowed into
+	// some buckets but not to list them all.
+	Buckets []string
 }
 
 // Parse reads a connection's endpoint (its host field) and parameters
-// (region, pathStyle, auth, profile, roleArn, externalId, sessionName, source).
+// (region, pathStyle, auth, profile, roleArn, externalId, sessionName, source, buckets).
 // The keys aren't there: they come from the vault.
 func Parse(endpoint, params string) (Config, error) {
 	q, err := url.ParseQuery(strings.TrimPrefix(strings.TrimSpace(params), "?"))
@@ -70,6 +74,7 @@ func Parse(endpoint, params string) (Config, error) {
 		Endpoint: strings.TrimSpace(endpoint), Region: q.Get("region"), PathStyle: q.Get("pathStyle") == "true",
 		Auth: q.Get("auth"), Profile: q.Get("profile"),
 		RoleARN: q.Get("roleArn"), ExternalID: q.Get("externalId"), SessionName: q.Get("sessionName"), Source: q.Get("source"),
+		Buckets: BucketNames(q.Get("buckets")),
 	}
 	if !okAuth(c.Auth) {
 		return Config{}, fmt.Errorf("unknown S3 sign-in %q", c.Auth)
@@ -78,6 +83,20 @@ func Parse(endpoint, params string) (Config, error) {
 		return Config{}, fmt.Errorf("unknown sign-in %q to assume the role with", c.Source)
 	}
 	return c, nil
+}
+
+// BucketNames reads a buckets param: names separated by commas, semicolons or
+// spaces, trimmed, empties and repeats dropped, in the order given.
+func BucketNames(s string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, n := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' }) {
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func okAuth(a string) bool {
@@ -232,6 +251,20 @@ type BucketList struct {
 	Buckets    []Bucket `json:"buckets"`
 	ListDenied bool     `json:"listDenied,omitempty"`
 	Error      string   `json:"error,omitempty"`
+	// Fixed: the list is the connection's own (its buckets param), not ListBuckets.
+	Fixed bool `json:"fixed,omitempty"`
+}
+
+// KnownBuckets is the connection's own bucket list (its buckets param), nil when it has none.
+func (c *Client) KnownBuckets() []Bucket {
+	if len(c.cfg.Buckets) == 0 {
+		return nil
+	}
+	out := make([]Bucket, len(c.cfg.Buckets))
+	for i, n := range c.cfg.Buckets {
+		out[i] = Bucket{Name: n, Region: c.region}
+	}
+	return out
 }
 
 // ListBuckets lists the buckets the sign-in can see, with each bucket's region and creation date.
