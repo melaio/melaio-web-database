@@ -154,6 +154,12 @@
 .dbadmin-conns th:nth-child(3) { width: 38%; }
 .dbadmin-conns th:nth-child(4) { width: 16%; }
 .dbadmin-roles td, .dbadmin-conns td { min-width: 0; }
+/* a long name or host:port is cut with an ellipsis instead of running over the Driver column */
+.dbadmin-conns td:first-child { overflow: hidden; }
+.dbadmin-conns .dbadmin-conncell > :not(.dbadmin-connlink) { flex: none; }
+.dbadmin-conns .dbadmin-connlink { min-width: 0; overflow: hidden; }
+.dbadmin-conns .dbadmin-connlink b { flex: 0 1 auto; max-width: 60%; }
+.dbadmin-conns .dbadmin-connlink-driver { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dbadmin-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 10px; align-items: end; margin-bottom: 12px; }
 .dbadmin-filters label { display: grid; gap: 4px; color: var(--fg-3); font-size: var(--fs-xs); }
 .dbadmin-filteracts { grid-column: 1 / -1; justify-content: flex-end; }

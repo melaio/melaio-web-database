@@ -190,7 +190,7 @@ func (d *DB) dumpTo(ctx context.Context, w *errW, q DumpReq, order []string, tab
 // dumpRows writes a table's rows (by its key when it has one) as INSERTs of up to dumpBatch rows.
 func (d *DB) dumpRows(ctx context.Context, w *errW, tx *sql.Tx, schema string, t TableInfo, res *DumpRes, progress func(int64)) error {
 	tbl := d.qualified(schema, t.Name)
-	st := "SELECT * FROM " + tbl
+	st := "SELECT " + d.selectOf(t.Columns) + " FROM " + tbl
 	var pk []string
 	for _, c := range t.Columns {
 		if c.Key {

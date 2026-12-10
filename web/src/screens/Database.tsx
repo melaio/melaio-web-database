@@ -1880,7 +1880,8 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   const orig = (i: number, c: string): DBValue => res!.rows[i][cols.indexOf(c)];
   const valueAt = (i: number, c: string): DBValue => (edits[i] && c in edits[i] ? edits[i][c] : orig(i, c));
   // ClickHouse can't UPDATE a key column: a saved row's key stays as it is (a new row still sets it).
-  const canEdit = (c: string, r?: string) => editable && !BINARY.test(typeOf(c)) && !(conn.driver === "clickhouse" && r?.startsWith("r") && keyCols.includes(c));
+  // ClickHouse: aggregate states (shown as their value) can't be written as a plain value.
+  const canEdit = (c: string, r?: string) => editable && !BINARY.test(typeOf(c)) && !/^AggregateFunction\(/.test(typeOf(c)) && !(conn.driver === "clickhouse" && r?.startsWith("r") && keyCols.includes(c));
   const setValue = (r: string, c: string, v: DBValue) => {
     if (r.startsWith("n")) { const j = +r.slice(1); setAdded((a) => a.map((x, k) => (k === j ? { ...x, [c]: v } : x))); return; }
     const i = +r.slice(1);
@@ -2287,7 +2288,6 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
       {rulesOpen && <ColumnRules onClose={() => setRulesOpen(false)} />}
       {configOpen && <DisplaySettingsDialog onClose={() => setConfigOpen(false)} />}
       {!docs && cols.length > 0 && !shown.length && <div className="dbx-hint">Every column is hidden — pick some in Columns.</div>}
-      {editable && conn.driver === "clickhouse" && <div className="dbx-hint">ClickHouse saves edits as lightweight DELETE / UPDATE where the server and the table take them (MergeTree; UPDATE also needs a recent server and the table's _block_number / _block_offset columns), else as mutations (ALTER TABLE … UPDATE / DELETE) that rewrite data parts — slow on big tables; follow them in the database's Monitor › Mutations. A row is found by all its values; key columns (ORDER BY, PARTITION BY) can't be changed.</div>}
       {editable && conn.driver !== "clickhouse" && !keyCols.length && <div className="dbx-hint">This table has no primary key: a row you edit or delete is found by all its values — when two rows are the same, nothing is saved.</div>}
       {busy && res && <div className="dbx-lbar top"><span /></div>}
       {err ? <div className="dbx-pad"><ErrLine err={err} /></div> : !res ? <Loading text={`Loading the ${docs ? "documents" : "rows"} of ${tab.schema}.${tab.table}…`} sub={where ? (conn.driver === "mongodb" ? "Filter " : "WHERE ") + oneLine(where, 70) : `The first ${limit} ${docs ? "documents" : "rows"}`} /> : docs ? (

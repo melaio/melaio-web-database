@@ -1077,7 +1077,7 @@ func (d *DB) Rows(ctx context.Context, q RowsReq) (Result, error) {
 		limit = 200
 	}
 	limit = min(limit, MaxRows)
-	s := "SELECT * FROM " + d.qualified(q.Schema, q.Table) + filter(q.Where)
+	s := "SELECT " + d.selectList(ctx, q.Schema, q.Table) + " FROM " + d.qualified(q.Schema, q.Table) + filter(q.Where)
 	s += d.orderBy(sortsOf(q.Order, q.Desc, q.Sorts))
 	s += fmt.Sprintf("\nLIMIT %d OFFSET %d", limit+1, max(q.Offset, 0))
 	start := time.Now()
@@ -1267,7 +1267,7 @@ func (d *DB) Exec(ctx context.Context, session, schema, text string, limit int) 
 		r, err := d.run(sctx, conn, st, limit)
 		r.Statement, r.Ms, r.Stats = st, time.Since(start).Milliseconds(), stats
 		if err != nil {
-			r.Error, r.ErrorPos = err.Error(), errorPos(err)
+			r.Error, r.ErrorPos = d.readErr(err), errorPos(err)
 			out = append(out, r)
 			if ctx.Err() != nil {
 				if stats != nil { // ClickHouse runs on after the client goes: kill it there

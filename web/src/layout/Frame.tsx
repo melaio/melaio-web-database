@@ -7,6 +7,7 @@ import { useApp, type View } from "../store/shell";
 import { toggleTheme, useTheme } from "../lib/theme";
 import { createPortal } from "react-dom";
 import { DisplaySettingsDialog } from "../components/DisplaySettings";
+import { applyPanelWidths, nudgePanel, resetPanel, startPanelDrag } from "../lib/resize";
 
 /** The drag type the Database tab strip uses (kept for that code). */
 export const DT_TOOL_ITEM = "application/x-bee-tool-item";
@@ -47,6 +48,8 @@ export function Shell({ crumbs, actions, side, main, ctx, status, noCtx, noSide,
   lead?: ReactNode; ownSide?: string; screen?: string; noToolbar?: boolean;
 }) {
   const [sideHidden, setSideHidden] = useState(false);
+  // The sidebar's width (--w-side): the one dragged last in this browser, else sized to the window.
+  useEffect(() => { applyPanelWidths(); }, []);
   return (
     <div className={"window" + (noCtx ? " no-ctx" : "") + (sideHidden || noSide ? " side-hidden" : "")} style={{ ["--h-tabs" as string]: "0px" }}>
       <div className="toolbar">
@@ -67,7 +70,10 @@ export function Shell({ crumbs, actions, side, main, ctx, status, noCtx, noSide,
         </div>
         <div className="actions">{actions}</div>
       </div>
-      <div className="side">{side}</div>
+      <div className="side">
+        {side}
+        {!noSide && !sideHidden && <SideEdge />}
+      </div>
       <div className="main">{loading && <div className="loadbar" />}{main}</div>
       {!noCtx && <div className="ctx">{ctx}</div>}
       <div className="status">
@@ -77,6 +83,21 @@ export function Shell({ crumbs, actions, side, main, ctx, status, noCtx, noSide,
         <a className="credit" href="https://melaio.com" target="_blank" rel="noopener noreferrer" title="Melaio">Made by Melaio <Icon name="heart" size={11} /></a>
       </div>
     </div>
+  );
+}
+
+/** The drag handle on the sidebar's right edge: drag to resize, double-click or Home resets, ←/→ nudge. */
+function SideEdge() {
+  const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Home") { e.preventDefault(); resetPanel("side"); return; }
+    const by = e.key === "ArrowRight" ? 24 : e.key === "ArrowLeft" ? -24 : 0;
+    if (!by) return;
+    e.preventDefault();
+    nudgePanel("side", by);
+  };
+  return (
+    <div className="side-edge" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" tabIndex={0}
+      title="Drag to resize — double-click resets" onPointerDown={(e) => startPanelDrag(e, "side", 1)} onDoubleClick={() => resetPanel("side")} onKeyDown={onKey} />
   );
 }
 

@@ -112,7 +112,7 @@ func (d *DB) sqlExport(ctx context.Context, q ExportReq, w io.Writer, progress f
 			into = "result"
 		}
 	} else {
-		st = "SELECT * FROM " + d.qualified(q.Schema, q.Table) + filter(q.Where)
+		st = "SELECT " + d.selectList(ctx, q.Schema, q.Table) + " FROM " + d.qualified(q.Schema, q.Table) + filter(q.Where)
 		st += d.orderBy(sortsOf(q.Order, q.Desc, q.Sorts))
 		if into == "" {
 			into = d.qualified(q.Schema, q.Table)

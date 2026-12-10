@@ -120,8 +120,8 @@ export function ConnectionsPanel({ api = adminApi }: { api?: AdminApi }) {
                     <span className="dbadmin-conncell">
                       {isBrokerDriver(c.driver) ? <BrokerBadge d={c.driver as BrokerDriver} /> : <DriverIcon driver={c.driver as DBDriver} />}
                       <span className="dbadmin-connlink">
-                        <b>{c.name}</b>
-                        <span className={"dbadmin-connlink-driver mono" + (hideAddr ? " dbx-addr-hidden" : "")}>{endpoint}</span>
+                        <b title={c.name}>{c.name}</b>
+                        <span className={"dbadmin-connlink-driver mono" + (hideAddr ? " dbx-addr-hidden" : "")} title={hideAddr ? undefined : endpoint}>{endpoint}</span>
                       </span>
                     </span>
                   </td>

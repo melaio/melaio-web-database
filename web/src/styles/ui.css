@@ -246,7 +246,10 @@ button { font: inherit; }
 .crumbs .lvl { font-size: calc(9.5 * var(--u)); font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--brand); background: var(--brand-softer); padding: 2px 5px; border-radius: 4px; }
 .toolbar .actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: 0 1 auto; margin-left: auto; padding: 6px 0; }
 
-.side { background: var(--bg-side); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+.side { position: relative; background: var(--bg-side); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+/* the sidebar's resize handle (Frame's SideEdge), on its right edge */
+.side-edge { position: absolute; top: 0; bottom: 0; right: 0; width: 6px; z-index: 5; cursor: col-resize; touch-action: none; outline: none; }
+.side-edge:hover, .side-edge:focus-visible, body.resizing-x .side-edge:active { background: linear-gradient(var(--brand), var(--brand)) right / 2px 100% no-repeat; }
 .main { background: var(--bg-main); display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .ctx { background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
 .status { display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: var(--fs-xs); color: var(--fg-2); background: var(--bg-app); border-top: 1px solid var(--border); white-space: nowrap; overflow: hidden; }

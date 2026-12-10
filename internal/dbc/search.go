@@ -90,7 +90,8 @@ func (d *DB) SearchData(ctx context.Context, q SearchReq) (SearchRes, error) {
 		}
 		tbl := d.qualified(q.Schema, name)
 		where, args := d.likeAny(cols, term, false)
-		rows, err := d.sql.QueryContext(ctx, "SELECT * FROM "+tbl+"\nWHERE "+where+fmt.Sprintf("\nLIMIT %d", limit+1), args...)
+		sel := d.selectOf(t.Columns)
+		rows, err := d.sql.QueryContext(ctx, "SELECT "+sel+" FROM "+tbl+"\nWHERE "+where+fmt.Sprintf("\nLIMIT %d", limit+1), args...)
 		if err != nil {
 			if ctx.Err() != nil {
 				return res, ctx.Err()
@@ -109,7 +110,7 @@ func (d *DB) SearchData(ctx context.Context, q SearchReq) (SearchRes, error) {
 		}
 		if len(r.Rows) > 0 {
 			written, _ := d.likeAny(cols, term, true)
-			res.Hits = append(res.Hits, SearchHit{Table: name, Looked: cols, Query: "SELECT * FROM " + tbl + "\nWHERE " + written + ";", Found: r})
+			res.Hits = append(res.Hits, SearchHit{Table: name, Looked: cols, Query: "SELECT " + sel + " FROM " + tbl + "\nWHERE " + written + ";", Found: r})
 		}
 	}
 	return res, nil
