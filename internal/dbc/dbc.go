@@ -100,8 +100,9 @@ type Schema struct {
 
 // Object is a table or a view.
 type Object struct {
-	Name string `json:"name"`
-	Kind string `json:"kind"` // table | view
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`             // table | view
+	Engine string `json:"engine,omitempty"` // ClickHouse: MergeTree, MaterializedView, Dictionary, Distributed…
 }
 
 // Column is one column of a table. Key: part of the primary key.
@@ -183,6 +184,8 @@ type Result struct {
 	Ms        int64       `json:"ms"`
 	Error     string      `json:"error,omitempty"`
 	ErrorPos  int         `json:"errorPos,omitempty"` // where in the statement the engine says the error is: 1-based, in characters (0: it didn't say)
+	// Stats: ClickHouse, what the statement read and wrote (nil for the other engines).
+	Stats *QueryStats `json:"stats,omitempty"`
 	// Shell: MongoDB, the result as mongosh writes it — each document, or the value (nil for SQL).
 	Shell []string `json:"shell"`
 }
@@ -682,7 +685,11 @@ func (d *DB) Tree(ctx context.Context) ([]Schema, error) {
 		if k := str(o["k"]); k == "v" || k == "m" || strings.HasSuffix(strings.ToLower(k), "view") { // VIEW, SYSTEM VIEW, MaterializedView…
 			kind = "view"
 		}
-		out[i].Objects = append(out[i].Objects, Object{Name: str(o["name"]), Kind: kind})
+		obj := Object{Name: str(o["name"]), Kind: kind}
+		if d.driver == ClickHouse {
+			obj.Engine = str(o["k"])
+		}
+		out[i].Objects = append(out[i].Objects, obj)
 	}
 	return out, nil
 }
@@ -1253,12 +1260,19 @@ func (d *DB) Exec(ctx context.Context, session, schema, text string, limit int) 
 	out := make([]Result, 0, len(stmts))
 	for _, st := range stmts {
 		start := time.Now()
-		r, err := d.run(ctx, conn, st, limit)
-		r.Statement, r.Ms = st, time.Since(start).Milliseconds()
+		sctx, stats := ctx, (*QueryStats)(nil)
+		if d.driver == ClickHouse {
+			sctx, stats = chQueryCtx(ctx)
+		}
+		r, err := d.run(sctx, conn, st, limit)
+		r.Statement, r.Ms, r.Stats = st, time.Since(start).Milliseconds(), stats
 		if err != nil {
 			r.Error, r.ErrorPos = err.Error(), errorPos(err)
 			out = append(out, r)
 			if ctx.Err() != nil {
+				if stats != nil { // ClickHouse runs on after the client goes: kill it there
+					go d.chKillQuery(stats.QueryID)
+				}
 				d.EndSession(session) // stopped mid-statement: the connection may be in any state
 			}
 			break

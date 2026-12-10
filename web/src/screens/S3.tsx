@@ -44,8 +44,8 @@ export function S3Nav({ conn }: { conn: VaultEntry }) {
         {buckets.length > 0 && <span className="dbx-n">{buckets.length}</span>}
       </div>
       {buckets.map((b) => (
-        <div key={b} className={"dbx-node table" + (activeS3 && tab.sbucket === b ? " here" : "")} title={b} role="button" tabIndex={0} onClick={() => D.openS3(conn.id, b)} onKeyDown={keyClick(() => D.openS3(conn.id, b))}>
-          <Icon name="folder" size={12} /><span className="grow ellipsis mono">{b}</span>
+        <div key={b} className={"dbx-node obj" + (activeS3 && tab.sbucket === b ? " here" : "")} title={b} role="button" tabIndex={0} onClick={() => D.openS3(conn.id, b)} onKeyDown={keyClick(() => D.openS3(conn.id, b))}>
+          <Icon name="folder" size={12} /><span className="grow ellipsis">{b}</span>
         </div>
       ))}
     </>

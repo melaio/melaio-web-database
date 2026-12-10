@@ -20,7 +20,7 @@ func (d *DB) PlanEdits(ctx context.Context, req EditReq) (Plan, error) {
 		p.Warnings = []string{"MongoDB saves each document by its _id, after checking every one is still there — there's no SQL to show."}
 		return p, nil
 	case d.driver == ClickHouse:
-		p.Warnings = []string{"ClickHouse saves changes as mutations (ALTER TABLE … UPDATE / DELETE), without a transaction: when one fails, those before it stay done."}
+		p.Warnings = []string{"ClickHouse saves changes as lightweight DELETE FROM / UPDATE … SET where the server and the table take them, else as mutations (ALTER TABLE … UPDATE / DELETE) — without a transaction: when one fails, those before it stay done."}
 		return p, nil
 	}
 	t, err := d.Table(ctx, req.Schema, req.Table)

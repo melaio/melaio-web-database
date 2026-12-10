@@ -297,6 +297,12 @@ func (a *API) endpoints() []endpoint {
 		{web.Route{ID: "API-DB-TOP-TABLES", Pattern: "POST /api/db/top-tables", Access: web.AccessFunction, Function: string(authz.Monitor), Quiet: true}, a.guarded(true, a.dbTopTables)},
 		// API-DB-TERMINATE
 		{web.Route{ID: "API-DB-TERMINATE", Pattern: "POST /api/db/terminate", Access: web.AccessFunction, Function: string(authz.Terminate)}, a.guarded(true, a.dbTerminate)},
+		// API-DB-CH-MONITOR: ClickHouse's monitor, refreshed while open
+		{web.Route{ID: "API-DB-CH-MONITOR", Pattern: "POST /api/db/ch/monitor", Access: web.AccessFunction, Function: string(authz.Monitor), Quiet: true}, a.guarded(true, a.dbCHMonitor)},
+		// API-DB-CH-TABLE-STATS: a ClickHouse table's Info page
+		{web.Route{ID: "API-DB-CH-TABLE-STATS", Pattern: "POST /api/db/ch/table-stats", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.dbCHTableStats)},
+		// API-DB-CH-KILL
+		{web.Route{ID: "API-DB-CH-KILL", Pattern: "POST /api/db/ch/kill", Access: web.AccessFunction, Function: string(authz.Terminate)}, a.guarded(true, a.dbCHKill)},
 		// API-DB-EXPORT
 		{web.Route{ID: "API-DB-EXPORT", Pattern: "POST /api/db/export", Access: web.AccessFunction, Function: string(authz.Export)}, a.guarded(true, a.dbExport)},
 		// API-DB-EXPORT-PROGRESS

@@ -19,6 +19,7 @@ import { askText, closeItems, openMenu, submenu, type MenuEntry } from "../lib/m
 import { api, errMsg, isCancelled } from "../lib/ipc";
 import { keyClick } from "../lib/a11y";
 import { MonitorPage } from "./DatabaseMonitor";
+import { CHInfo } from "./ClickHouseInfo";
 import { saveExport, svgToPng } from "../lib/savefile";
 import { okToChange, okToRun } from "../lib/dbguard";
 import { fillParams, findParams, type ParamValue } from "../lib/sqlparams";
@@ -792,6 +793,10 @@ function DatabaseList({ conn, dbs, needle }: { conn: VaultEntry; dbs: string[]; 
   );
 }
 
+/** A tree object's icon: ClickHouse's materialized views, dictionaries and distributed tables show what they are. */
+const objIcon = (o: { kind: string; engine?: string }) =>
+  o.engine === "MaterializedView" ? "bolt" : o.engine === "Dictionary" ? "book" : o.engine === "Distributed" ? "server" : o.kind === "view" ? "eye" : "rows";
+
 function SchemaList({ conn, tree, needle, database }: { conn: VaultEntry; tree: DBSchema[]; needle: string; /** PostgreSQL: the database they're in */ database?: string }) {
   const D = useDB();
   const cur = D.tabs.find((t) => t.id === D.active);
@@ -819,6 +824,12 @@ function SchemaList({ conn, tree, needle, database }: { conn: VaultEntry; tree: 
                   ...(mongo ? [] : [{ label: "Compare with…", icon: "columns", title: "Its tables against another schema's — and deploy the differences", run: () => openSchemaDiff({ conn, schema: s.name, database }) },
                     { label: "Search data…", icon: "search", title: "A word in every table's text columns", run: () => openDataSearch({ conn, schema: s.name, database }) }]),
                   ], "database")]),
+                  ...(conn.driver === "clickhouse" ? [submenu("Monitor", [
+                    { label: "Queries", icon: "rows", title: "The queries running in this database — refreshes itself; kill one", run: () => D.openMonitor(conn.id, "queries", undefined, s.name) },
+                    { label: "Mutations", icon: "edit", title: "ALTER … UPDATE / DELETE still rewriting parts (the grid's edits too) and why one fails — kill one", run: () => D.openMonitor(conn.id, "mutations", undefined, s.name) },
+                    { label: "Merges", icon: "route", title: "The background merges of its tables' parts", run: () => D.openMonitor(conn.id, "merges", undefined, s.name) },
+                    { label: "Storage", icon: "database", title: "Rows, size on disk, compression and parts of each table", run: () => D.openMonitor(conn.id, "storage", undefined, s.name) },
+                  ], "rows")] : []),
                   { label: "Diagram", icon: "route", run: () => D.openDiagram(conn.id, s.name, database) }, { label: "Refresh", icon: "refresh", run: () => void (database ? D.loadTree(conn.id, database) : D.refresh(conn.id)) }]); }}>
                 {mongo ? <Twist open={exp} onClick={() => D.toggle(key)} /> : <Icon name={exp ? "chevD" : "chevR"} size={10} />}<Icon name={mongo ? "database" : "folder"} size={12} />
                 <span className="grow ellipsis">{s.name}</span><span className="dbx-n">{s.objects.length}</span>
@@ -826,9 +837,9 @@ function SchemaList({ conn, tree, needle, database }: { conn: VaultEntry; tree: 
             )}
             {exp && objs.map((o) => (
               <div key={o.name} className={"dbx-node obj" + inDb + (flat ? " flat" : "") + (cur?.kind === "table" && cur.conn === conn.id && (cur.database ?? "") === (database ?? "") && cur.schema === s.name && cur.table === o.name ? " sel" : "")}
-                title={`${database ? database + "." : ""}${s.name}.${o.name}${o.kind === "view" ? " (view)" : ""}`} role="button" tabIndex={0} onClick={() => D.openTable(conn.id, s.name, o.name, "data", database)} onKeyDown={keyClick(() => D.openTable(conn.id, s.name, o.name, "data", database))}
+                title={`${database ? database + "." : ""}${s.name}.${o.name}${o.engine ? ` (${o.engine})` : o.kind === "view" ? " (view)" : ""}`} role="button" tabIndex={0} onClick={() => D.openTable(conn.id, s.name, o.name, "data", database)} onKeyDown={keyClick(() => D.openTable(conn.id, s.name, o.name, "data", database))}
                 onContextMenu={(x) => { x.preventDefault(); objMenu(conn, s.name, o.name, o.kind, x.clientX, x.clientY, database); }}>
-                <Icon name={o.kind === "view" ? "eye" : "rows"} size={12} /><span className="grow ellipsis">{o.name}</span>
+                <Icon name={objIcon(o)} size={12} /><span className="grow ellipsis">{o.name}</span>
               </div>
             ))}
             {exp && !objs.length && <div className={"dbx-node empty" + inDb}>No tables</div>}
@@ -1640,6 +1651,9 @@ const tableViews = new Map<string, TableView>();
 
 type TablePageKind = NonNullable<DBTab["page"]>;
 const SQL_PAGES: { v: TablePageKind; label: string; title?: string }[] = [{ v: "data", label: "Data" }, { v: "structure", label: "Structure" }, { v: "ddl", label: "DDL" }];
+/** ClickHouse adds Info: engine and keys, size on disk, compression by column, partitions. */
+const CH_PAGES: { v: TablePageKind; label: string; title?: string }[] = [{ v: "data", label: "Data" }, { v: "structure", label: "Structure" },
+  { v: "info", label: "Info", title: "Engine and keys, rows and size on disk, compression by column, partitions" }, { v: "ddl", label: "DDL" }];
 /** MongoDB's pages, as Compass has them. */
 const MONGO_PAGES: { v: TablePageKind; label: string; title?: string }[] = [
   { v: "data", label: "Documents" },
@@ -1655,7 +1669,7 @@ function TablePage({ tab }: { tab: DBTab }) {
   const [info, setInfo] = useState<DBTableInfo | undefined>(() => tableInfos.get(tab.id));
   const [err, setErr] = useState<string>();
   const [ver, setVer] = useState(0);
-  const pages = conn?.driver === "mongodb" ? MONGO_PAGES : SQL_PAGES;
+  const pages = conn?.driver === "mongodb" ? MONGO_PAGES : conn?.driver === "clickhouse" ? CH_PAGES : SQL_PAGES;
   // MongoDB has no Structure page: its fields are on Schema (tabs kept from before open there).
   const want = conn?.driver === "mongodb" && tab.page === "structure" ? "schema" : tab.page;
   const page = pages.find((p) => p.v === want)?.v ?? "data";
@@ -1687,6 +1701,7 @@ function TablePage({ tab }: { tab: DBTab }) {
         : page === "aggregations" ? <MongoAggregations tab={tab} info={info} head={head} />
         : page === "schema" ? <MongoSchema tab={tab} head={head} />
         : page === "indexes" ? <MongoIndexes tab={tab} info={info} head={head} onChanged={reload} />
+        : page === "info" ? <CHInfo tab={tab} />
         : page === "structure" ? <Structure conn={conn} info={info} database={tab.database} onSaved={(name) => {
           if (name !== tab.table) useDB.getState().patchTab(tab.id, { table: name, title: name });
           tableViews.delete(tab.id); // the Data page's rows are of the table as it was
@@ -1864,7 +1879,8 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   const cw = useColWidths(widthReset, (n, max) => guessWidth(n, typeOf(n), res ? res.rows.slice(0, 80).map((x) => cellText(x[cols.indexOf(n)] ?? null)) : [], max ?? grid.maxColWidth, grid.fontSize));
   const orig = (i: number, c: string): DBValue => res!.rows[i][cols.indexOf(c)];
   const valueAt = (i: number, c: string): DBValue => (edits[i] && c in edits[i] ? edits[i][c] : orig(i, c));
-  const canEdit = (c: string) => editable && !BINARY.test(typeOf(c));
+  // ClickHouse can't UPDATE a key column: a saved row's key stays as it is (a new row still sets it).
+  const canEdit = (c: string, r?: string) => editable && !BINARY.test(typeOf(c)) && !(conn.driver === "clickhouse" && r?.startsWith("r") && keyCols.includes(c));
   const setValue = (r: string, c: string, v: DBValue) => {
     if (r.startsWith("n")) { const j = +r.slice(1); setAdded((a) => a.map((x, k) => (k === j ? { ...x, [c]: v } : x))); return; }
     const i = +r.slice(1);
@@ -2053,7 +2069,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
       items.push({ label: "Copy row as JSON", icon: "copy", run: () => void copyText(JSON.stringify(Object.fromEntries(cols.map((x) => [x, valueAt(i, x)])), null, 2), "the row") });
       items.push({ label: `Filter: ${c} = this value`, icon: "filter", run: () => applyWhere(conn.driver === "mongodb" ? `{ ${JSON.stringify(c)}: ${mongoLit(v)} }` : v === null ? `${q(c)} IS NULL` : `${q(c)} = ${typeof v === "number" ? v : sqlString(String(v))}`) });
     }
-    if (canEdit(c) && !gone) {
+    if (canEdit(c, r) && !gone) {
       items.push("-", { label: "Edit", icon: "edit", run: () => setCell({ r, c }) });
       // Always offered: a column that can't take NULL says so when Save runs — more telling than a missing item.
       const colNotNull = info.columns.find((x) => x.name === c)?.nullable === false;
@@ -2091,7 +2107,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   const colPicked = colSel ? new Set(colSel.rows) : undefined;
   const row = (r: string, value: (c: string) => DBValue | undefined, changed: (c: string) => boolean, gone: boolean) => shown.map((c) => (
     <GridCell key={c} v={value(c)} type={typeOf(c)} changed={changed(c)} sorted={order.some((t) => t.col === c)} picked={colSel?.c === c && !!colPicked?.has(r)} editing={cell?.r === r && cell.c === c} masked={masked(r, c)}
-      onEdit={canEdit(c) && !gone && !multi ? () => setCell({ r, c }) : undefined} onClick={(e) => {
+      onEdit={canEdit(c, r) && !gone && !multi ? () => setCell({ r, c }) : undefined} onClick={(e) => {
         if (cellDrag.current?.moved) return;
         if (multi || e.metaKey || e.ctrlKey || e.shiftKey) { pickRow(r, e); return; }
         if (masked(r, c)) setSeen((s) => ({ ...s, cells: [...s.cells, r + "\u0000" + c] }));
@@ -2271,7 +2287,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
       {rulesOpen && <ColumnRules onClose={() => setRulesOpen(false)} />}
       {configOpen && <DisplaySettingsDialog onClose={() => setConfigOpen(false)} />}
       {!docs && cols.length > 0 && !shown.length && <div className="dbx-hint">Every column is hidden — pick some in Columns.</div>}
-      {editable && conn.driver === "clickhouse" && <div className="dbx-hint">ClickHouse saves edits as mutations (ALTER TABLE … UPDATE / DELETE): they rewrite data parts and can be slow on big tables. A row is found by all its values; key columns (ORDER BY) can't be changed.</div>}
+      {editable && conn.driver === "clickhouse" && <div className="dbx-hint">ClickHouse saves edits as lightweight DELETE / UPDATE where the server and the table take them (MergeTree; UPDATE also needs a recent server and the table's _block_number / _block_offset columns), else as mutations (ALTER TABLE … UPDATE / DELETE) that rewrite data parts — slow on big tables; follow them in the database's Monitor › Mutations. A row is found by all its values; key columns (ORDER BY, PARTITION BY) can't be changed.</div>}
       {editable && conn.driver !== "clickhouse" && !keyCols.length && <div className="dbx-hint">This table has no primary key: a row you edit or delete is found by all its values — when two rows are the same, nothing is saved.</div>}
       {busy && res && <div className="dbx-lbar top"><span /></div>}
       {err ? <div className="dbx-pad"><ErrLine err={err} /></div> : !res ? <Loading text={`Loading the ${docs ? "documents" : "rows"} of ${tab.schema}.${tab.table}…`} sub={where ? (conn.driver === "mongodb" ? "Filter " : "WHERE ") + oneLine(where, 70) : `The first ${limit} ${docs ? "documents" : "rows"}`} /> : docs ? (
@@ -6350,6 +6366,14 @@ function ShellOutput({ r, shell, onExport }: { r: DBResult; shell: string[]; onE
   );
 }
 
+/** ClickHouse's figures for a statement: what it read (and how fast) and what it wrote. */
+function chStats(s: NonNullable<DBResult["stats"]>, ms: number) {
+  const b = (n: number) => { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return `${i && n < 10 ? n.toFixed(1) : Math.round(n)} ${u[i]}`; };
+  const out = [`read ${s.readRows.toLocaleString()} rows, ${b(s.readBytes)}` + (ms > 0 && s.readRows ? ` (${Math.round((s.readRows * 1000) / ms).toLocaleString()} rows/s)` : "")];
+  if (s.writtenRows) out.push(`wrote ${s.writtenRows.toLocaleString()} rows, ${b(s.writtenBytes ?? 0)}`);
+  return out.join(" · ");
+}
+
 function Messages({ results }: { results: DBResult[] }) {
   return (
     <div className="dbx-msgs">
@@ -6359,6 +6383,7 @@ function Messages({ results }: { results: DBResult[] }) {
           <div>
             <div className="mono">{r.statement.length > 400 ? r.statement.slice(0, 400) + "…" : r.statement}</div>
             <div className={r.error ? "err" : "faint"}>{r.error ?? (r.query ? `${r.rows.length.toLocaleString()} row${r.rows.length === 1 ? "" : "s"}${r.more ? " (more not shown)" : ""}` : r.affected >= 0 ? `${r.affected.toLocaleString()} row${r.affected === 1 ? "" : "s"} affected` : "Done")}</div>
+            {r.stats && (r.stats.readRows > 0 || !!r.stats.writtenRows) && <div className="faint" title={`query_id ${r.stats.queryId}`}>{chStats(r.stats, r.ms)}</div>}
           </div>
           <span className="faint">{r.ms} ms</span>
         </div>

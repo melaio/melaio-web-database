@@ -12,10 +12,11 @@ import (
 
 // ClickHouse in the Database tool, over the native protocol (database/sql
 // through clickhouse-go): system tables for the tree and structure,
-// create_table_query for the DDL. The grid's edits become INSERTs and
-// mutations (ALTER TABLE … UPDATE / DELETE), which ClickHouse runs without
-// transactions — every row is checked first, then each change waits for its
-// mutation (mutations_sync = 2).
+// create_table_query for the DDL. The grid's edits become INSERTs, and
+// lightweight DELETE FROM / UPDATE … SET where the server and the table take
+// them — else mutations (ALTER TABLE … UPDATE / DELETE). ClickHouse runs them
+// without transactions: every row is checked first, then each change waits
+// until it is done (mutations_sync = 2).
 
 const chSystem = "'system', 'INFORMATION_SCHEMA', 'information_schema'"
 
@@ -100,6 +101,15 @@ func (d *DB) chApply(ctx context.Context, req EditReq) (int64, error) {
 	for _, c := range t.Columns {
 		types[c.Name] = c.Type
 	}
+	// Columns of the sorting, partition or primary key: ClickHouse refuses to UPDATE them.
+	km, err := d.maps(ctx, "SELECT name FROM system.columns WHERE database = ? AND table = ? AND (is_in_sorting_key OR is_in_partition_key OR is_in_primary_key)", req.Schema, req.Table)
+	if err != nil {
+		return 0, err
+	}
+	keyCol := map[string]bool{}
+	for _, m := range km {
+		keyCol[str(m["name"])] = true
+	}
 	tbl := d.qualified(req.Schema, req.Table)
 	where := func(key map[string]any) (string, error) {
 		if len(key) == 0 {
@@ -116,7 +126,9 @@ func (d *DB) chApply(ctx context.Context, req EditReq) (int64, error) {
 		return strings.Join(parts, " AND "), nil
 	}
 	// Every row is checked first: a change that can't be made stops them all.
-	stmts := make([]string, len(req.Edits))
+	// light: the lightweight statement tried first (none for an INSERT); heavy: the mutation it falls back to.
+	type chStmt struct{ op, light, heavy string }
+	stmts := make([]chStmt, len(req.Edits))
 	for i, e := range req.Edits {
 		fail := func(err error) error {
 			return fmt.Errorf("change %d of %d (%s): %w — nothing was saved", i+1, len(req.Edits), e.Op, err)
@@ -131,7 +143,7 @@ func (d *DB) chApply(ctx context.Context, req EditReq) (int64, error) {
 			for j, c := range cols {
 				names[j], vals[j] = d.Quote(c), chLit(e.Values[c], types[c])
 			}
-			stmts[i] = "INSERT INTO " + tbl + " (" + strings.Join(names, ", ") + ") VALUES (" + strings.Join(vals, ", ") + ")"
+			stmts[i] = chStmt{op: e.Op, heavy: "INSERT INTO " + tbl + " (" + strings.Join(names, ", ") + ") VALUES (" + strings.Join(vals, ", ") + ")"}
 		case "update", "delete":
 			w, err := where(e.Key)
 			if err != nil {
@@ -148,25 +160,45 @@ func (d *DB) chApply(ctx context.Context, req EditReq) (int64, error) {
 				return 0, fail(fmt.Errorf("it would change %d rows — nothing tells them apart", n))
 			}
 			if e.Op == "delete" {
-				stmts[i] = "ALTER TABLE " + tbl + " DELETE WHERE " + w
+				stmts[i] = chStmt{op: e.Op, light: "DELETE FROM " + tbl + " WHERE " + w, heavy: "ALTER TABLE " + tbl + " DELETE WHERE " + w}
 				break
 			}
 			if len(cols) == 0 {
 				return 0, fail(errors.New("nothing changed"))
 			}
+			for _, c := range cols {
+				if keyCol[c] {
+					return 0, fail(fmt.Errorf("%s is in the table's key (ORDER BY / PARTITION BY) and ClickHouse can't update it — delete the row and insert it again", c))
+				}
+			}
 			set := make([]string, len(cols))
 			for j, c := range cols {
 				set[j] = d.Quote(c) + " = " + chLit(e.Values[c], types[c])
 			}
-			stmts[i] = "ALTER TABLE " + tbl + " UPDATE " + strings.Join(set, ", ") + " WHERE " + w
+			stmts[i] = chStmt{op: e.Op, light: "UPDATE " + tbl + " SET " + strings.Join(set, ", ") + " WHERE " + w,
+				heavy: "ALTER TABLE " + tbl + " UPDATE " + strings.Join(set, ", ") + " WHERE " + w}
 		default:
 			return 0, fail(fmt.Errorf("unknown change %q", e.Op))
 		}
 	}
 	// Mutations run in the background: wait for each, so a refresh shows it.
 	sctx := clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"mutations_sync": 2}))
+	// A lightweight form the server or table refused once isn't tried again in this save.
+	lightOff := map[string]bool{}
 	for i, st := range stmts {
-		if _, err := d.sql.ExecContext(sctx, st); err != nil {
+		var err error
+		done := false
+		if st.light != "" && !lightOff[st.op] {
+			if _, err = d.sql.ExecContext(sctx, st.light); err == nil {
+				done = true
+			} else if chUnsupported(err) {
+				lightOff[st.op], err = true, nil
+			}
+		}
+		if !done && err == nil {
+			_, err = d.sql.ExecContext(sctx, st.heavy)
+		}
+		if err != nil {
 			if i > 0 {
 				return int64(i), fmt.Errorf("change %d of %d: %w — the changes before it were saved", i+1, len(stmts), err)
 			}
@@ -174,4 +206,25 @@ func (d *DB) chApply(ctx context.Context, req EditReq) (int64, error) {
 		}
 	}
 	return int64(len(stmts)), nil
+}
+
+// chUnsupported: the server refused a lightweight DELETE / UPDATE as something
+// it or the table doesn't do (an older server, a table without _block_number /
+// _block_offset, one with projections, an engine outside MergeTree) — not a
+// failure of the change itself, so the mutation is tried instead.
+func chUnsupported(err error) bool {
+	var ex *clickhouse.Exception
+	if !errors.As(err, &ex) {
+		return false
+	}
+	switch ex.Code {
+	case 1, // UNSUPPORTED_METHOD
+		36,  // BAD_ARGUMENTS
+		48,  // NOT_IMPLEMENTED
+		62,  // SYNTAX_ERROR
+		115, // UNKNOWN_SETTING
+		344: // SUPPORT_IS_DISABLED
+		return true
+	}
+	return false
 }

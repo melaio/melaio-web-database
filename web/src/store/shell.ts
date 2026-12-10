@@ -47,7 +47,8 @@ export const useApp = create<AppState>((set) => ({
   },
   notify: (msg, actions, ms) => set({ toast: { msg, actions, ms } }),
   fail: (e) => set({ toast: { msg: errText(e), err: true, error: e } }),
-  confirm: (o) => new Promise<boolean>((resolve) => set({ dialog: { kind: "confirm", ...o, resolve } })),
+  // Answering closes the dialog: without this the overlay stays up and blocks what comes next (a typed name, the grid).
+  confirm: (o) => new Promise<boolean>((resolve) => set({ dialog: { kind: "confirm", ...o, resolve: (yes) => { set({ dialog: null }); resolve(yes); } } })),
   setDialog: (dialog) => set({ dialog }),
   clearToast: () => set({ toast: undefined }),
 }));

@@ -1,19 +1,29 @@
-// PostgreSQL's monitor, a tab of the Database tool: the sessions of a database (cancel a query or end a
-// session), its locks and who blocks whom, and a dashboard of its counters drawn over time. The backend gives
-// one reading (internal/dbc/monitor.go); what moves — a rate, a hit ratio — is worked out here from two readings.
+// The monitor, a tab of the Database tool.
+// PostgreSQL: the sessions of a database (cancel a query or end a session), its locks and who blocks whom, and a
+// dashboard of its counters drawn over time. The backend gives one reading (internal/dbc/monitor.go); what moves —
+// a rate, a hit ratio — is worked out here from two readings.
+// ClickHouse (internal/dbc/chmonitor.go): a database's running queries and mutations (kill one), its background
+// merges, and its tables' storage — rows, size on disk, compression, parts.
 import "../styles/dbmon.css";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { api, errMsg } from "../lib/ipc";
 import { useApp } from "../store/shell";
 import { useDB, type DBTab } from "../store/db";
-import type { DBDashStats, DBLockRow, DBTableSize } from "../lib/types";
+import { useVault } from "../store/conns";
+import type { CHTableStorage, DBDashStats, DBLockRow, DBTableSize } from "../lib/types";
 
 type View = NonNullable<DBTab["mon"]>;
 const VIEWS: { k: View; label: string; icon: string }[] = [
   { k: "sessions", label: "Sessions", icon: "rows" },
   { k: "locks", label: "Locks", icon: "shield" },
   { k: "dashboard", label: "Dashboard", icon: "columns" },
+];
+const CH_VIEWS: { k: View; label: string; icon: string }[] = [
+  { k: "queries", label: "Queries", icon: "rows" },
+  { k: "mutations", label: "Mutations", icon: "edit" },
+  { k: "merges", label: "Merges", icon: "route" },
+  { k: "storage", label: "Storage", icon: "database" },
 ];
 const EVERY: [number, string][] = [[0, "Manual"], [2000, "2 s"], [5000, "5 s"], [15000, "15 s"]];
 interface PageProps { tab: DBTab; on: boolean; every: number; tick: number }
@@ -68,7 +78,9 @@ async function signal(tab: DBTab, pid: number, end: boolean, query: string, afte
 
 export function MonitorPage({ tab }: { tab: DBTab }) {
   const active = useDB((d) => d.active === tab.id);
-  const view: View = tab.mon ?? "sessions";
+  const ch = useVault((v) => v.list.find((e) => e.id === tab.conn)?.driver === "clickhouse");
+  const views = ch ? CH_VIEWS : VIEWS;
+  const view: View = tab.mon && views.some((v) => v.k === tab.mon) ? tab.mon : views[0].k;
   const [every, setEvery] = useState(5000);
   const [tick, setTick] = useState(0);
   const setView = (mon: View) => useDB.setState((s) => ({ tabs: s.tabs.map((x) => (x.id === tab.id ? { ...x, mon } : x)) }));
@@ -76,7 +88,7 @@ export function MonitorPage({ tab }: { tab: DBTab }) {
   return (
     <div className="dbx-page mon">
       <div className="dbx-bar">
-        {VIEWS.map((v) => (
+        {views.map((v) => (
           <button key={v.k} type="button" className={"btn sm" + (view === v.k ? " primary" : "")} onClick={() => setView(v.k)}><Icon name={v.icon} size={12} />{v.label}</button>
         ))}
         <span className="spacer" />
@@ -85,8 +97,193 @@ export function MonitorPage({ tab }: { tab: DBTab }) {
       </div>
       {view === "sessions" && <SessionsView {...p} on={active} />}
       {view === "locks" && <LocksView {...p} on={active} />}
-      <div className="mon-pane" hidden={view !== "dashboard"}><DashboardView {...p} on={active && view === "dashboard"} /></div>
+      {!ch && <div className="mon-pane" hidden={view !== "dashboard"}><DashboardView {...p} on={active && view === "dashboard"} /></div>}
+      {view === "queries" && <CHQueriesView {...p} on={active} />}
+      {view === "mutations" && <CHMutationsView {...p} on={active} />}
+      {view === "merges" && <CHMergesView {...p} on={active} />}
+      {view === "storage" && <CHStorageView {...p} on={active} />}
     </div>
+  );
+}
+
+/** ClickHouse: the tree's schema is the database. */
+const chDbOf = (t: DBTab) => t.schema ?? t.database ?? "";
+const chId = (n: string) => "`" + n.replace(/\\/g, "\\\\").replace(/`/g, "\\`") + "`";
+const chStr = (s: string) => "'" + s.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+
+/** Kills a ClickHouse query or mutation — after a confirmation. */
+async function chKill(tab: DBTab, kind: "query" | "mutation", id: string, text: string, after: () => void) {
+  const ok = await useApp.getState().confirm({
+    title: kind === "query" ? "Kill this query?" : `Kill mutation ${id}?`,
+    body: kind === "query" ? "ClickHouse stops it at its next check; what it has written already stays." : "The parts it has rewritten keep the change; the others stay as they are. The mutations after it on the table go on.",
+    ...(text ? { code: [text] } : {}),
+    ok: "Kill", danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.chKill(tab.conn, chDbOf(tab), kind, id);
+    useApp.getState().notify(kind === "query" ? "Killed the query" : `Killed mutation ${id}`);
+  } catch (e) { useApp.getState().fail(e); }
+  after();
+}
+
+function CHQueriesView({ tab, on, every, tick }: PageProps) {
+  const { data, err, reload } = usePoll(() => api.chMonitor(tab.conn, chDbOf(tab), "queries"), every, on, tick);
+  const [q, setQ] = useState("");
+  const all = data ?? [];
+  const needle = q.trim().toLowerCase();
+  const rows = all.filter((x) => !needle || `${x.id} ${x.user} ${x.client} ${x.query}`.toLowerCase().includes(needle));
+  const mem = all.reduce((a, x) => a + x.memory, 0);
+  return (
+    <>
+      <div className="mon-tools">
+        <div className="mon-chips">
+          <span className="mon-chip" data-state="active"><i /><b>{all.length}</b> running</span>
+          {all.length > 0 && <span className="mon-chip">memory <b>{size(mem)}</b></span>}
+        </div>
+        <span className="spacer" />
+        <input className="input" placeholder="Filter by user, client, query or id" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      {err && <div className="mon-err">{err}</div>}
+      <div className="dbx-grid-wrap">
+        <table className="dbx-grid">
+          <thead><tr><th>User</th><th>Client</th><th>For</th><th>Read</th><th>Progress</th><th>Written</th><th>Memory</th><th>Query</th><th /></tr></thead>
+          <tbody>
+            {rows.map((x) => (
+              <tr key={x.id}>
+                <td>{x.user}</td><td>{x.client}</td><td>{dur(x.ms)}</td>
+                <td>{rate(x.readRows)} rows · {size(x.readBytes)}</td>
+                <td>{x.totalRows > 0 ? `${Math.min(100, Math.round((100 * x.readRows) / x.totalRows))}%` : "—"}</td>
+                <td>{x.writtenRows ? rate(x.writtenRows) : ""}</td><td>{size(x.memory)}</td>
+                <td className="mon-q" title={`${x.id}\n${x.query}`}>{x.query}</td>
+                <td><button type="button" className="btn sm danger" title="KILL QUERY — ClickHouse stops it at its next check" onClick={() => void chKill(tab, "query", x.id, x.query, reload)}>Kill</button></td>
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={9} className="mon-empty">{data ? "No query is running in this database" : "Loading…"}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+function CHMutationsView({ tab, on, every, tick }: PageProps) {
+  const { data, err, reload } = usePoll(() => api.chMonitor(tab.conn, chDbOf(tab), "mutations"), every, on, tick);
+  const [hideDone, setHideDone] = useState(false);
+  const all = data ?? [];
+  const running = all.filter((m) => !m.done);
+  const failing = running.filter((m) => m.fail);
+  const rows = hideDone ? running : all;
+  return (
+    <>
+      <div className="mon-tools">
+        <div className="mon-chips">
+          <span className="mon-chip" data-state="active"><i /><b>{running.length}</b> running</span>
+          {failing.length > 0 && <span className="mon-chip bad"><b>{failing.length}</b> failing</span>}
+          <span className="mon-chip">done in the last day <b>{all.length - running.length}</b></span>
+        </div>
+        <span className="spacer" />
+        <label className="dbx-check"><input type="checkbox" checked={hideDone} onChange={(e) => setHideDone(e.target.checked)} /><span>Hide done</span></label>
+      </div>
+      {failing.length > 0 && <div className="mon-err">A failing mutation is retried over and over, and the mutations after it on its table wait: fix what it fails on, or kill it.</div>}
+      {err && <div className="mon-err">{err}</div>}
+      <div className="dbx-grid-wrap">
+        <table className="dbx-grid">
+          <thead><tr><th>Table</th><th>Mutation</th><th>Command</th><th>Created</th><th>Parts left</th><th>State</th><th>Last failure</th><th /></tr></thead>
+          <tbody>
+            {rows.map((m) => {
+              const state = m.done ? "done" : m.fail ? "failing" : "running";
+              return (
+                <tr key={m.table + "/" + m.id} className={state === "failing" ? "blocked" : ""}>
+                  <td>{m.table}</td><td>{m.id}</td><td className="mon-q" title={m.command}>{m.command}</td><td>{m.created}</td>
+                  <td>{m.done ? "" : m.partsToDo}</td>
+                  <td><span className="mon-st" data-state={state === "running" ? "active" : state}>{state}</span></td>
+                  <td className="mon-q" title={m.fail}>{m.fail ? `${m.failAt ?? ""} ${m.fail}` : ""}</td>
+                  <td>{!m.done && <button type="button" className="btn sm danger" title="KILL MUTATION — the parts it rewrote keep the change" onClick={() => void chKill(tab, "mutation", m.id, m.command, reload)}>Kill</button>}</td>
+                </tr>
+              );
+            })}
+            {!rows.length && <tr><td colSpan={8} className="mon-empty">{data ? "No mutation in the last day" : "Loading…"}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+function CHMergesView({ tab, on, every, tick }: PageProps) {
+  const { data, err } = usePoll(() => api.chMonitor(tab.conn, chDbOf(tab), "merges"), every, on, tick);
+  const all = data ?? [];
+  return (
+    <>
+      <div className="mon-tools">
+        <div className="mon-chips">
+          <span className="mon-chip" data-state="active"><i /><b>{all.length}</b> merging</span>
+          {all.length > 0 && <span className="mon-chip">memory <b>{size(all.reduce((a, m) => a + m.memory, 0))}</b></span>}
+        </div>
+      </div>
+      {err && <div className="mon-err">{err}</div>}
+      <div className="dbx-grid-wrap">
+        <table className="dbx-grid">
+          <thead><tr><th>Table</th><th>Kind</th><th>For</th><th>Progress</th><th>Parts</th><th>Rows read</th><th>Size</th><th>Memory</th><th>Into part</th></tr></thead>
+          <tbody>
+            {all.map((m, i) => (
+              <tr key={i}>
+                <td>{m.table}</td><td>{m.mutation ? "mutation" : "merge"}</td><td>{dur(m.ms)}</td>
+                <td><span className="mon-meter" title={`${m.progress}%`}><i style={{ width: `${m.progress}%` }} /></span> {m.progress}%</td>
+                <td>{m.parts}</td><td>{rate(m.rows)}</td><td>{size(m.bytes)}</td><td>{size(m.memory)}</td><td>{m.result}</td>
+              </tr>
+            ))}
+            {!all.length && <tr><td colSpan={9} className="mon-empty">{data ? "No merge is running" : "Loading…"}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+function CHStorageView({ tab, on, every, tick }: PageProps) {
+  const db = chDbOf(tab);
+  const { data, err } = usePoll(() => api.chMonitor(tab.conn, db, "storage"), every ? Math.max(every, 15000) : 0, on, tick);
+  const all = data ?? [];
+  const sum = (f: (t: CHTableStorage) => number) => all.reduce((a, t) => a + f(t), 0);
+  const comp = sum((t) => t.compressed), uncomp = sum((t) => t.uncompressed);
+  const worst = Math.max(0, ...all.map((t) => t.maxParts));
+  const top = Math.max(1, ...all.map((t) => t.bytes));
+  const open = (sql: string, title: string) => useDB.getState().openQuery(tab.conn, sql, title);
+  return (
+    <>
+      {err && <div className="mon-err">{err}</div>}
+      <div className="mon-cards ch">
+        <Card label="Tables" value={data ? String(all.length) : "…"} />
+        <Card label="Rows" value={data ? rate(sum((t) => t.rows)) : "…"} />
+        <Card label="On disk" value={data ? size(sum((t) => t.bytes)) : "…"} sub={uncomp ? `${size(uncomp)} uncompressed` : undefined} />
+        <Card label="Compression" value={comp ? `${(uncomp / comp).toFixed(1)}×` : "…"} />
+        <Card label="Active parts" value={data ? rate(sum((t) => t.parts)) : "…"} sub={data ? `most in one partition: ${worst}` : undefined} tone={worst >= 1000 ? "bad" : worst >= 300 ? "warn" : undefined} />
+      </div>
+      <div className="dbx-grid-wrap">
+        <table className="dbx-grid">
+          <thead><tr><th>Table</th><th>Engine</th><th>Rows</th><th>On disk</th><th /><th>Compression</th><th>Parts</th><th>Partitions</th><th>Most parts in one</th><th>Last change</th><th /></tr></thead>
+          <tbody>
+            {all.map((t) => (
+              <tr key={t.name}>
+                <td>{t.name}</td><td>{t.engine}</td><td>{rate(t.rows)}</td><td>{size(t.bytes)}</td>
+                <td><span className="mon-meter"><i style={{ width: `${(100 * t.bytes) / top}%` }} /></span></td>
+                <td>{t.compressed ? `${(t.uncompressed / t.compressed).toFixed(1)}×` : "—"}</td>
+                <td>{t.parts}</td><td>{t.partitions}</td>
+                <td className={t.maxParts >= 300 ? "mon-hot" : ""} title={t.maxParts >= 300 ? "Many parts in one partition: inserts slow down, then fail (parts_to_delay_insert / parts_to_throw_insert). Insert in bigger batches." : undefined}>{t.maxParts}</td>
+                <td>{t.changed ?? ""}</td>
+                <td><div className="mon-act">
+                  {t.parts > 0 && <button type="button" className="btn sm" title="Its active parts in a query tab" onClick={() => open(`SELECT partition, name, rows, formatReadableSize(bytes_on_disk) AS size, level, modification_time\nFROM system.parts\nWHERE database = ${chStr(db)} AND table = ${chStr(t.name)} AND active\nORDER BY modification_time DESC;`, `${t.name} · parts`)}>Parts</button>}
+                  {t.parts > 1 && <button type="button" className="btn sm" title="OPTIMIZE … FINAL in a query tab — not run until you run it" onClick={() => open(`-- Merges the table's parts into one per partition: heavy on a big table.\nOPTIMIZE TABLE ${chId(db)}.${chId(t.name)} FINAL;`, `Optimize ${t.name}`)}>Optimize…</button>}
+                </div></td>
+              </tr>
+            ))}
+            {!all.length && <tr><td colSpan={11} className="mon-empty">{data ? "No tables" : "Loading…"}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 

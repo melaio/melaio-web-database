@@ -41,7 +41,7 @@ import type { DocRunProposal, FolderOpen, OpenWorkspaceReq, ProductFromWorkspace
 import type { ForgeNote } from "./types";
 import type { BenchPlan, BenchReq, BenchTask, EfficiencyReport, EfficiencyReq, Experiment, ExperimentDecision, ExperimentReq, IngestStatus, Insight, InsightsReq, SetupChange, SetupTimeline, SetupTimelineReq } from "./types";
 import type { DocAITemplates, DocAIStartReq, DocAIRun, DocAIActReq, DocAIPlan, DocAIPlanReq, DocAIStaleDoc, DocAIStyle } from "./docai-types";
-import type { DBDashStats, DBLockRow, DBScriptReq, DBScriptRes, DBSession, DBTableSize } from "./types";
+import type { CHMonRows, CHTableStats, DBDashStats, DBLockRow, DBScriptReq, DBScriptRes, DBSession, DBTableSize } from "./types";
 import type { DBAIReq, DBAIRes, DBAskEvent, DBColRule, DBEditReq, DBExportReq, DBExportRes, DBHistoryEntry, DBInfo, DBPlan, DBResult, DBRowsReq, DBSavedScript, DBSchema, DBSchemaDiff, DBSchemaObject, DBSearchReq, DBSearchRes, DBStmt, DBSyncReq, DBTableDraft, DBTableInfo } from "./types";
 import type { DBAnalyzeMaskReq, DBAnalyzeMaskRes, DBAnalyzeSeedReq, DBAnalyzeSeedRes, DBAnalyzeSubsetReq, DBAnalyzeSubsetRes, DBAnalyzeTransferReq, DBAnalyzeTransferRes, DBCompareReq, DBCompareRes, DBDumpReq, DBDumpRes, DBExportMaskReq, DBExportMaskRes, DBImportOpts, DBImportPreview, DBImportReq, DBImportRes, DBMaskKeyReq, DBMaskKeyRes, DBMaskPreview, DBOperationRun, DBPreviewMaskReq, DBPreviewSubsetReq, DBRecipe, DBRecipeFile, DBRecipeImportReq, DBRecipeImportRes, DBSeedExportReq, DBSeedPreview, DBStartOperationReq, DBSubsetPreview, DBTransferReq, DBTransferRes } from "./types";
 import type { ESRequest, ESResponse, RedisCmdReq, RedisExecRes, RedisInfo, RedisKeyReq, RedisKeyValue, RedisScanReq, RedisScanRes, RedisSubState, RedisValue, S3Bucket, S3BucketList, S3CopyReq, S3DeleteReq, S3Drop, S3Event, S3ListReq, S3MetaReq, S3ObjectHead, S3ObjectList, S3Preview, S3PresignReq, S3RenameReq, S3TagsReq, S3TransferReq } from "./types";
@@ -1121,6 +1121,12 @@ export interface Api {
   dbTopTables(id: string, database: string): Promise<DBTableSize[]>;
   /** Cancels a session's running query, or (end) closes the session; refused on a read-only connection. */
   dbTerminate(id: string, database: string, pid: number, end: boolean): Promise<void>;
+  /** API-DB-CH-MONITOR: one view of a ClickHouse database's activity — its running queries, mutations, merges or tables' storage. */
+  chMonitor<V extends keyof CHMonRows>(id: string, database: string, view: V): Promise<CHMonRows[V][]>;
+  /** API-DB-CH-KILL: kills a query running in a ClickHouse database (its query_id) or one of its mutations (its mutation_id). */
+  chKill(id: string, database: string, kind: "query" | "mutation", target: string): Promise<void>;
+  /** API-DB-CH-TABLE-STATS: a ClickHouse table's engine, keys, size on disk, compression by column and partitions. */
+  chTableStats(id: string, database: string, schema: string, table: string): Promise<CHTableStats>;
   /** Tables copied between schemas of the same engine; token names it for dbExportProgress. Abortable (the batches done stay). */
   dbTransfer(token: string, req: DBTransferReq, signal?: AbortSignal): Promise<DBTransferRes>;
   /** A reviewed transfer: reads both sides and binds a plan; writes nothing. */
@@ -2557,6 +2563,12 @@ const wailsApi: Api = {
   dbDashboard: (id, db) => call<DBDashStats>("DBDashboard", id, db).then((s) => ({ ...s, states: s.states ?? {} })).catch(dbErr),
   dbTopTables: (id, db) => call<DBTableSize[]>("DBTopTables", id, db).then((r) => r ?? []).catch(dbErr),
   dbTerminate: (id, db, pid, end) => call<void>("DBTerminate", id, db, pid, end).catch(dbErr),
+  // API-DB-CH-MONITOR
+  chMonitor: (id, db, view) => call<never[]>("CHMonitor", id, db, view).then((r) => r ?? []).catch(dbErr),
+  // API-DB-CH-KILL
+  chKill: (id, db, kind, target) => call<void>("CHKill", id, db, kind, target).catch(dbErr),
+  // API-DB-CH-TABLE-STATS
+  chTableStats: (id, db, schema, table) => call<CHTableStats>("CHTableStats", id, db, schema, table).then((s) => ({ ...s, columns: s.columns ?? [], top: s.top ?? [] })).catch(dbErr),
   dbTransfer: (t, q, sig) => callC<DBTransferRes>(sig, "DBTransfer", t, q).catch(dbErr),
   dbAnalyzeTransfer: (q) => call<DBAnalyzeTransferRes>("DBAnalyzeTransfer", q).catch(dbErr),
   dbAnalyzeSeed: (q) => call<DBAnalyzeSeedRes>("DBAnalyzeSeed", q).catch(dbErr),

@@ -1424,7 +1424,7 @@ export interface SFTPFile { path: string; content?: string; hash: string; size: 
 export type DBDriver = "postgres" | "mysql" | "sqlite" | "mongodb" | "clickhouse" | "redis" | "elasticsearch" | "s3";
 /** What a connection reached; via: the SSH host it went through. */
 export interface DBInfo { driver: DBDriver; version: string; database?: string; via?: string; /** every database on the server the user can connect to */ databases?: string[] }
-export interface DBObject { name: string; kind: "table" | "view" }
+export interface DBObject { name: string; kind: "table" | "view"; /** ClickHouse: its engine (MergeTree, MaterializedView, Dictionary, Distributed…) */ engine?: string }
 /** A schema (PostgreSQL), a database (MySQL) or an attached file (SQLite "main"); current: the connection is in it. */
 export interface DBSchema { name: string; current?: boolean; objects: DBObject[] }
 export interface DBColumn { name: string; type: string; nullable?: boolean; default?: string; key?: boolean; autoInc?: boolean; comment?: string }
@@ -1435,7 +1435,8 @@ export interface DBTableInfo { schema: string; name: string; kind: "table" | "vi
 export type DBValue = string | number | boolean | null;
 export interface DBResultCol { name: string; type: string }
 /** One statement's result: rows (query), or rows changed (affected; -1 unknown). more: cut at the limit. */
-export interface DBResult { statement: string; columns: DBResultCol[]; rows: DBValue[][]; query?: boolean; affected: number; more?: boolean; ms: number; error?: string; /** where in the statement the engine says the error is: 1-based, in characters (PostgreSQL) */ errorPos?: number; /** MongoDB: the result as mongosh writes it — each document, or the value */ shell?: string[] | null }
+export interface DBResult { statement: string; columns: DBResultCol[]; rows: DBValue[][]; query?: boolean; affected: number; more?: boolean; ms: number; error?: string; /** where in the statement the engine says the error is: 1-based, in characters (PostgreSQL) */ errorPos?: number; /** MongoDB: the result as mongosh writes it — each document, or the value */ shell?: string[] | null; /** ClickHouse: what it read and wrote, under its query_id */ stats?: DBQueryStats }
+export interface DBQueryStats { queryId: string; readRows: number; readBytes: number; totalRows?: number; writtenRows?: number; writtenBytes?: number }
 /** A column the rows are sorted by, and its direction. */
 export interface DBSort { col: string; desc: boolean }
 /** database: PostgreSQL's database on the server (unset = the connection's own). sorts: the columns, in order; order/desc: one column (the older form). */
@@ -1477,6 +1478,20 @@ export interface DBLockRow { pid: number; user: string; type: string; mode: stri
 /** The counters only grow: a rate is the difference of two readings (at: unix ms). */
 export interface DBDashStats { at: number; size: number; conns: number; commits: number; rollbacks: number; blksHit: number; blksRead: number; returned: number; fetched: number; inserted: number; updated: number; deleted: number; deadlocks: number; tempFiles: number; tempBytes: number; waiting: number; states: Record<string, number> }
 export interface DBTableSize { name: string; bytes: number; rows: number }
+/** ClickHouse's monitor of one database: a running query (totalRows: expected, 0 when unknown), a mutation (fail: its last error while it runs), a background merge (progress %), a table's active parts summed up (maxParts: the most in one partition). */
+export interface CHQuery { id: string; user: string; client: string; ms: number; readRows: number; readBytes: number; totalRows: number; writtenRows: number; memory: number; query: string }
+export interface CHMutation { table: string; id: string; command: string; created: string; partsToDo: number; done: boolean; fail?: string; failAt?: string }
+export interface CHMerge { table: string; ms: number; progress: number; parts: number; rows: number; bytes: number; memory: number; mutation: boolean; result: string }
+export interface CHTableStorage { name: string; engine: string; rows: number; bytes: number; compressed: number; uncompressed: number; parts: number; partitions: number; maxParts: number; changed?: string }
+export interface CHMonRows { queries: CHQuery; mutations: CHMutation; merges: CHMerge; storage: CHTableStorage }
+/** A ClickHouse table's Info page: engine and keys, its active parts summed up (maxParts: the most in one partition), each column's size and codec, the latest 200 partitions. */
+export interface CHColumnStats { name: string; type: string; codec?: string; compressed: number; uncompressed: number }
+export interface CHPartition { partition: string; rows: number; bytes: number; parts: number }
+export interface CHTableStats {
+  engine: string; engineFull: string; sortingKey: string; primaryKey: string; partitionKey: string; samplingKey: string; ttl?: string; comment?: string;
+  rows: number; bytes: number; compressed: number; uncompressed: number; parts: number; partitions: number; maxParts: number; newest?: string;
+  columns: CHColumnStats[]; top: CHPartition[];
+}
 /** Tables copied between schemas of the same engine: mode — append, overwrite (the target's rows deleted first) or upsert (by its key); filters — a table's WHERE. */
 export interface DBTransferReq { src: DBSyncSide; dst: DBSyncSide; tables?: string[]; structure: boolean; data: boolean; mode?: "append" | "overwrite" | "upsert"; filters?: Record<string, string> }
 /** ran: the structure statements run on the target. */

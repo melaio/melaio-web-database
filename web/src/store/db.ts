@@ -139,12 +139,12 @@ export interface DBTab {
   database?: string;
   schema?: string;
   table?: string;
-  /** a table tab's page (MongoDB: data is Documents; aggregations, schema and indexes are its own, as Compass has them) */ page?: "data" | "structure" | "ddl" | "aggregations" | "schema" | "indexes";
+  /** a table tab's page (MongoDB: data is Documents; aggregations, schema and indexes are its own, as Compass has them) */ page?: "data" | "structure" | "ddl" | "aggregations" | "schema" | "indexes" | "info";
   /** a MongoDB table tab's aggregation pipeline */ stages?: AggStage[];
   /** a query tab's SQL */ sql?: string;
   /** a query tab's schema (PostgreSQL) or database, picked above the editor; none: where the connection starts */ db?: string;
   /** a diagram tab's tables (none: all of the schema's) */ tables?: string[];
-  /** a monitor tab's view (PostgreSQL: its sessions, locks, or a dashboard of its counters) */ mon?: "sessions" | "locks" | "dashboard";
+  /** a monitor tab's view (PostgreSQL: its sessions, locks, or a dashboard of its counters; ClickHouse: its queries, mutations, merges or storage) */ mon?: "sessions" | "locks" | "dashboard" | "queries" | "mutations" | "merges" | "storage";
   /** a table tab's columns hidden from the grid (none: what the column rules hide) */ hidden?: string[];
   /** a table tab's columns whose values are blurred until viewed (none: what the column rules blur) */ blurred?: string[];
   /** a query tab editing one of My scripts */ scriptId?: string;
@@ -278,8 +278,8 @@ interface DBState {
   openDiagram(conn: string, schema: string, database?: string, tables?: string[]): void;
   /** The connection's Overview tab (one per connection), at its databases, or at one database's tables (database: PostgreSQL) or collections (schema: MongoDB). */
   openOverview(conn: string, database?: string, schema?: string): void;
-  /** A PostgreSQL database's monitor tab (one per database), on view. */
-  openMonitor(conn: string, view: "sessions" | "locks" | "dashboard", database?: string): void;
+  /** A database's monitor tab (one per database), on view: PostgreSQL's database, or ClickHouse's (its schema in the tree). */
+  openMonitor(conn: string, view: NonNullable<DBTab["mon"]>, database?: string, schema?: string): void;
   /** A Redis connection's tab (one per connection), on page. */
   openRedis(conn: string, page?: RedisPage): void;
   /** An Elasticsearch connection's tab (one per connection), on page; index: the one picked on Indices. */
@@ -472,11 +472,11 @@ export const useDB = create<DBState>((set, get) => ({
     const id = newId();
     set({ tabs: [...get().tabs, { id, conn, kind: "diagram", database, schema, tables, title: `${schema} · diagram` }], active: id });
   },
-  openMonitor(conn, view, database) {
-    const t = get().tabs.find((x) => x.kind === "monitor" && x.conn === conn && (x.database ?? "") === (database ?? ""));
+  openMonitor(conn, view, database, schema) {
+    const t = get().tabs.find((x) => x.kind === "monitor" && x.conn === conn && (x.database ?? "") === (database ?? "") && (x.schema ?? "") === (schema ?? ""));
     if (t) { set({ active: t.id, tabs: get().tabs.map((x) => (x.id === t.id ? { ...x, mon: view } : x)) }); return; }
     const id = newId();
-    set({ tabs: [...get().tabs, { id, conn, kind: "monitor", database, mon: view, title: `${database || "Server"} · monitor` }], active: id });
+    set({ tabs: [...get().tabs, { id, conn, kind: "monitor", database, schema, mon: view, title: `${schema || database || "Server"} · monitor` }], active: id });
   },
   openOverview(conn, database, schema) {
     const title = schema || database || "Databases";

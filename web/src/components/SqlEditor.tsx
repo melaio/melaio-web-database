@@ -12,14 +12,22 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { bracketMatching, defaultHighlightStyle, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext } from "@codemirror/autocomplete";
 import { setDiagnostics } from "@codemirror/lint";
-import { MySQL, PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
+import { MySQL, PostgreSQL, SQLDialect, SQLite, sql } from "@codemirror/lang-sql";
 import { javascript, javascriptLanguage } from "@codemirror/lang-javascript";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import type { DBDriver } from "../lib/types";
 import { useApp } from "../store/shell";
 
-// ClickHouse quotes like MySQL (backticks).
-const DIALECT = { postgres: PostgreSQL, mysql: MySQL, sqlite: SQLite, clickhouse: MySQL };
+// ClickHouse's own dialect: its keywords (PREWHERE, FINAL, SAMPLE, ARRAY JOIN, SETTINGS, FORMAT…), # comments,
+// backslash escapes, `identifiers` and "identifiers". Its functions, types and engines are case-sensitive: they
+// come from CH_ITEMS below, as written, not upper-cased like the keywords.
+const ClickHouseSQL = SQLDialect.define({
+  keywords: "select from where prewhere final sample by group order limit offset with totals rollup cube having union all distinct array join left right inner outer full cross any all asof semi anti global paste using on as and or not in between like ilike is null case when then else end insert into values format settings create table database view materialized live dictionary if exists engine partition primary key ttl comment alter add drop modify column rename to update delete optimize deduplicate truncate attach detach system show describe desc explain use kill query mutation sync async grant revoke cluster interval asc nulls first last collate fill step interpolate qualify window over rows range unbounded preceding following current row exchange populate refresh empty codec default alias ephemeral materialize index type granularity projection constraint check assume freeze unfreeze fetch move replace clear tables databases processlist set except intersect exists",
+  backslashEscapes: true,
+  hashComments: true,
+  identifierQuotes: "`\"",
+});
+const DIALECT = { postgres: PostgreSQL, mysql: MySQL, sqlite: SQLite, clickhouse: ClickHouseSQL };
 // sql-formatter's languages; ClickHouse goes as plain SQL.
 const FORMAT_LANG = { postgres: "postgresql", mysql: "mysql", sqlite: "sqlite", clickhouse: "sql" } as const;
 
@@ -48,6 +56,34 @@ const COLL_METHODS = ["find", "findOne", "aggregate", "countDocuments", "estimat
 const CURSOR_METHODS = ["sort", "limit", "skip", "projection", "count"];
 const DB_METHODS = ["getCollection", "runCommand", "adminCommand", "getCollectionNames", "createCollection", "createView", "stats", "dropDatabase"];
 const fn = (label: string) => ({ label, type: "function", apply: label + "(" });
+
+// ClickHouse's common functions (and table functions), types and table engines, as they are spelled.
+const CH_FUNCTIONS = "count sum avg min max any anyLast argMin argMax uniq uniqExact uniqCombined uniqHLL12 groupArray groupUniqArray groupArraySample quantile quantiles quantileExact quantileTDigest median topK sumIf countIf avgIf minIf maxIf uniqIf argMaxIf sumState sumMerge uniqState uniqMerge countState countMerge " +
+  "now now64 today yesterday toDate toDate32 toDateTime toDateTime64 toStartOfDay toStartOfHour toStartOfMinute toStartOfFiveMinutes toStartOfFifteenMinutes toStartOfWeek toStartOfMonth toStartOfQuarter toStartOfYear toStartOfInterval toMonday toYYYYMM toYYYYMMDD toYear toMonth toDayOfMonth toDayOfWeek toHour toMinute toSecond toUnixTimestamp fromUnixTimestamp dateDiff dateAdd dateSub date_trunc addDays addHours addMinutes addMonths subtractDays subtractHours formatDateTime parseDateTimeBestEffort parseDateTimeBestEffortOrNull toTimeZone timeSlot " +
+  "toString toFixedString toInt8 toInt16 toInt32 toInt64 toUInt8 toUInt16 toUInt32 toUInt64 toFloat32 toFloat64 toDecimal32 toDecimal64 toDecimal128 toUUID toTypeName CAST accurateCastOrNull toInt64OrZero toInt64OrNull toFloat64OrZero toFloat64OrNull toDateOrNull toDateTimeOrNull toIntervalDay toIntervalHour toIntervalMinute " +
+  "length lower upper lowerUTF8 upperUTF8 trim trimBoth trimLeft trimRight concat concatWithSeparator substring substringUTF8 position positionCaseInsensitive positionCaseInsensitiveUTF8 replaceAll replaceOne replaceRegexpAll replaceRegexpOne match extract extractAll splitByChar splitByString splitByRegexp arrayStringConcat startsWith endsWith leftPad rightPad reverse format base64Encode base64Decode hex unhex lengthUTF8 empty notEmpty domain cutQueryString extractURLParameter " +
+  "JSONExtract JSONExtractString JSONExtractInt JSONExtractUInt JSONExtractFloat JSONExtractBool JSONExtractRaw JSONExtractKeys JSONHas JSONLength JSONType simpleJSONExtractString " +
+  "array arrayJoin arrayMap arrayFilter arrayExists arrayAll arraySum arrayCount arrayDistinct arrayElement arraySort arrayReverseSort arrayReverse arraySlice arrayConcat arrayEnumerate arrayUniq arrayFlatten arrayZip has hasAny hasAll indexOf range emptyArrayString " +
+  "if multiIf ifNull nullIf coalesce isNull isNotNull assumeNotNull toNullable greatest least " +
+  "round floor ceil abs sqrt exp log log2 log10 pow intDiv modulo rand rand64 randCanonical " +
+  "cityHash64 sipHash64 xxHash64 murmurHash3_64 MD5 SHA256 generateUUIDv4 rowNumberInAllBlocks " +
+  "tuple tupleElement map mapKeys mapValues mapContains dictGet dictGetOrDefault dictHas " +
+  "row_number rank dense_rank lagInFrame leadInFrame first_value last_value " +
+  "version currentDatabase currentUser hostName uptime formatReadableSize formatReadableQuantity formatReadableTimeDelta bar sleep throwIf ignore " +
+  "file url s3 s3Cluster remote remoteSecure cluster numbers generateRandom input merge mysql postgresql";
+const CH_TYPES = "UInt8 UInt16 UInt32 UInt64 UInt128 UInt256 Int8 Int16 Int32 Int64 Int128 Int256 Float32 Float64 BFloat16 Decimal Decimal32 Decimal64 Decimal128 Decimal256 Bool String FixedString UUID Date Date32 DateTime DateTime64 Enum8 Enum16 LowCardinality Nullable Array Tuple Map Nested IPv4 IPv6 JSON Dynamic Variant Point Ring Polygon MultiPolygon LineString Nothing AggregateFunction SimpleAggregateFunction";
+const CH_ENGINES = "MergeTree ReplacingMergeTree SummingMergeTree AggregatingMergeTree CollapsingMergeTree VersionedCollapsingMergeTree GraphiteMergeTree ReplicatedMergeTree ReplicatedReplacingMergeTree ReplicatedSummingMergeTree ReplicatedAggregatingMergeTree SharedMergeTree Distributed Memory Log TinyLog StripeLog Buffer Null Set Join Dictionary Merge File URL S3 Kafka MySQL PostgreSQL";
+const CH_ITEMS = [
+  ...CH_FUNCTIONS.split(" ").map(fn),
+  ...CH_TYPES.split(" ").map((label) => ({ label, type: "type" })),
+  ...CH_ENGINES.split(" ").map((label) => ({ label, type: "class", detail: "engine" })),
+];
+/** ClickHouse's functions, types and engines, completed as they are spelled. */
+const chSource = (ctx: CompletionContext) => {
+  const w = ctx.matchBefore(/\w+/);
+  if (!w || (w.from === w.to && !ctx.explicit)) return null;
+  return { from: w.from, options: CH_ITEMS, validFor: /^\w*$/ };
+};
 
 // The app's colors (light and dark alike) — CodeMirror's own defaults are light-only.
 const sqlTheme = EditorView.theme({
@@ -282,6 +318,7 @@ export function SqlEditor({ value, onChange, driver, tables, columnsOf, problem,
     ? [javascript(), javascriptLanguage.data.of({ autocomplete: mongoSource(() => Object.keys(names.current).filter((n) => !n.includes("."))) }),
       placeholder("db.users.find({ age: { $gt: 30 } }).sort({ name: 1 }) — ⇧↵ runs the command at the caret, ⌘↵ all (or the selection)")]
     : [sql({ dialect, schema: tables, upperCaseKeywords: true }), dialect.language.data.of({ autocomplete: columnSource(() => cols.current) }),
+      ...(driver === "clickhouse" ? [dialect.language.data.of({ autocomplete: chSource })] : []),
       placeholder("SELECT * FROM … — ⇧↵ runs the statement at the caret, ⌘↵ all (or the selection)")];
   useEffect(() => {
     const v = new EditorView({

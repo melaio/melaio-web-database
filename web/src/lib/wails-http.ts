@@ -490,6 +490,9 @@ function dispatch(method: string, a: any[]): Promise<any> {
     case "DBDashboard": return http("/api/db/dashboard", { connection: a[0], database: a[1] });
     case "DBTopTables": return http("/api/db/top-tables", { connection: a[0], database: a[1] });
     case "DBTerminate": return http("/api/db/terminate", { connection: a[0], database: a[1], pid: a[2], end: a[3] });
+    case "CHMonitor": return http("/api/db/ch/monitor", { connection: a[0], database: a[1], view: a[2] });
+    case "CHKill": return http("/api/db/ch/kill", { connection: a[0], database: a[1], kind: a[2], id: a[3] });
+    case "CHTableStats": return http("/api/db/ch/table-stats", { connection: a[0], database: a[1], schema: a[2], table: a[3] });
 
     // Data operations and recipes.
     case "DBAnalyzeTransfer": return http("/api/db/analyze-transfer", a[0]);
