@@ -339,6 +339,8 @@ interface DBState {
   deleteScript(id: string): void;
   /** Reopens a closed query as a tab on conn. */
   openDraft(id: string, conn: string): void;
+  /** Saves a closed draft in My scripts (API-DB-SCRIPT-SAVE): into its script, or (a name given) as a new one; the draft then goes. */
+  saveDraft(id: string, name?: string): Promise<DBScript | undefined>;
   dropDraft(id: string): void;
   /** The connection editor: a draft, or closed. */
   editing?: Partial<VaultEntry>;
@@ -660,6 +662,23 @@ export const useDB = create<DBState>((set, get) => ({
     if (!d) return;
     const tid = newId();
     set({ drafts: get().drafts.filter((x) => x.id !== id), tabs: [...get().tabs, { id: tid, conn, kind: "query", database: d.conn === conn ? d.database : undefined, sql: d.sql, title: d.title, scriptId: d.scriptId }], active: tid });
+  },
+  async saveDraft(id, name) {
+    const d = get().drafts.find((x) => x.id === id);
+    if (!d || !d.sql.trim()) return undefined;
+    const old = d.scriptId ? get().scripts.find((s) => s.id === d.scriptId) : undefined;
+    const next: DBScript = old && !name
+      ? { ...old, sql: d.sql, conn: d.conn, database: d.database }
+      : { id: "s" + newId(), name: name || d.title, sql: d.sql, conn: d.conn, database: d.database, updated: 0 };
+    try {
+      const s = await api.dbSaveScript(next);
+      const scripts = get().scripts.some((x) => x.id === s.id) ? get().scripts.map((x) => (x.id === s.id ? s : x)) : [s, ...get().scripts];
+      set({ scripts, drafts: get().drafts.filter((x) => x.id !== id) });
+      return s;
+    } catch (e) {
+      useApp.getState().fail(e);
+      return undefined;
+    }
   },
   dropDraft(id) { set({ drafts: get().drafts.filter((x) => x.id !== id) }); },
   editing: undefined,

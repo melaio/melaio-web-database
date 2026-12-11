@@ -1563,6 +1563,36 @@ function Scripts({ conns }: { conns: VaultEntry[] }) {
     "-",
     { label: "Delete", icon: "trash", danger: true, run: () => void removeScript(s) },
   ]);
+  /** The name a new script is saved under (asked), or "" when it saves into its own script; undefined: cancelled. */
+  const nameFor = async (scriptId: string | undefined, title: string, el: HTMLElement) => {
+    if (scriptId && scripts.some((s) => s.id === scriptId)) return "";
+    const b = el.getBoundingClientRect();
+    const n = (await askText(b.left, b.bottom + 4, "Save the script as", "Monthly revenue", /^Query \d+$/.test(title) ? "" : title))?.trim();
+    return n || undefined;
+  };
+  const saveTab = async (t: DBTab, el: HTMLElement) => {
+    const name = await nameFor(t.scriptId, t.title, el);
+    if (name === undefined) return;
+    const s = await D.saveScript(t.id, name || undefined);
+    if (s) useApp.getState().notify(`Saved ${s.name} in My scripts`);
+  };
+  const saveDraft = async (d: DBDraft, el: HTMLElement) => {
+    const name = await nameFor(d.scriptId, d.title, el);
+    if (name === undefined) return;
+    const s = await D.saveDraft(d.id, name || undefined);
+    if (s) useApp.getState().notify(`Saved ${s.name} in My scripts`);
+  };
+  /** An open query not saved: its tab closes and the SQL goes (no draft kept). */
+  const discardTab = async (t: DBTab) => {
+    const ok = await useApp.getState().confirm({ title: `Delete the draft “${t.title}”?`, body: "Its tab closes and the SQL not saved goes for good.", ok: "Delete", danger: true });
+    if (!ok) return;
+    D.closeTab(t.id);
+    D.dropDraft(t.id);
+  };
+  const discardDraft = async (d: DBDraft) => {
+    const ok = await useApp.getState().confirm({ title: `Delete the draft “${d.title}”?`, body: "The SQL not saved goes for good.", ok: "Delete", danger: true });
+    if (ok) D.dropDraft(d.id);
+  };
   const draftMenu = (d: DBDraft, x: number, y: number) => openMenu(x, y, [
     { label: "Open", icon: "code", run: () => openDraft(d) },
     { label: "Copy SQL", icon: "copy", run: () => void copyText(d.sql, "the SQL") },
@@ -1578,12 +1608,16 @@ function Scripts({ conns }: { conns: VaultEntry[] }) {
         {unsaved.map((t) => (
           <div key={t.id} className={"dbx-node script" + (t.id === active ? " sel" : "")} title={`${oneLine(t.sql ?? "", 200)}\nNot saved — ⌘S saves it`} role="button" tabIndex={0} onClick={() => D.activate(t.id)} onKeyDown={keyClick(() => D.activate(t.id))}>
             <Icon name="edit" size={12} /><span className="grow ellipsis">{t.title}</span><span className="dbx-draft">draft</span>
+            <button className="btn ghost xs icon dbx-more" title={`Save ${t.title} in My scripts (⌘S)`} onClick={(e) => { e.stopPropagation(); void saveTab(t, e.currentTarget); }}><Icon name="file" size={12} /></button>
+            <button className="btn ghost xs icon dbx-more" title={`Delete the draft ${t.title}`} onClick={(e) => { e.stopPropagation(); void discardTab(t); }}><Icon name="trash" size={12} /></button>
           </div>
         ))}
         {drafts.map((d) => (
           <div key={d.id} className="dbx-node script" title={`${oneLine(d.sql, 200)}\nClosed ${new Date(d.at).toLocaleString()} without saving — click to reopen`}
             role="button" tabIndex={0} onClick={() => openDraft(d)} onKeyDown={keyClick(() => openDraft(d))} onContextMenu={(x) => { x.preventDefault(); draftMenu(d, x.clientX, x.clientY); }}>
             <Icon name="history" size={12} /><span className="grow ellipsis">{d.title}</span><span className="dbx-n">{timeAgo(new Date(d.at).toISOString())}</span>
+            <button className="btn ghost xs icon dbx-more" title={`Save ${d.title} in My scripts`} onClick={(e) => { e.stopPropagation(); void saveDraft(d, e.currentTarget); }}><Icon name="file" size={12} /></button>
+            <button className="btn ghost xs icon dbx-more" title={`Delete the draft ${d.title}`} onClick={(e) => { e.stopPropagation(); void discardDraft(d); }}><Icon name="trash" size={12} /></button>
           </div>
         ))}
         {scripts.map((s) => (
