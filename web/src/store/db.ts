@@ -257,8 +257,8 @@ interface DBState {
   toggle(key: string, on?: boolean): void;
   /** Opens a connection and loads its tree; false when it couldn't (conns[id] says why). */
   connect(id: string): Promise<boolean>;
-  /** Loads (again) one database's schemas. */
-  loadTree(conn: string, database: string): Promise<void>;
+  /** Loads (again) one database's schemas; quiet: a failure (no access) shows it empty without saying so. */
+  loadTree(conn: string, database: string, quiet?: boolean): Promise<void>;
   refresh(id: string): Promise<void>;
   disconnect(id: string): Promise<void>;
   /** Marks closed the connections Melaio closed on its own (30 idle minutes): their tabs show Connect. */
@@ -398,9 +398,9 @@ export const useDB = create<DBState>((set, get) => ({
       return false;
     }
   },
-  async loadTree(conn, database) {
+  async loadTree(conn, database, quiet) {
     try { set({ trees: { ...get().trees, [treeKey(conn, database)]: await api.dbTree(conn, database) } }); }
-    catch (e) { set({ trees: { ...get().trees, [treeKey(conn, database)]: [] } }); useApp.getState().fail(e); } // no access to that database: shown empty
+    catch (e) { set({ trees: { ...get().trees, [treeKey(conn, database)]: [] } }); if (!quiet) useApp.getState().fail(e); } // no access to that database: shown empty
   },
   async refresh(id) {
     try {

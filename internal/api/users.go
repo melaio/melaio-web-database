@@ -104,6 +104,53 @@ func (a *API) disableUser(w http.ResponseWriter, r *http.Request, _ sessionCtx) 
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "closedConnections": closed})
 }
 
+// API-USER-DELETE: DELETE /api/users/{id}
+// An admin removes an account for good. An admin cannot delete their own
+// account, and the last active admin cannot be deleted.
+func (a *API) deleteUser(w http.ResponseWriter, r *http.Request, s sessionCtx) {
+	id := r.PathValue("id")
+	if id == s.user.ID {
+		writeError(w, http.StatusBadRequest, "you cannot delete your own account")
+		return
+	}
+	u, err := a.st.UserByID(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "user not found")
+		} else {
+			a.internal(w, "read user", err)
+		}
+		return
+	}
+	if u.IsAdmin && !u.Disabled {
+		users, err := a.st.Users(r.Context())
+		if err != nil {
+			a.internal(w, "list users", err)
+			return
+		}
+		active := 0
+		for _, o := range users {
+			if o.IsAdmin && !o.Disabled {
+				active++
+			}
+		}
+		if active <= 1 {
+			writeError(w, http.StatusConflict, "the last active administrator cannot be deleted")
+			return
+		}
+	}
+	if err := a.st.DeleteUser(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "user not found")
+		} else {
+			a.internal(w, "delete user", err)
+		}
+		return
+	}
+	closed := a.conns.CloseUser(id)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "closedConnections": closed})
+}
+
 // API-USER-CREATE: POST /api/users
 // An admin adds an account with a first password. The account must choose its
 // own password at the first sign-in; API-AUTH-PASSWORD clears the flag.

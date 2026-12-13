@@ -45,7 +45,7 @@ import { RedisNav, RedisWorkspace, redisViews } from "./Redis";
 import { ESNav, ESWorkspace } from "./Elastic";
 import { S3Nav, S3Workspace } from "./S3";
 import { BrokerBadge, BrokerHost, closeBroker } from "./BrokersUI";
-import { brokerOf, driverOfEntry, useBrokers } from "../store/brokers";
+import { BROKERS, asDriver, brokerOf, driverOfEntry, useBrokers } from "../store/brokers";
 
 const BINARY = /bytea|blob|binary/i;
 const NUMERIC = /int|numeric|decimal|float|double|real|serial|money/i;
@@ -726,10 +726,25 @@ function DbPicker({ conn, all, x, y, onClose }: { conn: VaultEntry; all: string[
   );
 }
 
-/** PostgreSQL: the server's databases; each one's schemas load when it's opened. */
+/** The database trees the sidebar filter is loading (conn|database), so each loads once. */
+const filling = new Set<string>();
+
+/** PostgreSQL: the server's databases; each one's schemas load when it's opened — or when the filter has a word, so it searches them all. */
 function DatabaseList({ conn, dbs, needle }: { conn: VaultEntry; dbs: string[]; needle: string }) {
   const D = useDB();
   const st = D.conns[conn.id];
+  // The filter only sees loaded trees: load the databases not opened yet, quietly (no access: shown empty).
+  const missing = needle ? dbs.filter((db) => !D.trees[treeKey(conn.id, db)]) : [];
+  const missingKey = missing.join("\u0000");
+  useEffect(() => {
+    if (!missingKey) return;
+    for (const db of missingKey.split("\u0000")) {
+      const k = treeKey(conn.id, db);
+      if (filling.has(k)) continue;
+      filling.add(k);
+      void useDB.getState().loadTree(conn.id, db, true).finally(() => filling.delete(k));
+    }
+  }, [conn.id, missingKey]);
   const cur = st?.status === "open" ? defaultDatabase(dbs, st.info.database) : undefined;
   const tab = D.tabs.find((t) => t.id === D.active);
   const on = tab?.conn === conn.id && !(tab.kind === "overview" && !tab.database) ? tab.database || cur : undefined; // the database the tab on screen works in
@@ -790,6 +805,7 @@ function DatabaseList({ conn, dbs, needle }: { conn: VaultEntry; dbs: string[]; 
           </div>
         );
       })}
+      {missing.length > 0 && <div className="dbx-node empty in-db"><span className="spinner" />Searching {missing.length} database{missing.length === 1 ? "" : "s"}…</div>}
     </>
   );
 }
@@ -1727,7 +1743,7 @@ function TablePage({ tab }: { tab: DBTab }) {
   </>;
   const own = (page === "data" || page === "aggregations" || page === "schema" || page === "indexes") && !err && !!info;
   return (
-    <div className="dbx-page">
+    <div className="dbx-page dbx-table">
       {/* Data, Aggregations, Schema and Indexes put their own buttons in this bar */}
       {!own && <div className="dbx-bar">{head}</div>}
       {err ? <div className="dbx-pad"><ErrLine err={err} /></div>
@@ -6216,7 +6232,9 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
   }, [r, plan, canPlan, driver]);
   const [mode, setMode] = useState<"grid" | "text">(plan ? "text" : "grid");
   const [sort, setSort] = useState<{ j: number; desc: boolean }[]>([]);
-  const [sel, setSel] = useState<number>(); // the picked row (its index in r.rows)
+  const [sel, setSel] = useState<number[]>([]); // the picked rows (their indexes in r.rows), in the order picked
+  const [colSel, setColSel] = useState<{ j: number; rows: number[] }>(); // cells dragged down one column: ⌘C copies that column's values
+  const [picking, setPicking] = useState(false); // a drag across cells: no text selection meanwhile
   const [record, setRecord] = useState(false); // the picked row's fields beside the grid: opened with View (or a double-click), not by picking
   const [configOpen, setConfigOpen] = useState(false);
   const dbConfig = useDB((d) => d.config);
@@ -6233,7 +6251,7 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
     const n = r.columns[j].name;
     setSeen((s) => (s.cols.includes(n) ? { cols: s.cols.filter((x) => x !== n), cells: s.cells.filter((k) => !k.endsWith("\u0000" + j)) } : { ...s, cols: [...s.cols, n] }));
   };
-  useEffect(() => { setSort([]); setSel(undefined); setMode(isPlan(r) ? "text" : "grid"); setSeen((s) => (s.cells.length ? { ...s, cells: [] } : s)); onPick?.(undefined); }, [r, onPick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setSort([]); setSel([]); setColSel(undefined); setMode(isPlan(r) ? "text" : "grid"); setSeen((s) => (s.cells.length ? { ...s, cells: [] } : s)); onPick?.(undefined); }, [r, onPick]); // eslint-disable-line react-hooks/exhaustive-deps
   // Sorted here, on the rows loaded (Load all fetches the rest): each sort column in turn until one differs.
   const order = useMemo(() => {
     const idx = r.rows.map((_, i) => i);
@@ -6249,6 +6267,60 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
       return 0;
     });
   }, [r, sort]);
+  const selSet = useMemo(() => new Set(sel), [sel]);
+  const colPicked = useMemo(() => (colSel ? new Set(colSel.rows) : undefined), [colSel]);
+  /** The picked rows in the order on screen. */
+  const pickedRows = useMemo(() => (sel.length ? order.filter((i) => selSet.has(i)) : []), [order, sel, selSet]);
+  const pickRows = (next: number[]) => { setSel(next); onPick?.(next[next.length - 1]); };
+  /** The rows from a to b as the grid shows them. */
+  const between = (a: number, b: number) => {
+    const x = order.indexOf(a), y = order.indexOf(b);
+    return x < 0 || y < 0 ? [b] : order.slice(Math.min(x, y), Math.max(x, y) + 1);
+  };
+  // A drag from a cell: down its column picks that column's cells (to copy them), across columns picks the rows.
+  const cellDrag = useRef<{ i: number; j: number; moved: boolean }>(undefined);
+  /** A click picks the row (again: unpicks it); ⌘ adds or removes it, ⇧ picks the rows between. */
+  const pickRow = (i: number, e: React.MouseEvent) => {
+    if (cellDrag.current?.moved) return;
+    setColSel(undefined);
+    if (e.metaKey || e.ctrlKey) { pickRows(selSet.has(i) ? sel.filter((x) => x !== i) : [...sel, i]); return; }
+    const last = sel[sel.length - 1];
+    if (e.shiftKey && last !== undefined) {
+      window.getSelection()?.removeAllRanges();
+      const add = between(last, i), adding = new Set(add);
+      pickRows([...sel.filter((x) => !adding.has(x)), ...add.filter((x) => x !== i), i]);
+      return;
+    }
+    pickRows(sel.length === 1 && sel[0] === i ? [] : [i]);
+  };
+  const dragStart = (i: number, j: number, e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    if (e.shiftKey) { e.preventDefault(); return; } // a ⇧-click picks rows, it doesn't select text
+    if (e.metaKey || e.ctrlKey) return;
+    cellDrag.current = { i, j, moved: false };
+    const up = () => {
+      window.removeEventListener("mouseup", up);
+      if (cellDrag.current?.moved) window.getSelection()?.removeAllRanges(); // what the drag selected as text isn't what's picked
+      setPicking(false);
+      setTimeout(() => { cellDrag.current = undefined; }); // after the click that may follow, so a drag isn't taken for a click
+    };
+    window.addEventListener("mouseup", up);
+  };
+  const dragOver = (i: number, j: number) => {
+    const d = cellDrag.current;
+    if (!d || (!d.moved && i === d.i && j === d.j)) return;
+    if (!d.moved) { d.moved = true; setPicking(true); }
+    window.getSelection()?.removeAllRanges();
+    if (j === d.j) { setColSel({ j, rows: between(d.i, i) }); pickRows([]); }
+    else { setColSel(undefined); pickRows(between(d.i, i)); }
+  };
+  /** What ⌘C copies: the column's picked values one per line, else the picked rows tab-separated; undefined: nothing picked. */
+  const copyPicked = () => {
+    const at = (i: number, j: number) => cellText(r.rows[i]?.[j] ?? null);
+    if (colSel) return { text: colSel.rows.map((i) => at(i, colSel.j)).join("\n"), what: colSel.rows.length === 1 ? "the value" : `${colSel.rows.length} values` };
+    if (pickedRows.length) return { text: pickedRows.map((i) => r.columns.map((_, j) => at(i, j)).join("\t")).join("\n"), what: pickedRows.length === 1 ? "the row" : `${pickedRows.length} rows` };
+    return undefined;
+  };
   // As text a blurred column (not viewed) shows dots: a cell can't be clicked there.
   const dotted = r.columns.map((_, j) => colBlurred(j)), anyDotted = dotted.includes(true);
   const text = useMemo(() => (mode === "text" ? resultText(r, order.map((i) => (anyDotted ? r.rows[i].map((v, j) => (dotted[j] ? "••••••" : v)) : r.rows[i]))) : ""), [mode, r, order, dotted.join()]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -6295,13 +6367,17 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
   };
   const menu = (e: React.MouseEvent, row: DBValue[], v: DBValue, i: number) => {
     e.preventDefault();
+    const many = colSel ? colSel.rows.length > 1 && !!colPicked?.has(i) : sel.length > 1 && selSet.has(i);
     openMenu(e.clientX, e.clientY, [
+      ...(many ? [{ label: colSel ? `Copy ${colSel.rows.length} values of ${r.columns[colSel.j]?.name}` : `Copy ${sel.length} rows`, icon: "copy", run: () => { const p = copyPicked(); if (p) void copyText(p.text, p.what); } }] : []),
       { label: "Copy value", icon: "copy", run: () => void copyText(cellText(v), "the value") },
       { label: "Copy row as JSON", icon: "copy", run: () => void copyText(rowJSON(row), "the row") },
-      { label: "Show the row's fields", icon: "columns", run: () => { setSel(i); setRecord(true); onPick?.(i); } },
+      { label: "Show the row's fields", icon: "columns", run: () => { setColSel(undefined); pickRows([i]); setRecord(true); } },
     ]);
   };
-  const picked = sel !== undefined ? r.rows[sel] : undefined;
+  // The row View shows: the last one picked.
+  const focus = sel[sel.length - 1];
+  const picked = focus !== undefined ? r.rows[focus] : undefined;
   // MongoDB: the output as mongosh prints it (a plan stays a plan).
   if (driver === "mongodb" && !plan && Array.isArray(r.shell)) return <ShellOutput r={r} shell={r.shell} onExport={exportMenu} />;
   return (
@@ -6317,7 +6393,21 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
           </div>
         )}
         {mode === "text" ? <pre className="dbx-text" role="textbox" aria-readonly="true" aria-multiline="true" tabIndex={0} onKeyDown={selectAllIn}>{text}</pre> : (
-          <div className="dbx-grid-wrap" ref={gwrap}>
+          <div className={"dbx-grid-wrap" + (picking ? " picking" : "")} ref={gwrap} tabIndex={-1} style={{ outline: "none" }}
+            onKeyDown={(e) => {
+              if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "c" || window.getSelection()?.toString()) return;
+              const p = copyPicked();
+              if (p) { e.preventDefault(); void copyText(p.text, p.what); }
+            }}
+            onCopy={(e) => {
+              // The app's Edit › Copy (macOS) sends a copy event, not the key.
+              if (window.getSelection()?.toString()) return;
+              const p = copyPicked();
+              if (!p) return;
+              e.preventDefault();
+              e.clipboardData.setData("text/plain", p.text);
+              useApp.getState().notify(`Copied ${p.what}`);
+            }}>
             <table className={"dbx-grid fixed" + (plan ? " pre" : "")} style={{ width: 52 + r.columns.reduce((s, _, j) => s + cw.width(String(j)), 0) }}>
               <colgroup><col style={{ width: 52 }} />{r.columns.map((_, j) => <col key={j} style={{ width: cw.width(String(j)) }} />)}<col /></colgroup>
               <thead><tr><th className="rn">#</th>{r.columns.map((c, j) => (
@@ -6332,12 +6422,13 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
                 {(plan ? order : order.slice(win.start, win.end)).map((i, k0) => {
                 const k = plan ? k0 : win.start + k0, row = r.rows[i];
                 return (
-                  <tr key={i} data-row-h="" className={sel === i ? "sel" : ""} onClick={() => { const next = sel === i ? undefined : i; setSel(next); onPick?.(next); }} onDoubleClick={() => { setSel(i); setRecord(true); onPick?.(i); }}>
+                  <tr key={i} data-row-h="" className={selSet.has(i) ? "sel" : ""} onClick={(e) => pickRow(i, e)} onDoubleClick={() => { setColSel(undefined); pickRows([i]); setRecord(true); }}>
                     <td className="rn">{k + 1}</td>{row.map((v, j) => {
                       const t = cellText(v), hide = masked(i, j);
                       const shown = v === null ? <span className="dbx-null">NULL</span> : plan ? t : clip(t);
-                      return <td key={j} className={(sort.some((t) => t.j === j) ? "sorted " : "") + (NUMERIC.test(r.columns[j]?.type ?? "") ? "num" : "")} title={!plan && !hide && t.length > 40 ? t.slice(0, 2000) : undefined} onContextMenu={(e) => menu(e, row, v, i)}
-                        onClick={hide ? () => setSeen((s) => ({ ...s, cells: [...s.cells, i + "\u0000" + j] })) : undefined}>{hide ? <Blurred>{shown}</Blurred> : shown}</td>;
+                      return <td key={j} className={(sort.some((t) => t.j === j) ? "sorted " : "") + (colSel?.j === j && colPicked?.has(i) ? "csel " : "") + (NUMERIC.test(r.columns[j]?.type ?? "") ? "num" : "")} title={!plan && !hide && t.length > 40 ? t.slice(0, 2000) : undefined} onContextMenu={(e) => menu(e, row, v, i)}
+                        onMouseDown={(e) => dragStart(i, j, e)} onMouseEnter={() => dragOver(i, j)}
+                        onClick={hide ? (e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !cellDrag.current?.moved) setSeen((s) => ({ ...s, cells: [...s.cells, i + "\u0000" + j] })); } : undefined}>{hide ? <Blurred>{shown}</Blurred> : shown}</td>;
                     })}<td className="fill" />
                   </tr>
                 );
@@ -6350,7 +6441,7 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
         )}
       </div>
       {picked && record && mode === "grid" && (
-        <RecordPanel title={`Row ${order.indexOf(sel!) + 1}`} fields={r.columns.map((c, j) => ({ name: c.name, type: c.type, v: picked[j], masked: masked(sel!, j) }))}
+        <RecordPanel title={`Row ${order.indexOf(focus!) + 1}`} fields={r.columns.map((c, j) => ({ name: c.name, type: c.type, v: picked[j], masked: masked(focus!, j) }))}
           onCopy={() => void copyText(rowJSON(picked), "the row")} onClose={() => setRecord(false)} />
       )}
       <div className="dbx-rbar">
@@ -6363,15 +6454,18 @@ function ResultGrid({ r, driver, onPlan, onPick }: { r: DBResult; driver?: DBDri
     </div>
     {configOpen && <DisplaySettingsDialog onClose={() => setConfigOpen(false)} />}
     <div className="dbx-selbar">
-      {mode === "grid" && (picked ? <span className="dbx-picked">Row {order.indexOf(sel!) + 1} picked</span> : <span className="faint">Click a row to pick it — double-click shows its fields</span>)}
+      {mode === "grid" && (colSel ? <span className="dbx-picked">{colSel.rows.length} value{colSel.rows.length === 1 ? "" : "s"} of {r.columns[colSel.j]?.name} — ⌘C copies them</span>
+        : sel.length > 1 ? <span className="dbx-picked">{sel.length} rows picked — ⌘C copies them</span>
+        : picked ? <span className="dbx-picked">Row {order.indexOf(focus!) + 1} picked</span>
+        : <span className="faint">Click a row to pick it — ⌘-click adds one, ⇧-click a range, drag down a column for its values; double-click shows its fields</span>)}
       <span className="spacer" />
       {mode === "grid" && <>
         <button className={"btn ghost sm" + (picked && record ? " on" : "")} disabled={!picked} title="The picked row as fields and values" onClick={() => setRecord(!record)}><Icon name="columns" size={12} />View</button>
         <button className="btn ghost sm" disabled={!picked} title="Copy the picked row as JSON" onClick={() => { if (picked) void copyText(rowJSON(picked), "the row"); }}><Icon name="copy" size={12} />Copy JSON</button>
       </>}
-      <button className="btn ghost sm" disabled={!r.rows.length} title={picked ? "Copy the picked row as TSV, CSV, JSON, Markdown, INSERT…" : "Copy every row loaded (in the order on screen) as TSV, CSV, JSON, Markdown, INSERT…"}
-        onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); copyMenu(b.left, b.top - 300, picked ? "the row" : "the rows", r.columns.map((c) => c.name), () => (picked ? [picked] : order.map((i) => r.rows[i])), { driver }); }}>
-        <Icon name="copy" size={12} />{picked ? "Copy row" : "Copy all"}</button>
+      <button className="btn ghost sm" disabled={!r.rows.length} title={pickedRows.length ? "Copy the picked rows as TSV, CSV, JSON, Markdown, INSERT…" : "Copy every row loaded (in the order on screen) as TSV, CSV, JSON, Markdown, INSERT…"}
+        onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); copyMenu(b.left, b.top - 300, pickedRows.length === 1 ? "the row" : "the rows", r.columns.map((c) => c.name), () => (pickedRows.length ? pickedRows : order).map((i) => r.rows[i]), { driver }); }}>
+        <Icon name="copy" size={12} />{pickedRows.length > 1 ? `Copy ${pickedRows.length} rows` : pickedRows.length ? "Copy row" : "Copy all"}</button>
       <button className="btn ghost sm" title="Save the result as CSV, JSON or INSERT statements" onClick={exportMenu}><Icon name="download" size={12} />Export</button>
     </div>
     </>
@@ -6604,25 +6698,32 @@ function ProductIcon({ p }: { p: DBProduct }) {
     : <span className="dbx-drv big dbx-mono" style={{ background: p.color }}>{p.mono}</span>;
 }
 
-/** New connection, first step: the databases by category (a count each), searchable. */
-function EnginePicker({ current, onPick, onClose }: { current?: string; onPick(p: DBProduct): void; onClose(): void }) {
-  const [cat, setCat] = useState<DBCategory | "all">("all");
+type PickCat = DBCategory | "all" | "broker";
+type BrokerKind = (typeof BROKERS)[number];
+
+/** New connection, first step: the databases by category (a count each), and the message brokers when onBroker is given, searchable. */
+function EnginePicker({ current, onPick, onBroker, onClose }: { current?: string; onPick(p: DBProduct): void; /** A broker picked: its own editor takes over. */ onBroker?(b: BrokerKind): void; onClose(): void }) {
+  const [cat, setCat] = useState<PickCat>("all");
   const [q, setQ] = useState("");
   const needle = q.trim().toLowerCase();
   const matches = (p: DBProduct) => !needle || `${p.label} ${p.blurb} ${p.id}`.toLowerCase().includes(needle);
-  const shown = DB_PRODUCTS.filter((p) => (cat === "all" || p.cats.includes(cat)) && matches(p));
-  const count = (c: DBCategory | "all") => DB_PRODUCTS.filter((p) => (c === "all" || p.cats.includes(c)) && matches(p)).length;
+  const inCat = (p: DBProduct, c: PickCat) => c === "all" || (c !== "broker" && p.cats.includes(c));
+  const brokers = onBroker ? BROKERS.filter((b) => b.ready && (!needle || `${b.label} ${b.blurb} ${b.v}`.toLowerCase().includes(needle))) : [];
+  const shown = DB_PRODUCTS.filter((p) => inCat(p, cat) && matches(p));
+  const shownBrokers = cat === "all" || cat === "broker" ? brokers : [];
+  const count = (c: PickCat) => DB_PRODUCTS.filter((p) => inCat(p, c) && matches(p)).length + (c === "all" || c === "broker" ? brokers.length : 0);
+  const cats: { id: PickCat; label: string }[] = [{ id: "all", label: "All" }, ...DB_CATEGORIES, ...(onBroker ? [{ id: "broker" as const, label: "Message brokers" }] : [])];
   return (
-    <Dialog wide plain className="dbx-picker-dlg" title="New connection" sub="Pick the database — the next step asks only what it needs, with its usual settings filled in." onClose={onClose}
+    <Dialog wide plain className="dbx-picker-dlg" title="New connection" sub={onBroker ? "Pick the database or message broker — the next step asks only what it needs, with its usual settings filled in." : "Pick the database — the next step asks only what it needs, with its usual settings filled in."} onClose={onClose}
       foot={<button type="button" className="btn" onClick={onClose}>Cancel</button>}>
       <div className="dbx-picker">
         <nav className="dbx-picker-cats">
-          {([{ id: "all", label: "All" }, ...DB_CATEGORIES] as { id: DBCategory | "all"; label: string }[]).map((c) => (
+          {cats.map((c) => (
             <button type="button" key={c.id} className={cat === c.id ? "on" : ""} onClick={() => setCat(c.id)}><span>{c.label}</span><span className="dbx-n">{count(c.id)}</span></button>
           ))}
         </nav>
         <div className="dbx-picker-main">
-          <input className="input" autoFocus value={q} placeholder="Search — Postgres, Supabase, Redis, Atlas…" spellCheck={false} onChange={(x) => setQ(x.target.value)} />
+          <input className="input" autoFocus value={q} placeholder={onBroker ? "Search — Postgres, Supabase, Redis, Kafka…" : "Search — Postgres, Supabase, Redis, Atlas…"} spellCheck={false} onChange={(x) => setQ(x.target.value)} />
           <div className="dbx-picks">
             {shown.map((p) => (
               <button type="button" key={p.id} className={"dbx-pick" + (current === p.id ? " on" : "")} title={p.label} onClick={() => onPick(p)}>
@@ -6630,7 +6731,13 @@ function EnginePicker({ current, onPick, onClose }: { current?: string; onPick(p
                 <span className="dbx-pick-t"><b>{p.label}</b><span className="faint">{p.blurb}</span></span>
               </button>
             ))}
-            {!shown.length && <div className="faint">Nothing matches “{q.trim()}”.</div>}
+            {shownBrokers.map((b) => (
+              <button type="button" key={"broker-" + b.v} className="dbx-pick" title={b.label} onClick={() => onBroker?.(b)}>
+                <BrokerBadge d={b.v} />
+                <span className="dbx-pick-t"><b>{b.label}</b><span className="faint">{b.blurb}</span></span>
+              </button>
+            ))}
+            {!shown.length && !shownBrokers.length && <div className="faint">Nothing matches “{q.trim()}”.</div>}
           </div>
         </div>
       </div>
@@ -6764,7 +6871,12 @@ export function ConnEditor({ draft, onClose, connectOnSave = true }: { draft: Pa
   };
   const pick = async () => { const p = await api.dbPickFile().catch(() => ""); if (p) set({ database: p, name: e.name || p.split("/").pop() }); };
 
-  if (picking) return <EnginePicker current={prod?.id} onPick={chooseProduct} onClose={onClose} />;
+  // A new connection may be a broker: its own editor takes over, the broker already picked.
+  const toBroker = draft.id ? undefined : (b: BrokerKind) => {
+    onClose();
+    useBrokers.getState().edit({ kind: "broker", driver: asDriver(b.v), host: "localhost", folder: draft.folder });
+  };
+  if (picking) return <EnginePicker current={prod?.id} onPick={chooseProduct} onBroker={toBroker} onClose={onClose} />;
 
   // The SSH tunnel is chosen from the desktop app's SSH hosts; this web product keeps no such vault.
   const allPages: [ConnPage, string][] = lite

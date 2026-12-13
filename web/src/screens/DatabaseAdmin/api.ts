@@ -114,6 +114,7 @@ export type AdminApi = {
   createUser(input: { email: string; password: string; isAdmin: boolean }): Promise<User>;
   invite(email: string): Promise<InviteCreated>;
   disableUser(id: string): Promise<{ ok: boolean; closedConnections: number }>;
+  deleteUser(id: string): Promise<{ ok: boolean; closedConnections: number }>;
   roles(): Promise<RolesResponse>;
   saveRole(id: string | undefined, name: string, grants: RoleGrant[]): Promise<AdminRole>;
   deleteRole(id: string): Promise<void>;
@@ -137,6 +138,8 @@ export const adminApi: AdminApi = {
   createUser: (input) => req<{ user: User }>("API-USER-CREATE", "/api/users", "POST", input).then((r) => r.user),
   invite: (email) => req<InviteCreated>("API-USER-INVITE", "/api/users/invite", "POST", { email }),
   disableUser: (id) => req<{ ok: boolean; closedConnections: number }>("API-USER-DISABLE", `/api/users/${encodeURIComponent(id)}/disable`, "POST"),
+  // API-USER-DELETE
+  deleteUser: (id) => req<{ ok: boolean; closedConnections: number }>("API-USER-DELETE", `/api/users/${encodeURIComponent(id)}`, "DELETE"),
   roles: () => req<RolesResponse>("API-ROLE-LIST", "/api/roles"),
   saveRole: (id, name, grants) => req<{ role: AdminRole }>("API-ROLE-SAVE", id ? `/api/roles/${encodeURIComponent(id)}` : "/api/roles", id ? "PUT" : "POST", { name, grants }).then((r) => r.role),
   deleteRole: (id) => req<{ ok: boolean }>("API-ROLE-DELETE", `/api/roles/${encodeURIComponent(id)}`, "DELETE").then(() => undefined),

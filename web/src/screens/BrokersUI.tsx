@@ -334,7 +334,10 @@ function KafkaWorkspace({ conn }: { conn: VaultEntry }) {
           </button>
         ))}
         <span className="spacer" />
-        {info && <span className="faint rds-ver">Kafka{info.cluster ? " · " + info.cluster : ""} · {info.nodes.length} broker{info.nodes.length === 1 ? "" : "s"}</span>}
+        {info && (() => {
+          const ver = `Kafka${info.cluster ? " · " + info.cluster : ""} · ${info.nodes.length} broker${info.nodes.length === 1 ? "" : "s"}`;
+          return <span className="faint rds-ver" title={ver}>{ver}</span>;
+        })()}
       </div>
       {page === "topics" && <Topics conn={conn.id} />}
       {page === "groups" && <Groups conn={conn.id} />}

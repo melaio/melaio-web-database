@@ -20,8 +20,8 @@ export function UsersPanel({ me, api = adminApi }: { me: { id: string; mailConfi
   const [inviteEmail, setInviteEmail] = useState("");
   const [invite, setInvite] = useState<InviteCreated | null>(null);
   const [inviting, setInviting] = useState(false);
-  const [confirming, setConfirming] = useState<User | null>(null);
-  const [disabling, setDisabling] = useState(false);
+  const [confirming, setConfirming] = useState<{ user: User; action: "disable" | "delete" } | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -50,6 +50,18 @@ export function UsersPanel({ me, api = adminApi }: { me: { id: string; mailConfi
     if (u.id === me.id) return "You cannot disable your own account.";
     if (u.isAdmin && !u.disabled && activeAdmins <= 1) return "The last active administrator cannot be disabled.";
     return undefined;
+  }
+
+  function deleteReason(u: User): string | undefined {
+    if (u.id === me.id) return "You cannot delete your own account.";
+    if (u.isAdmin && !u.disabled && activeAdmins <= 1) return "The last active administrator cannot be deleted.";
+    return undefined;
+  }
+
+  function ask(user: User, action: "disable" | "delete") {
+    setActionError("");
+    setNotice("");
+    setConfirming({ user, action });
   }
 
   function openAdd() {
@@ -122,19 +134,21 @@ export function UsersPanel({ me, api = adminApi }: { me: { id: string; mailConfi
     }
   }
 
-  async function disableNow() {
+  async function confirmNow() {
     if (!confirming) return;
-    setDisabling(true);
+    const { user, action } = confirming;
+    setBusy(true);
     setActionError("");
     try {
-      await api.disableUser(confirming.id);
-      setNotice(`${confirming.email} is disabled.`);
+      if (action === "delete") await api.deleteUser(user.id);
+      else await api.disableUser(user.id);
+      setNotice(`${user.email} is ${action === "delete" ? "deleted" : "disabled"}.`);
       setConfirming(null);
       await load();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "The user could not be disabled.");
+      setActionError(err instanceof Error ? err.message : `The user could not be ${action === "delete" ? "deleted" : "disabled"}.`);
     } finally {
-      setDisabling(false);
+      setBusy(false);
     }
   }
 
@@ -182,6 +196,7 @@ export function UsersPanel({ me, api = adminApi }: { me: { id: string; mailConfi
           <tbody>
             {shown.map((u) => {
               const reason = disableReason(u);
+              const delReason = deleteReason(u);
               return (
                 <tr key={u.id}>
                   <td>{u.email}</td>
@@ -189,9 +204,10 @@ export function UsersPanel({ me, api = adminApi }: { me: { id: string; mailConfi
                   <td>{rolesOf.get(u.id)?.join(", ") ?? "—"}</td>
                   <td>{u.disabled ? <span className="dbadmin-chip">Disabled</span> : u.mustChangePassword ? <span className="dbadmin-chip dbadmin-chip-warn">Must change password</span> : <span className="dbadmin-chip dbadmin-chip-ok">Active</span>}</td>
                   <td>
-                    {u.disabled ? <span className="dbadmin-hint">—</span> : (
-                      <button type="button" className="btn sm" disabled={Boolean(reason)} title={reason} onClick={() => { setActionError(""); setNotice(""); setConfirming(u); }}>Disable</button>
-                    )}
+                    {u.disabled ? null : (
+                      <button type="button" className="btn sm" disabled={Boolean(reason)} title={reason} onClick={() => ask(u, "disable")}>Disable</button>
+                    )}{" "}
+                    <button type="button" className="btn sm danger" disabled={Boolean(delReason)} title={delReason} onClick={() => ask(u, "delete")}>Delete</button>
 
                   </td>
                 </tr>
@@ -224,12 +240,19 @@ export function UsersPanel({ me, api = adminApi }: { me: { id: string; mailConfi
 
       {confirming ? (
         <div className="dbadmin-dialog-bg">
-          <div className="dbadmin-dialog" role="dialog" aria-modal="true" aria-label={`Disable ${confirming.email}`}>
-            <h3>Disable {confirming.email}?</h3>
-            <p>They can no longer sign in. Their sessions and live connections end.</p>
+          <div className="dbadmin-dialog" role="dialog" aria-modal="true" aria-label={`${confirming.action === "delete" ? "Delete" : "Disable"} ${confirming.user.email}`}>
+            <h3>{confirming.action === "delete" ? "Delete" : "Disable"} {confirming.user.email}?</h3>
+            {confirming.action === "delete" ? (
+              <p>The account is removed for good, with its sessions, role and team memberships, invites and saved scripts. Its live connections end. The audit log keeps its entries.</p>
+            ) : (
+              <p>They can no longer sign in. Their sessions and live connections end.</p>
+            )}
+            {actionError ? <p className="dbadmin-err" role="alert">{actionError}</p> : null}
             <div className="acts">
-              <button type="button" className="btn sm" disabled={disabling} onClick={() => setConfirming(null)}>Cancel</button>
-              <button type="button" className="btn primary sm" disabled={disabling} onClick={() => void disableNow()}>{disabling ? "Disabling…" : "Disable user"}</button>
+              <button type="button" className="btn sm" disabled={busy} onClick={() => { setConfirming(null); setActionError(""); }}>Cancel</button>
+              <button type="button" className="btn primary sm" disabled={busy} onClick={() => void confirmNow()}>
+                {confirming.action === "delete" ? (busy ? "Deleting…" : "Delete user") : (busy ? "Disabling…" : "Disable user")}
+              </button>
             </div>
           </div>
         </div>

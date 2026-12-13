@@ -594,6 +594,12 @@
    a soft tint; only the item itself takes the stronger tint and a brand icon.
    A left bar on every level stacked at different indents and looked uneven. */
 .dbx-node.conn.here, .dbx-node.here { background: var(--brand-softer); }
+/* A connection's row stays at the top of the tree while its tables scroll under it,
+   so you always see which connection they belong to. An opaque base keeps the
+   rows under it from showing through; the tints are layered on it. */
+.dbx-node.conn { position: sticky; top: 0; z-index: 2; background: var(--bg-side); box-shadow: 0 1px 0 var(--dbx-soft-line, var(--border)); }
+.dbx-node.conn:hover { background: linear-gradient(color-mix(in srgb, var(--fg) 5%, transparent), color-mix(in srgb, var(--fg) 5%, transparent)), var(--bg-side); }
+.dbx-node.conn.here { background: linear-gradient(var(--brand-softer), var(--brand-softer)), var(--bg-side); }
 .dbx-node.sel { background: var(--brand-soft); }
 .dbx-node.sel > svg { color: var(--brand); }
 .dbx-node.obj { color: var(--fg-2); }

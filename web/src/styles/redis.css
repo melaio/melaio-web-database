@@ -1,11 +1,12 @@
 /* Redis in the Database tool (screens/Redis.tsx), laid out like RedisInsight. rds- */
 .rds { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.rds-nav { display: flex; align-items: center; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--border); flex: none; background: var(--bg-panel); }
-.rds-navb { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--fg-2); font: inherit; font-size: var(--fs-sm); padding: 5px 10px; border-radius: var(--radius); cursor: pointer; }
+.rds-nav { display: flex; align-items: center; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--border); flex: none; background: var(--bg-panel); min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.rds-nav > .spacer { flex: 1 1 0; min-width: 8px; }
+.rds-navb { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--fg-2); font: inherit; font-size: var(--fs-sm); padding: 5px 10px; border-radius: var(--radius); cursor: pointer; }
 .rds-navb:hover { background: var(--bg-hover); color: var(--fg); }
 .rds-navb.on { background: var(--brand-softer); color: var(--fg); font-weight: 600; }
 .rds-navb.on > svg { color: var(--brand); }
-.rds-ver { font-size: var(--fs-xs); }
+.rds-ver { font-size: var(--fs-xs); flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rds-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .rds-page.off { display: none; }
 .rds-err { padding: 8px 12px 0; flex: none; }

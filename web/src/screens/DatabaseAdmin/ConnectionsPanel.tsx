@@ -96,7 +96,6 @@ export function ConnectionsPanel({ api = adminApi }: { api?: AdminApi }) {
         </div>
         <div className="dbadmin-actions">
           <button type="button" className="btn ghost sm" title={hideAddr ? "Show the connections' hosts and ports" : "Blur the connections' hosts and ports (screen sharing)"} onClick={() => useDB.getState().setHideAddr(!hideAddr)}><Icon name="eye" size={12} />{hideAddr ? "Show addresses" : "Hide addresses"}</button>
-          <button type="button" className="btn sm" onClick={() => useBrokers.getState().edit({ kind: "broker" })}>New broker…</button>
           <button type="button" className="btn primary sm" onClick={() => setEditing({ kind: "db" })}>New connection…</button>
         </div>
       </header>

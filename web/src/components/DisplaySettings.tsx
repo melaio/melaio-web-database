@@ -105,7 +105,7 @@ export function DisplaySettingsDialog({ onClose }: { onClose(): void }) {
   const vars: GridVars = { "--dbx-grid-font": `${grid.fontSize}px`, "--dbx-grid-line": `${grid.lineHeight}px`, "--dbx-grid-row": `${grid.rowHeight}px` };
 
   return (
-    <Dialog title="Display settings" sub="Text size and spacing, kept in this browser" plain onClose={onClose} onSubmit={save}
+    <Dialog title="Display settings" sub="Text size and spacing, kept in this browser" plain className="dispcfg-dlg" onClose={onClose} onSubmit={save}
       foot={<><button type="button" className="btn ghost" onClick={reset}>Reset</button><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="submit" className="btn primary">Save</button></>}>
       <div className="dispcfg">
         <section className="dispcfg-sec">

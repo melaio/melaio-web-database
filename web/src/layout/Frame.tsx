@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import { Icon, Logo } from "../components/Icon";
 import { useApp, type View } from "../store/shell";
 import { toggleTheme, useTheme } from "../lib/theme";
+import { toggleFocus, useFocus } from "../lib/focus";
 import { createPortal } from "react-dom";
 import { DisplaySettingsDialog } from "../components/DisplaySettings";
 import { applyPanelWidths, nudgePanel, resetPanel, startPanelDrag } from "../lib/resize";
@@ -120,6 +121,7 @@ export function WebNav() {
         </a>
       )}
       <span className="nav-end">
+        <FocusToggle />
         <ThemeToggle />
         <ServerMenu me={me} />
       </span>
@@ -172,6 +174,17 @@ function ServerMenu({ me }: { me: ServerMe | null | undefined }) {
       )}
       {settings && createPortal(<DisplaySettingsDialog onClose={() => setSettings(false)} />, document.body)}
     </div>
+  );
+}
+
+/** Focus mode: hides the breadcrumb, the table's page bar and its footer so the rows take the window; yellow while on. */
+function FocusToggle() {
+  const on = useFocus();
+  const label = on ? "Leave focus mode" : "Focus mode — hide the bars around the rows";
+  return (
+    <button type="button" className={"theme-tgl focus-tgl" + (on ? " on" : "")} title={label} aria-label={label} aria-pressed={on} onClick={toggleFocus}>
+      <Icon name="focus" size={14} />
+    </button>
   );
 }
 
