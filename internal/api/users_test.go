@@ -53,6 +53,35 @@ func TestUserList(t *testing.T) {
 	}
 }
 
+func TestDeleteUser(t *testing.T) {
+	e := newEnv(t, nil)
+	e.seedAdmin()
+	admin := e.loginOK("admin@example.com", goodPassword)
+	member := e.inviteAndAccept(admin, "member@example.com")
+	memberID := member.user["id"].(string)
+	adminID := admin.user["id"].(string)
+
+	if w := e.request("DELETE", "/api/users/"+adminID, nil, member, nil); w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin: %d %s", w.Code, w.Body)
+	}
+	if w := e.request("DELETE", "/api/users/"+adminID, nil, admin, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("self: %d %s", w.Code, w.Body)
+	}
+	if w := e.request("DELETE", "/api/users/"+memberID, nil, admin, nil); w.Code != http.StatusOK {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	if w := e.request("DELETE", "/api/users/"+memberID, nil, admin, nil); w.Code != http.StatusNotFound {
+		t.Fatalf("again: %d %s", w.Code, w.Body)
+	}
+	if w := e.request("GET", "/api/auth/me", nil, member, nil); w.Code != http.StatusUnauthorized {
+		t.Fatalf("deleted user's session still works: %d %s", w.Code, w.Body)
+	}
+	users := decode(t, e.request("GET", "/api/users", nil, admin, nil))["users"].([]any)
+	if len(users) != 1 {
+		t.Fatalf("users: %v", users)
+	}
+}
+
 func TestCreateUser(t *testing.T) {
 	e := newEnv(t, nil)
 	e.seedAdmin()

@@ -31,6 +31,15 @@
 .webshell > .tabsbar .theme-tgl:hover { background: var(--header-hover); color: var(--header-fg-strong); }
 .webshell > .tabsbar .theme-tgl:focus-visible { outline: 2px solid var(--header-fg-strong); outline-offset: 1px; }
 
+/* Focus mode (lib/focus.ts): the button turns yellow, and the breadcrumb bar,
+   a table tab's page bar and its footer go so the rows take the window. */
+.webshell > .tabsbar .theme-tgl.focus-tgl.on,
+.webshell > .tabsbar .theme-tgl.focus-tgl.on:hover { color: #f5b301; }
+html[data-focus="on"] .window { --h-toolbar: 0px !important; }
+html[data-focus="on"] .window > .toolbar,
+html[data-focus="on"] .dbx-table > .dbx-bar,
+html[data-focus="on"] .dbx-table > .dbx-foot { display: none; }
+
 /* The account: the logo closes the top bar, as in Melaio One, and opens the
    menu with who is signed in and the way out. The theme switch sits just before it. */
 .webshell > .tabsbar .nav-end { display: flex; align-items: center; gap: 8px; margin-left: auto; align-self: center; }
@@ -45,10 +54,13 @@
 .webshell > .tabsbar .brand-menu .bm-item { display: flex; align-items: center; gap: 8px; width: 100%; height: calc(30 * var(--u)); padding: 0 10px; border: 0; border-radius: var(--radius-8); background: transparent; color: var(--fg); font: inherit; font-size: var(--fs-sm); font-weight: 600; text-align: left; cursor: pointer; }
 .webshell > .tabsbar .brand-menu .bm-item:hover { background: var(--bg-hover); }
 /* Display settings (components/DisplaySettings.tsx). */
-.dispcfg { display: flex; flex-direction: column; gap: 16px; width: min(560px, calc(100vw - 64px)); }
+/* Wider than the 560px vault dialog: the content filled it edge to edge and scrolled sideways. */
+.dialog.dispcfg-dlg { width: min(760px, calc(100vw - 32px)); }
+.dialog.dispcfg-dlg .db { max-height: 78vh; overflow-x: hidden; overflow-y: auto; }
+.dispcfg { display: flex; flex-direction: column; gap: 16px; width: 100%; min-width: 0; }
 .dispcfg-sec { display: flex; flex-direction: column; gap: 10px; }
 .dispcfg-sec > h4 { margin: 0; color: var(--fg-3); font-size: var(--fs-xs); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
-.dispcfg-row { display: grid; grid-template-columns: minmax(0, 190px) minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.dispcfg-row { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto; align-items: center; gap: 12px; }
 .dispcfg-lbl { display: flex; flex-direction: column; gap: 1px; min-width: 0; color: var(--fg); font-size: var(--fs-sm); font-weight: 600; }
 .dispcfg-lbl small { color: var(--fg-3); font-size: var(--fs-xs); font-weight: 400; }
 .dispcfg-row input[type="range"] { width: 100%; margin: 0; accent-color: var(--brand); cursor: pointer; }

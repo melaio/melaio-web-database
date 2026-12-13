@@ -165,6 +165,8 @@ func (a *API) endpoints() []endpoint {
 		{web.Route{ID: "API-USER-CREATE", Pattern: "POST /api/users", Access: web.AccessAdmin}, a.guarded(true, a.createUser)},
 		// API-USER-DISABLE
 		{web.Route{ID: "API-USER-DISABLE", Pattern: "POST /api/users/{id}/disable", Access: web.AccessAdmin}, a.guarded(true, a.disableUser)},
+		// API-USER-DELETE
+		{web.Route{ID: "API-USER-DELETE", Pattern: "DELETE /api/users/{id}", Access: web.AccessAdmin}, a.guarded(true, a.deleteUser)},
 		// API-CONN-LIST: read-only screen data
 		{web.Route{ID: "API-CONN-LIST", Pattern: "GET /api/connections", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.listConnections)},
 		// API-CONN-SAVE: create and update
