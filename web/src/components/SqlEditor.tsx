@@ -1,10 +1,17 @@
 // The Database tool's query tabs: CodeMirror with the engine's SQL dialect
 // (completions for keywords, the connection's tables, and the columns of the
-// tables a statement names — read as they're asked for) — or, for MongoDB,
+// tables a statement names — read as they're asked for — and, after ON / WHERE,
+// the join conditions their foreign keys give; at a statement's start, the
+// SELECT / JOIN / INSERT / UPDATE / DELETE snippets) — or, for MongoDB,
 // mongosh commands (JavaScript; collections after db., methods after them).
 // ⌘↵ runs (the selection when there is one); ⇧↵ or the ▶ beside a statement
 // runs that statement alone. Text set from outside (the history) replaces it;
 // a failed statement's error is marked where the engine says it is.
+// The SQL suggestions setting (US-P113.4.1): whether the list opens as you type,
+// the inserted keywords' case, and schema.table for another schema's tables.
+// A CTE's or subquery's columns come from the statement (US-P113.5.1); right after
+// SELECT *, "Expand * to columns" (US-P113.5.2); the user's own snippets with the
+// built-in ones, theirs first (US-P113.6.1).
 import { useEffect, useRef, type MutableRefObject } from "react";
 import { Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
 import { EditorView, GutterMarker, drawSelection, gutter, highlightActiveLine, keymap, lineNumbers, placeholder } from "@codemirror/view";
@@ -16,6 +23,7 @@ import { MySQL, PostgreSQL, SQLDialect, SQLite, sql } from "@codemirror/lang-sql
 import { javascript, javascriptLanguage } from "@codemirror/lang-javascript";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import type { DBDriver } from "../lib/types";
+import { columnSource, completionOptions, joinSource, keywordOption, snippetSource, starSource, suggestOf, tableSource, type ColumnsOf, type ForeignKeysOf, type SqlSnippet, type SqlSuggest } from "../lib/sqltables";
 import { useApp } from "../store/shell";
 
 // ClickHouse's own dialect: its keywords (PREWHERE, FINAL, SAMPLE, ARRAY JOIN, SETTINGS, FORMAT…), # comments,
@@ -169,6 +177,8 @@ function statementAt(doc: string, pos: number, mongo: boolean) {
   const list = statements(doc, mongo);
   return list.find((s) => pos >= s.from && pos <= s.to + 1) ?? [...list].reverse().find((s) => s.to < pos) ?? list[0];
 }
+/** The SQL statement under the caret, for the completion sources. */
+const sqlStatementAt = (doc: string, pos: number) => statementAt(doc, pos, false);
 
 class RunMarker extends GutterMarker {
   toDOM() {
@@ -216,78 +226,15 @@ const mongoSource = (names: () => string[]) => (cx: CompletionContext) => {
   return null;
 };
 
-type Col = { name: string; type: string };
-/** A table's columns as the editor asks for them: the table as the statement names it ("orders", "shop.orders"), and how long it waits (ms); undefined: not known (yet). */
-type ColumnsOf = (table: string, budget: number) => Promise<Col[] | undefined>;
-
-/** Words after a table name that aren't its alias. */
-const ALIAS_STOP = new Set(["WHERE", "ON", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "FULL", "CROSS", "NATURAL", "GROUP", "ORDER", "LIMIT", "OFFSET", "SET", "VALUES", "USING", "HAVING", "UNION", "RETURNING", "WINDOW", "SELECT", "AS", "FOR", "LATERAL", "DEFAULT"]);
-const TABLE_REF = /\b(?:FROM|JOIN|UPDATE|INTO)\s+([`"]?[\w$]+[`"]?(?:\s*\.\s*[`"]?[\w$]+[`"]?)?)(?:\s+(?:AS\s+)?([A-Za-z_][\w$]*))?/gi;
-const unquote = (s: string) => s.replace(/[`"\s]/g, "");
-const WORD = /[\w$]/;
-
-/** "qualifier.partial" right before the caret (the qualifier a name, "quoted" or `quoted`), read backwards on its line — no regex backtracking. */
-function qualifiedBefore(cx: CompletionContext): { from: number; text: string } | null {
-  const line = cx.state.doc.lineAt(cx.pos), text = line.text.slice(0, cx.pos - line.from);
-  let i = text.length;
-  while (i > 0 && WORD.test(text[i - 1])) i--;
-  if (text[i - 1] !== ".") return null;
-  let j = i - 1;
-  const q = text[j - 1];
-  if (q === '"' || q === "`") {
-    const k = j >= 2 ? text.lastIndexOf(q, j - 2) : -1;
-    if (k < 0 || k === j - 2) return null;
-    j = k;
-  } else {
-    const end = j;
-    while (j > 0 && WORD.test(text[j - 1])) j--;
-    if (j === end) return null;
-  }
-  return { from: line.from + j, text: text.slice(j) };
-}
-
-/** The tables a statement names, by what can stand before a dot: the table, schema.table, its alias (lower case) → the table as written. */
-function refsOf(stmt: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const m of stmt.matchAll(TABLE_REF)) {
-    const t = unquote(m[1]);
-    out.set(t.toLowerCase(), t);
-    out.set(t.slice(t.lastIndexOf(".") + 1).toLowerCase(), t);
-    if (m[2] && !ALIAS_STOP.has(m[2].toUpperCase())) out.set(m[2].toLowerCase(), t);
-  }
-  return out;
-}
-
-/** Columns: after "alias." the table's (waiting a little longer — asked for), else those of every table the statement names (only as long as a keystroke allows: what isn't read yet comes the next time). */
-const columnSource = (cols: () => ColumnsOf | undefined) => async (cx: CompletionContext) => {
-  const get = cols();
-  if (!get) return null;
-  const doc = cx.state.doc.toString();
-  const s = statementAt(doc, cx.pos, false);
-  const refs = refsOf(s ? doc.slice(s.from, Math.max(s.to, cx.pos)) : doc);
-  const dot = qualifiedBefore(cx);
-  if (dot) {
-    const cut = dot.text.lastIndexOf(".");
-    const t = refs.get(unquote(dot.text.slice(0, cut)).toLowerCase());
-    if (!t) return null; // a schema before its table: the dialect's completion has it
-    const list = await get(t, 600);
-    if (!list?.length || cx.aborted) return null;
-    return { from: dot.from + cut + 1, options: list.map((c) => ({ label: c.name, type: "property", detail: c.type, boost: 10 })), validFor: /^[\w$]*$/ };
-  }
-  const w = cx.matchBefore(/[\w$]+$/);
-  if (!w && !cx.explicit) return null;
-  const tabs = [...new Set(refs.values())];
-  if (!tabs.length) return null;
-  const lists = await Promise.all(tabs.map((t) => get(t, 120)));
-  if (cx.aborted) return null;
-  const options = lists.flatMap((l, i) => (l ?? []).map((c) => ({ label: c.name, type: "property", detail: tabs.length > 1 ? `${tabs[i].slice(tabs[i].lastIndexOf(".") + 1)} · ${c.type}` : c.type, boost: 5 })));
-  return options.length ? { from: w ? w.from : cx.pos, options, validFor: /^[\w$]*$/ } : null;
-};
-
-export function SqlEditor({ value, onChange, driver, tables, columnsOf, problem, onRun, onRunText, selection, statement, format }: {
+export function SqlEditor({ value, onChange, driver, tables, columnsOf, foreignKeysOf, joinHints, suggest, snippets, defaultSchema, problem, onRun, onRunText, selection, statement, format }: {
   value: string; onChange(v: string): void; driver?: DBDriver;
   /** table → columns, for completions ("schema.table" too) */ tables: Record<string, string[]>;
   /** a table's columns, read when the editor asks */ columnsOf?: ColumnsOf;
+  /** a table's foreign keys, read when the editor asks: join conditions after ON / WHERE, whole JOIN clauses after JOIN */ foreignKeysOf?: ForeignKeysOf;
+  /** the Join suggestions setting (unset = on) */ joinHints?: boolean;
+  /** the SQL suggestions setting (an unset field: its default) */ suggest?: Partial<SqlSuggest>;
+  /** the user's own snippets (US-P113.6.1), read at each completion */ snippets?: readonly SqlSnippet[];
+  /** the schema the tab runs in: its tables come by name, the other schemas' as the setting says */ defaultSchema?: string;
   /** a statement's error, marked where it is (offsets in the text) */ problem?: { from: number; to: number; message: string };
   onRun(): void;
   /** runs one statement (⇧↵, or its ▶) */ onRunText(text: string): void;
@@ -313,11 +260,28 @@ export function SqlEditor({ value, onChange, driver, tables, columnsOf, problem,
   names.current = tables;
   const cols = useRef(columnsOf);
   cols.current = columnsOf;
+  const fks = useRef(foreignKeysOf);
+  fks.current = foreignKeysOf;
+  const join = useRef(joinHints !== false);
+  join.current = joinHints !== false;
+  const snips = useRef(snippets);
+  snips.current = snippets;
+  // The SQL suggestions setting: the keyword case rebuilds the language (below); qualify and the schema are read as the editor asks.
+  const complete = useRef(new Compartment());
+  const sg = suggestOf(suggest);
+  const sug = useRef(sg);
+  sug.current = sg;
+  const defSchema = useRef(defaultSchema);
+  defSchema.current = defaultSchema;
   const dialect = DIALECT[(driver ?? "postgres") as keyof typeof DIALECT] ?? PostgreSQL;
   const langOf = () => driver === "mongodb"
     ? [javascript(), javascriptLanguage.data.of({ autocomplete: mongoSource(() => Object.keys(names.current).filter((n) => !n.includes("."))) }),
       placeholder("db.users.find({ age: { $gt: 30 } }).sort({ name: 1 }) — ⇧↵ runs the command at the caret, ⌘↵ all (or the selection)")]
-    : [sql({ dialect, schema: tables, upperCaseKeywords: true }), dialect.language.data.of({ autocomplete: columnSource(() => cols.current) }),
+    : [sql({ dialect, schema: tables, keywordCompletion: keywordOption(sg.keywordCase) }), dialect.language.data.of({ autocomplete: columnSource(() => cols.current, sqlStatementAt) }),
+      dialect.language.data.of({ autocomplete: tableSource(() => names.current, () => defSchema.current, () => sug.current.qualify, driver === "mysql" || driver === "clickhouse" ? "`" : "\"") }),
+      dialect.language.data.of({ autocomplete: joinSource(() => fks.current, () => join.current, sqlStatementAt, () => sug.current.keywordCase) }),
+      dialect.language.data.of({ autocomplete: snippetSource(sqlStatementAt, () => sug.current.keywordCase, () => snips.current) }),
+      dialect.language.data.of({ autocomplete: starSource(() => cols.current, sqlStatementAt, driver === "mysql" || driver === "clickhouse" ? "`" : "\"") }),
       ...(driver === "clickhouse" ? [dialect.language.data.of({ autocomplete: chSource })] : []),
       placeholder("SELECT * FROM … — ⇧↵ runs the statement at the caret, ⌘↵ all (or the selection)")];
   useEffect(() => {
@@ -327,7 +291,7 @@ export function SqlEditor({ value, onChange, driver, tables, columnsOf, problem,
         doc: value,
         extensions: [
           lineNumbers(), runGutter(() => mongo.current, (t) => runText.current(t)),
-          highlightActiveLine(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(), autocompletion(), EditorView.lineWrapping,
+          highlightActiveLine(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(), complete.current.of(autocompletion(completionOptions(sug.current))), EditorView.lineWrapping,
           sqlTheme, theme.current.of(themeOf(isDark())),
           keymap.of([
             { key: "Mod-Enter", run: () => { run.current(); return true; } },
@@ -355,7 +319,9 @@ export function SqlEditor({ value, onChange, driver, tables, columnsOf, problem,
     return () => { mo.disconnect(); v.destroy(); view.current = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Another connection, or its tables changed: the dialect and completions follow.
-  useEffect(() => { view.current?.dispatch({ effects: lang.current.reconfigure(langOf()) }); }, [driver, tables]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { view.current?.dispatch({ effects: lang.current.reconfigure(langOf()) }); }, [driver, tables, sg.keywordCase]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Auto-show switched: the list opens as you type, or only when asked for (Ctrl-Space).
+  useEffect(() => { view.current?.dispatch({ effects: complete.current.reconfigure(autocompletion(completionOptions(sug.current))) }); }, [sg.autoShow]);
   useEffect(() => {
     const v = view.current;
     if (v && v.state.doc.toString() !== value) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } });

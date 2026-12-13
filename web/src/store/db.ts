@@ -6,6 +6,7 @@
 import { create } from "zustand";
 import { api, errMsg } from "../lib/ipc";
 import type { DBColRule, DBDriver, DBHistoryEntry, DBInfo, DBSavedScript, DBSchema, DBSort, VaultEntry } from "../lib/types";
+import { snippetsOf, type SqlSnippet, type SqlSuggest } from "../lib/sqltables";
 import { useApp, type View } from "./shell";
 import { useVault } from "./conns";
 import { brokerOf } from "./brokers";
@@ -195,8 +196,9 @@ export const sideOf = (t?: DBTab): Side => (t?.side === "right" ? "right" : "lef
 /** Database UI preferences, kept with the Database workspace. */
 /** maxColWidth: the widest a column opens at (px); dragging its edge goes past it. */
 export interface DBGridConfig { fontSize?: number; lineHeight?: number; rowHeight?: number; maxColWidth?: number }
-/** hideAddr: hosts and ports blurred on screen (screen sharing, demos). */
-export interface DBConfig { grid?: DBGridConfig; hideAddr?: boolean }
+/** hideAddr: hosts and ports blurred on screen (screen sharing, demos). sqlJoin: the SQL editor's join suggestions (US-P113.2.1); unset = on.
+ *  sqlSuggest: the SQL suggestions setting (US-P113.4.1): auto-show, keyword case, qualify; an unset field is its default. */
+export interface DBConfig { grid?: DBGridConfig; hideAddr?: boolean; sqlJoin?: boolean; sqlSuggest?: Partial<SqlSuggest> }
 export const DB_GRID_DEFAULT: Required<DBGridConfig> = { fontSize: 13.5, lineHeight: 21, rowHeight: 32, maxColWidth: 360 };
 const clampNum = (v: unknown, min: number, max: number, fallback: number) => {
   const n = typeof v === "number" && Number.isFinite(v) ? v : fallback;
@@ -215,7 +217,7 @@ const KEY = "melaio:db";
 /** Drafts belong to the signed-in account, not the browser (scripts live on the server). */
 const userKey = (email: string) => `${KEY}:user:${email.trim().toLowerCase()}`;
 let scriptsOwner = "";
-type Kept = { open?: boolean; last?: DBView; tabs?: DBTab[]; active?: string; split?: DBSplit; history?: DBRun[]; config?: DBConfig; colRules?: ColRule[]; folders?: string[]; scripts?: DBScript[]; drafts?: DBDraft[]; links?: Record<string, string[]>; shownDbs?: Record<string, string[]> };
+type Kept = { open?: boolean; last?: DBView; tabs?: DBTab[]; active?: string; split?: DBSplit; history?: DBRun[]; config?: DBConfig; colRules?: ColRule[]; folders?: string[]; scripts?: DBScript[]; drafts?: DBDraft[]; snippets?: SqlSnippet[]; links?: Record<string, string[]>; shownDbs?: Record<string, string[]> };
 const kept: Kept = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}") as Kept; } catch { return {}; } })();
 /** A kept split view stands when each side still shows one of its own tabs; else the tabs come back as one group. */
 const keptSplit = (() => {
@@ -305,6 +307,10 @@ interface DBState {
   resetGridConfig(): void;
   /** Blurs (or shows again) the connections' hosts and ports. */
   setHideAddr(on: boolean): void;
+  /** Turns the SQL editor's join suggestions on or off. */
+  setSqlJoin(on: boolean): void;
+  /** The SQL suggestions setting (US-P113.4.1), kept with the config in this browser. */
+  setSqlSuggest(s: SqlSuggest): void;
   /** Where columns go in every table's Data grid (the first rule a column matches wins). */
   colRules: ColRule[];
   /** Puts the rules on screen and keeps them in the app's database. */
@@ -325,6 +331,10 @@ interface DBState {
   scripts: DBScript[];
   /** Queries closed with SQL nobody saved (newest first), kept in this browser. */
   drafts: DBDraft[];
+  /** The signed-in account's own SQL snippets (US-P113.6.1), kept in this browser under the account; never sent to the server. */
+  snippets: SqlSnippet[];
+  /** Puts the account's snippets in place (the well-formed ones), kept at once. */
+  setSnippets(list: SqlSnippet[]): void;
   /** Loads the signed-in account's own scripts (the server) and drafts (this browser). */
   adoptUser(email: string): void;
   /** Reads the account's scripts (API-DB-SCRIPT-LIST); legacy: the scripts this browser kept before they moved to the server. */
@@ -568,6 +578,8 @@ export const useDB = create<DBState>((set, get) => ({
   setGridConfig: (grid) => set({ config: { ...get().config, grid: dbGridConfig({ grid: { ...get().config.grid, ...grid } }) } }),
   resetGridConfig: () => set({ config: { ...get().config, grid: undefined } }),
   setHideAddr: (on) => set({ config: { ...get().config, hideAddr: on || undefined } }),
+  setSqlJoin: (on) => set({ config: { ...get().config, sqlJoin: on ? undefined : false } }),
+  setSqlSuggest: (s) => set({ config: { ...get().config, sqlSuggest: s } }),
   colRules: kept.colRules ?? [],
   setColRules: (colRules) => {
     set({ colRules });
@@ -593,6 +605,8 @@ export const useDB = create<DBState>((set, get) => ({
   setFolders: (folders) => set({ folders: [...new Set(folders)] }),
   scripts: [],
   drafts: [],
+  snippets: [],
+  setSnippets: (list) => set({ snippets: snippetsOf(list) }),
   adoptUser(email) {
     const user = email.trim().toLowerCase();
     if (!user || user === scriptsOwner) return;
@@ -600,7 +614,7 @@ export const useDB = create<DBState>((set, get) => ({
     let mine: Kept = {};
     try { mine = JSON.parse(localStorage.getItem(userKey(user)) || "{}") as Kept; } catch { /* private mode */ }
     // Scripts are read from the server (loadScripts); drafts stay in this browser.
-    set({ scripts: [], drafts: mine.drafts ?? [] });
+    set({ scripts: [], drafts: mine.drafts ?? [], snippets: snippetsOf(mine.snippets) });
     void get().loadScripts(mine.scripts ?? []);
   },
   async loadScripts(legacy = []) {
@@ -703,11 +717,11 @@ useDB.subscribe((s, p) => {
 useDB.subscribe((s, p) => {
   if (s.detached) return; // a mini window's tab isn't part of the tabs the windows share
   // The history isn't kept here any more: it's in the app's database (loadHistory).
-  if (s.open === p.open && s.last === p.last && s.tabs === p.tabs && s.active === p.active && s.split === p.split && s.config === p.config && s.colRules === p.colRules && s.folders === p.folders && s.drafts === p.drafts && s.links === p.links && s.shownDbs === p.shownDbs) return;
+  if (s.open === p.open && s.last === p.last && s.tabs === p.tabs && s.active === p.active && s.split === p.split && s.config === p.config && s.colRules === p.colRules && s.folders === p.folders && s.drafts === p.drafts && s.snippets === p.snippets && s.links === p.links && s.shownDbs === p.shownDbs) return;
   try {
     // Browser-level UI state stays shared; drafts go to the account's own key.
     // Scripts are on the server (API-DB-SCRIPT-*), never in this browser.
     localStorage.setItem(KEY, JSON.stringify({ open: s.open, last: s.last, tabs: s.tabs, active: s.active, split: s.split, config: s.config, colRules: s.colRules, folders: s.folders, links: s.links, shownDbs: s.shownDbs } satisfies Kept));
-    if (scriptsOwner) localStorage.setItem(userKey(scriptsOwner), JSON.stringify({ drafts: s.drafts } satisfies Kept));
+    if (scriptsOwner) localStorage.setItem(userKey(scriptsOwner), JSON.stringify({ drafts: s.drafts, snippets: s.snippets } satisfies Kept));
   } catch { /* private mode */ }
 });

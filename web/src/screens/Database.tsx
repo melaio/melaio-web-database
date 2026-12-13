@@ -15,6 +15,7 @@ import { DriverIcon } from "../components/DriverIcon";
 import { Seg } from "../components/Seg";
 import { Select } from "../components/Select";
 import { SqlEditor } from "../components/SqlEditor";
+import { tableReader, type TableCache } from "../lib/sqltables";
 import { askText, closeItems, openMenu, submenu, type MenuEntry } from "../lib/menu";
 import { api, errMsg, isCancelled } from "../lib/ipc";
 import { keyClick } from "../lib/a11y";
@@ -5888,23 +5889,19 @@ function QueryPage({ tab }: { tab: DBTab }) {
     return out;
   }, [tree, curDb]);
   useEffect(() => { if (dbs && database && !tree) void useDB.getState().loadTree(tab.conn, database); }, [dbs, database, tree, tab.conn]);
-  // Columns for the editor's completions, a table at a time as it asks — kept until the tree is read again (a DDL ran) or the tab moves.
-  const colCache = useRef(new Map<string, Promise<{ name: string; type: string }[] | undefined>>());
+  // TableInfo (columns, foreign keys) for the editor's completions, a table at a time — as the editor asks, or prefetched for the tables
+  // the text names once it has stood still (lib/sqltables) — kept until the tree is read again (a DDL ran) or the tab moves.
+  const colCache = useRef<TableCache>(new Map());
   useEffect(() => { colCache.current.clear(); }, [tree, tab.conn, database]);
-  const columnsOf = (t: string, budget: number) => {
-    const cut = t.lastIndexOf("."), lower = t.slice(cut + 1).toLowerCase(), want = cut > 0 ? t.slice(0, cut).toLowerCase() : undefined;
-    const has = (s: DBSchema) => s.objects.some((o) => o.name.toLowerCase() === lower);
-    const s = want !== undefined ? tree?.find((x) => x.name.toLowerCase() === want) : tree?.find((x) => x.name === curDb && has(x)) ?? tree?.find(has);
-    const name = s?.objects.find((o) => o.name.toLowerCase() === lower)?.name;
-    if (!s || !name) return Promise.resolve(undefined);
-    const key = `${s.name}.${name}`;
-    let p = colCache.current.get(key);
-    if (!p) {
-      p = api.dbTable(tab.conn, database, s.name, name).then((i) => i.columns.map((c) => ({ name: c.name, type: c.type })), () => undefined);
-      colCache.current.set(key, p);
-    }
-    return Promise.race([p, new Promise<undefined>((ok) => setTimeout(() => ok(undefined), budget))]);
-  };
+  const readTable = (s: string, n: string) => api.dbTable(tab.conn, database, s, n);
+  const { columnsOf, foreignKeysOf } = tableReader(colCache.current, tree, curDb, readTable);
+  const joinHints = useDB((s) => s.config.sqlJoin !== false);
+  const suggest = useDB((s) => s.config.sqlSuggest);
+  const snippets = useDB((s) => s.snippets);
+  useEffect(() => {
+    if (!tree || conn?.driver === "mongodb") return;
+    return tableReader(colCache.current, tree, curDb, readTable).prefetchLater(tab.sql ?? "");
+  }, [tab.sql, tree, curDb, tab.conn, database, conn?.driver]);
   const mine = history.filter((h) => h.conn === tab.conn);
   /** Runs one statement (⇧↵, ▶), else the selection, else the whole editor. */
   const run = async (only?: string) => {
@@ -6035,7 +6032,9 @@ function QueryPage({ tab }: { tab: DBTab }) {
       {st?.status !== "open" && <Waiting st={st} conn={conn} />}
       <div className="dbx-q" ref={qbox} style={{ gridTemplateRows: `minmax(60px, ${split}%) 6px minmax(0, 1fr)` }}>
         <div className="dbx-qtop">
-          <SqlEditor value={tab.sql ?? ""} onChange={(v) => D.patchTab(tab.id, { sql: v })} driver={conn.driver} tables={tables} columnsOf={conn.driver === "mongodb" ? undefined : columnsOf} problem={problem}
+          <SqlEditor value={tab.sql ?? ""} onChange={(v) => D.patchTab(tab.id, { sql: v })} driver={conn.driver} tables={tables} columnsOf={conn.driver === "mongodb" ? undefined : columnsOf}
+            foreignKeysOf={conn.driver === "mongodb" ? undefined : foreignKeysOf} joinHints={joinHints}
+            suggest={suggest} snippets={snippets} defaultSchema={tree?.length === 1 ? tree[0].name : curDb} problem={problem}
             onRun={() => void run()} onRunText={(t) => void run(t)} selection={sel} statement={stmtAt} format={fmt} />
         </div>
         <div className={"dbx-split" + (splitLive !== undefined ? " on" : "")} role="separator" aria-orientation="horizontal" title="Drag to resize — double-click to give the results the room (or back)"
