@@ -13,4 +13,6 @@ export const FUNCTIONS = [
   "monitor",
   "terminate",
   "security",
+  "share",
+  "share_public",
 ];

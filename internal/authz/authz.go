@@ -34,10 +34,14 @@ const (
 	Terminate Function = "terminate"
 	// Security: a Kafka cluster's ACLs, SCRAM users and quotas (P111).
 	Security Function = "security"
+	// Share: a link to rows of a query result (spec P4); SharePublic: a link
+	// that opens without a login, which also allows a private one (FR-P4.1).
+	Share       Function = "share"
+	SharePublic Function = "share_public"
 )
 
 // All lists every function, in the order the story names them.
-var All = []Function{Browse, Query, Write, DDL, Export, Import, Dump, Compare, DataOps, Monitor, Terminate, Security}
+var All = []Function{Browse, Query, Write, DDL, Export, Import, Dump, Compare, DataOps, Monitor, Terminate, Security, Share, SharePublic}
 
 // Valid reports whether f is one of All.
 func Valid(f Function) bool {
@@ -65,11 +69,23 @@ type Template struct {
 	Functions []Function `json:"functions"`
 }
 
-// Templates are the built-in viewer, editor and admin presets (AC1).
+// Templates are the built-in viewer, editor and admin presets (AC1). None of
+// them grants share_public: a public link is always granted on purpose
+// (US-P4.1.1 AC3).
 var Templates = []Template{
 	{Name: "viewer", Functions: []Function{Browse, Query, Monitor}},
 	{Name: "editor", Functions: []Function{Browse, Query, Monitor, Write, Export, Import}},
-	{Name: "admin", Functions: All},
+	{Name: "admin", Functions: without(All, SharePublic)},
+}
+
+func without(fns []Function, drop Function) []Function {
+	out := make([]Function, 0, len(fns))
+	for _, f := range fns {
+		if f != drop {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // Permission is one grant that reaches a user.
@@ -245,6 +261,21 @@ func Choose(perms []Permission, connection, database string, fn Function, profil
 func includesFunction(list []Function, f Function) bool {
 	for _, x := range list {
 		if x == f {
+			return true
+		}
+	}
+	return false
+}
+
+// CanShare reports whether perms let a user share rows of connection (FR-P4.1):
+// a private link needs share or share_public on it, a public one share_public.
+// A share names the connection as a whole, so a grant of any database counts.
+func CanShare(perms []Permission, connection string, public bool) bool {
+	for _, p := range perms {
+		if p.Connection != connection {
+			continue
+		}
+		if includesFunction(p.Functions, SharePublic) || (!public && includesFunction(p.Functions, Share)) {
 			return true
 		}
 	}

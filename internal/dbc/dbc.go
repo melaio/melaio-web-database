@@ -221,6 +221,7 @@ type DB struct {
 	cur      string            // PostgreSQL: the database the connection is in
 	others   map[string]*DB    // PostgreSQL: the server's other databases, opened when browsed
 	used     map[string]string // each query tab's schema (database) it was last moved into
+	chRO     bool              // ClickHouse: query tabs run with readonly=1 (SetReadOnly)
 }
 
 // Open connects and checks that the database answers.
@@ -1262,9 +1263,12 @@ func (d *DB) Exec(ctx context.Context, session, schema, text string, limit int) 
 		start := time.Now()
 		sctx, stats := ctx, (*QueryStats)(nil)
 		if d.driver == ClickHouse {
-			sctx, stats = chQueryCtx(ctx)
+			sctx, stats = chQueryCtx(ctx, d.chSettings(ctx))
 		}
 		r, err := d.run(sctx, conn, st, limit)
+		if err != nil && stats != nil && chSettingsRefused(err) { // the user is read only on the server already
+			r, err = d.run(clickhouse.Context(sctx, clickhouse.WithSettings(nil)), conn, st, limit)
+		}
 		r.Statement, r.Ms, r.Stats = st, time.Since(start).Milliseconds(), stats
 		if err != nil {
 			r.Error, r.ErrorPos = d.readErr(err), errorPos(err)

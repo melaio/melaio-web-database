@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Elasticsearch endpoints (driver elasticsearch): the REST API the Cluster,
-// Indices and Console pages send one request at a time.
+// Indices, Shards, Templates, Snapshots and Console pages send one request at
+// a time.
 
 package api
 

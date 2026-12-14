@@ -37,10 +37,17 @@ type env struct {
 
 func newEnv(t *testing.T, cfg *config.Config) *env {
 	t.Helper()
+	return newEnvAt(t, cfg, t.TempDir())
+}
+
+// newEnvAt is newEnv on the data directory dataDir: a second one on the same
+// directory is the server after a restart.
+func newEnvAt(t *testing.T, cfg *config.Config, dataDir string) *env {
+	t.Helper()
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	st, err := store.Open(context.Background(), store.Options{DataDir: t.TempDir()})
+	st, err := store.Open(context.Background(), store.Options{DataDir: dataDir})
 	if err != nil {
 		t.Fatal(err)
 	}

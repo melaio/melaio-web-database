@@ -59,6 +59,10 @@ type Server struct {
 	routes []Route
 	audit  audit.Sink
 
+	// static is the SPA build; shareCheck answers the share page (SetShareCheck).
+	static     fs.FS
+	shareCheck func(r *http.Request, token string) int
+
 	mu      sync.Mutex
 	closers []closer
 }
@@ -74,12 +78,14 @@ var goPaths = []string{"/api", "/api/", "/auth", "/auth/", "/ws", "/ws/"}
 
 // New builds the router. static is the SPA build (nil when missing).
 func New(cfg *config.Config, health Health, static fs.FS) *Server {
-	s := &Server{cfg: cfg, health: health, mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, health: health, mux: http.NewServeMux(), static: static}
 	// API-SYS-HEALTH
 	s.Handle(Route{ID: "API-SYS-HEALTH", Pattern: "/healthz", Access: AccessPublic}, http.HandlerFunc(s.handleHealth))
 	for _, p := range goPaths {
 		s.mux.HandleFunc(p, notDeclared)
 	}
+	// SCR-DBW-SHARE: a share link's page (US-P4.2.2).
+	s.mux.HandleFunc("GET /share/{token}", s.sharePage)
 	s.mux.Handle("/", spa(static))
 	s.handler = s.withClient(s.withAudit(s.mux))
 	return s
@@ -98,6 +104,12 @@ func (s *Server) Handle(rt Route, h http.Handler) {
 
 // SetAudit installs the sink every audited request writes its row to.
 func (s *Server) SetAudit(sink audit.Sink) { s.audit = sink }
+
+// SetShareCheck installs what the share page asks of its token (US-P4.2.2):
+// http.StatusOK to show it, StatusNotFound when the link opens nothing,
+// StatusUnauthorized when it needs a session the request lacks, anything else
+// for a failure. Without one, every share page is a 404.
+func (s *Server) SetShareCheck(fn func(r *http.Request, token string) int) { s.shareCheck = fn }
 
 // Routes is the declaration table the startup test and the authz matrix read.
 func (s *Server) Routes() []Route {

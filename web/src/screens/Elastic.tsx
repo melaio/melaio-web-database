@@ -1,9 +1,12 @@
 // Elasticsearch in the Database tool, laid out like Kibana's tools: the
 // Cluster (its health, nodes and unassigned shards), Indices (each index's
-// documents — searched, added, edited, deleted — its mapping and settings)
-// and the Console (requests as Dev Tools takes them: GET /_search and a JSON
-// body). Everything goes through the REST API, a request at a time
-// (api.esRequest); OpenSearch answers the same.
+// documents — searched, added, edited, deleted — its mapping and settings),
+// Shards (where each copy is and how far a recovery has come), Templates
+// (composable index templates), Snapshots (repositories and their snapshots:
+// made, restored, deleted) and the Console (requests as Dev Tools takes them:
+// GET /_search and a JSON body). Everything goes through the REST API, a
+// request at a time (api.esRequest, API-DB-ES-REQUEST: a read needs browse,
+// a change write); OpenSearch answers the same.
 import "../styles/redis.css";
 import "../styles/elastic.css";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -19,10 +22,14 @@ import { useApp } from "../store/shell";
 import { copyText } from "../store/conns";
 import { useDB, type DBTab, type ESPage } from "../store/db";
 import { Dialog, ErrLine } from "./ssh/parts";
+import { DocField, type MV } from "./Database";
 
 const PAGES: { v: ESPage; label: string; icon: string; title: string }[] = [
   { v: "cluster", label: "Cluster", icon: "server", title: "Health, nodes and unassigned shards" },
   { v: "indices", label: "Indices", icon: "rows", title: "Indices: their documents, mappings and settings" },
+  { v: "shards", label: "Shards", icon: "grid", title: "Each shard copy: its node, state and size, and how far a recovery has come" },
+  { v: "templates", label: "Templates", icon: "layout", title: "Index templates: what a new index picks up" },
+  { v: "snapshots", label: "Snapshots", icon: "history", title: "Snapshot repositories and their snapshots" },
   { v: "console", label: "Console", icon: "terminal", title: "Requests as text: a method and a path, then a JSON body" },
 ];
 
@@ -85,6 +92,20 @@ function fmtSize(v: unknown) {
   return `${n.toFixed(n < 10 ? 1 : 0)} ${units[i]}`;
 }
 const pretty = (s: string) => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch { return s; } };
+/** A JSON value as the field tree MongoDB's documents show (DocField). */
+function toMV(x: unknown): MV {
+  if (Array.isArray(x)) return { k: "arr", e: x.map(toMV) };
+  if (x && typeof x === "object") return { k: "obj", e: Object.entries(x).map(([k, v]) => [k, toMV(v)] as [string, MV]) };
+  if (typeof x === "string") return { k: "str", s: x };
+  if (typeof x === "number") return { k: "num", s: String(x) };
+  if (typeof x === "boolean") return { k: "bool", s: String(x) };
+  return { k: "null", s: "null" };
+}
+/** A tree value back as JSON. */
+const mvJSON = (v: MV): string => (v.k === "obj" ? `{${v.e.map(([k, x]) => `${JSON.stringify(k)}: ${mvJSON(x)}`).join(", ")}}`
+  : v.k === "arr" ? `[${v.e.map(mvJSON).join(", ")}]` : v.k === "str" ? JSON.stringify(v.s) : v.s);
+/** A field path as Lucene's query syntax takes it (its special characters escaped). */
+const qsField = (p: string) => p.replace(/([+\-=&|><!(){}[\]^"~*?:\\/ ])/g, "\\$1");
 const HealthDot = ({ h }: { h?: string | null }) => <span className={"es-health " + (h ?? "")} title={h ? `Health: ${h}` : "No health (closed)"} />;
 
 // ---------------------------------------------------------------- the tab
@@ -109,6 +130,7 @@ export function ESWorkspace({ tab, conn, info }: { tab: DBTab; conn: VaultEntry;
   const page = tab.epage ?? "indices";
   const D = useDB.getState();
   const go = (p: ESPage) => D.patchTab(tab.id, { epage: p });
+  const [shardIndex, setShardIndex] = useState<string>(); // the Shards page's index, none: every index
   const [seen, setSeen] = useState<ESPage[]>([page]);
   useEffect(() => { setSeen((s) => (s.includes(page) ? s : [...s, page])); }, [page]);
   const pane = (p: ESPage, el: React.ReactNode) => seen.includes(p) && <div className={"rds-page" + (p === page ? "" : " off")}>{el}</div>;
@@ -125,7 +147,10 @@ export function ESWorkspace({ tab, conn, info }: { tab: DBTab; conn: VaultEntry;
         <span className="faint rds-ver">Elasticsearch {info.version || "?"}{info.database ? ` · ${info.database}` : ""}{info.via ? ` · through ${info.via}` : ""}</span>
       </div>
       {pane("cluster", <Cluster conn={conn} onIndex={(i) => D.patchTab(tab.id, { epage: "indices", eindex: i })} />)}
-      {pane("indices", <Indices tab={tab} conn={conn} toConsole={toConsole} />)}
+      {pane("indices", <Indices tab={tab} conn={conn} toConsole={toConsole} onShards={(i) => { setShardIndex(i); go("shards"); }} />)}
+      {pane("shards", <Shards conn={conn} index={shardIndex} onIndex={setShardIndex} />)}
+      {pane("templates", <Templates conn={conn} />)}
+      {pane("snapshots", <Snapshots conn={conn} toConsole={toConsole} />)}
       {pane("console", <Console tab={tab} conn={conn} />)}
     </div>
   );
@@ -231,7 +256,7 @@ function Cluster({ conn, onIndex }: { conn: VaultEntry; onIndex(index: string): 
 
 // ---------------------------------------------------------------- indices
 
-function Indices({ tab, conn, toConsole }: { tab: DBTab; conn: VaultEntry; toConsole(req: string): void }) {
+function Indices({ tab, conn, toConsole, onShards }: { tab: DBTab; conn: VaultEntry; toConsole(req: string): void; onShards(index: string): void }) {
   const [rows, setRows] = useState<IndexRow[]>();
   const [aliases, setAliases] = useState<Record<string, string[]>>({});
   const [err, setErr] = useState<string>();
@@ -273,6 +298,7 @@ function Indices({ tab, conn, toConsole }: { tab: DBTab; conn: VaultEntry; toCon
   const menu = (r: IndexRow, x: number, y: number) => openMenu(x, y, [
     { label: "Open", icon: "rows", run: () => pick(r.index) },
     { label: "Search in the Console", icon: "terminal", run: () => toConsole(`GET /${r.index}/_search\n{\n  "query": { "match_all": {} }\n}`) },
+    { label: "Shards", icon: "grid", title: "Where its shards are, their state and recovery", run: () => onShards(r.index) },
     { label: "Copy name", icon: "copy", run: () => void copyText(r.index, "the name") },
     "-",
     { label: "Refresh", icon: "refresh", title: "Makes what was written lately searchable", run: () => void act(`Refreshed ${r.index}`, "POST", `/${enc(r.index)}/_refresh`) },
@@ -426,6 +452,14 @@ function Documents({ conn, index, toConsole, onChanged }: { conn: VaultEntry; in
     useApp.getState().notify(hit ? "Saved the document" : "Added the document");
     setEditing(undefined); setVer((v) => v + 1); onChanged();
   };
+  /** Right-click on a field: copy its value, or search the documents with that value. */
+  const fieldMenu = (e: React.MouseEvent, v: MV, path?: string) => openMenu(e.clientX, e.clientY, [
+    { label: "Copy value", icon: "copy", run: () => void copyText(v.k === "str" ? v.s : mvJSON(v), "the value") },
+    ...(path !== undefined && v.k !== "obj" && v.k !== "arr" && v.k !== "null" ? [{ label: `Filter: ${path} = this value`, icon: "filter", run: () => {
+      const expr = `${qsField(path)}:${v.k === "str" ? JSON.stringify(v.s) : v.s}`;
+      setMode("q"); setQ(expr); setFrom(0); setRun({ mode: "q", text: expr });
+    } }] : []),
+  ]);
   const t = res?.hits.total;
   const total = typeof t === "number" ? t : t?.value;
   const atLeast = typeof t === "object" && t.relation === "gte";
@@ -448,10 +482,12 @@ function Documents({ conn, index, toConsole, onChanged }: { conn: VaultEntry; in
         : !res ? <div className="dbx-empty">Searching…</div>
         : !hits.length ? <div className="dbx-empty">{run.text.trim() ? "No document matches." : from ? "No more documents." : "The index has no documents."}</div>
         : (
-          <div className="es-hits">
+          <div className="es-hits mdoc-list">
             {hits.map((h) => {
               const k = h._index + "/" + h._id, whole = open.includes(k);
-              const text = JSON.stringify(h._source ?? h.fields ?? {}, null, 2);
+              const src = h._source ?? h.fields ?? {};
+              const text = JSON.stringify(src, null, 2);
+              const tree = toMV(src);
               return (
                 <div key={k} className="rds-card">
                   <div className="rds-card-head">
@@ -464,7 +500,9 @@ function Documents({ conn, index, toConsole, onChanged }: { conn: VaultEntry; in
                       ? <button className="btn xs danger" title="Click again to delete the document" onClick={() => void remove(h)}>Delete?</button>
                       : <button className="btn ghost xs icon" title="Delete the document" onClick={() => setSure(k)}><Icon name="trash" size={11} /></button>}
                   </div>
-                  <pre className={"es-src" + (whole ? " open" : "")}>{text}</pre>
+                  {tree.k === "obj"
+                    ? <div className={"es-src es-tree" + (whole ? " open" : "")}>{tree.e.map(([f, x]) => <DocField key={f} name={f} v={x} path={f} onMenu={fieldMenu} />)}</div>
+                    : <pre className={"es-src" + (whole ? " open" : "")}>{text}</pre>}
                 </div>
               );
             })}
@@ -660,6 +698,573 @@ function CreateIndex({ conn, onClose, onCreated }: { conn: VaultEntry; onClose()
       <label className="f"><span className="vault-lbl">Mappings (optional, JSON)</span>
         <textarea className="input mono es-docedit" value={mappings} spellCheck={false} placeholder={`{\n  "properties": {\n    "title": { "type": "text" },\n    "status": { "type": "keyword" },\n    "created_at": { "type": "date" }\n  }\n}`} onChange={(e) => setMappings(e.target.value)} />
       </label>
+      <ErrLine err={err} />
+    </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------- shards (US-P1.3.1)
+
+interface ShardRow { index?: string | null; shard?: string | null; prirep?: string | null; state?: string | null; docs?: string | null; store?: string | null; node?: string | null; "unassigned.reason"?: string | null }
+interface RecoveryRow {
+  index?: string | null; shard?: string | null; stage?: string | null; type?: string | null; source_node?: string | null; target_node?: string | null;
+  bytes_percent?: string | null; files_percent?: string | null; translog_ops_percent?: string | null;
+}
+const SHARD_COLS = "index,shard,prirep,state,docs,store,node,unassigned.reason";
+const REC_COLS = "index,shard,stage,type,source_node,target_node,bytes_percent,files_percent,translog_ops_percent";
+const SHARD_STATES = ["STARTED", "INITIALIZING", "RELOCATING", "UNASSIGNED"];
+/** Rows drawn at most: a big cluster has tens of thousands of shards. */
+const MAX_SHARDS = 2000;
+/** A shard's or a snapshot's state, colored: done, failed, partly, on its way. */
+const stateCls = (s?: string | null) => "chip sm es-state" + (s === "STARTED" || s === "SUCCESS" ? " ok" : s === "UNASSIGNED" || s === "FAILED" ? " bad" : s === "PARTIAL" || s === "INCOMPATIBLE" ? " warn" : s ? " run" : "");
+
+/** A shard copy's recovery: the one whose target is the copy's node (a relocating copy's node reads "a -> ip id b"). */
+function recoveryOf(recs: RecoveryRow[], s: ShardRow) {
+  const node = s.node ?? "";
+  return recs.find((r) => r.index === s.index && r.shard === s.shard && !!r.target_node && (node === r.target_node || node.endsWith(" " + r.target_node)));
+}
+
+/** The cluster's shards, or one index's: where each copy is, its state and size, how far a recovering one has come and why one is unassigned. */
+function Shards({ conn, index, onIndex }: { conn: VaultEntry; index?: string; onIndex(index?: string): void }) {
+  const [rows, setRows] = useState<ShardRow[]>();
+  const [recs, setRecs] = useState<RecoveryRow[]>([]);
+  const [err, setErr] = useState<string>();
+  const [auto, setAuto] = useState(false);
+  const [bad, setBad] = useState(false);
+  const [ver, setVer] = useState(0);
+  useEffect(() => {
+    const ac = new AbortController();
+    void (async () => {
+      try {
+        const [sh, rc] = await Promise.all([
+          es<ShardRow[]>(conn.id, "GET", `/_cat/shards?format=json&bytes=b&h=${SHARD_COLS}`, undefined, ac.signal),
+          es<RecoveryRow[]>(conn.id, "GET", `/_cat/recovery?format=json&active_only=true&h=${REC_COLS}`, undefined, ac.signal).catch(() => [] as RecoveryRow[]),
+        ]);
+        if (ac.signal.aborted) return;
+        setRows(sh ?? []); setRecs(rc ?? []); setErr(undefined);
+      } catch (e) { if (!ac.signal.aborted && !isCancelled(e)) setErr(errMsg(e)); }
+    })();
+    return () => ac.abort();
+  }, [conn.id, ver]);
+  // While shards move the page follows them; otherwise only when asked.
+  const moving = recs.length > 0 || (rows ?? []).some((s) => s.state === "INITIALIZING" || s.state === "RELOCATING");
+  useEffect(() => {
+    if (!auto && !moving) return;
+    const t = setInterval(() => setVer((v) => v + 1), 5000);
+    return () => clearInterval(t);
+  }, [auto, moving]);
+  const indices = useMemo(() => {
+    const s = new Set((rows ?? []).map((r) => r.index ?? "").filter(Boolean));
+    if (index) s.add(index);
+    return [...s].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [rows, index]);
+  const mine = useMemo(() => (rows ?? []).filter((r) => !index || r.index === index), [rows, index]);
+  const counts = SHARD_STATES.map((st) => [st, mine.filter((r) => r.state === st).length] as const);
+  const shown = useMemo(() => mine.filter((r) => !bad || r.state !== "STARTED")
+    .sort((a, b) => (a.index ?? "").localeCompare(b.index ?? "", undefined, { numeric: true }) || num(a.shard) - num(b.shard) || Number(b.prirep === "p") - Number(a.prirep === "p")), [mine, bad]);
+  return (
+    <div className="rds-an">
+      <div className="dbx-bar">
+        <b>Shards</b>
+        <Select className="es-sort" value={index ?? ""} title="Only one index's shards" filter onChange={(v) => onIndex(v || undefined)}
+          options={[{ value: "", label: "All indices" }, ...indices.map((i) => ({ value: i, label: i }))]} />
+        <label className="rds-auto" title="Initializing, relocating and unassigned copies only"><input type="checkbox" checked={bad} onChange={(e) => setBad(e.target.checked)} />Not started only</label>
+        <span className="faint rds-count">{counts.filter(([, n]) => n).map(([st, n]) => `${n} ${st.toLowerCase()}`).join(" · ")}</span>
+        <span className="spacer" />
+        <label className="rds-auto" title={moving ? "Shards are moving: the page follows them every 5 s" : undefined}><input type="checkbox" checked={auto || moving} disabled={moving} onChange={(e) => setAuto(e.target.checked)} />Refresh every 5 s</label>
+        <button className="btn ghost sm icon" title="Refresh" onClick={() => setVer((v) => v + 1)}><Icon name="refresh" size={12} /></button>
+      </div>
+      {err && <div className="rds-err"><ErrLine err={err} /></div>}
+      {!rows ? !err && <div className="dbx-empty">Listing the shards…</div>
+        : !shown.length ? <div className="dbx-empty">{bad ? "Every shard is started." : index ? "No shard of this index." : "No shards yet."}</div>
+        : (
+          <div className="rds-an-in">
+            <table className="rds-table">
+              <thead><tr><th>Index</th><th className="num" style={{ width: 60 }}>Shard</th><th style={{ width: 80 }}>Kind</th><th style={{ width: 120 }}>State</th><th>Node</th><th className="num" style={{ width: 90 }}>Docs</th><th className="num" style={{ width: 90 }}>Size</th><th style={{ width: "26%" }}>Recovery · why unassigned</th></tr></thead>
+              <tbody>{shown.slice(0, MAX_SHARDS).map((s, i) => {
+                const rec = s.state === "STARTED" ? undefined : recoveryOf(recs, s);
+                const p = rec ? parseFloat(rec.bytes_percent ?? "") : Number.NaN;
+                return (
+                  <tr key={`${s.index}/${s.shard}/${s.prirep}/${i}`}>
+                    <td className="mono">{index ? s.index : <span className="es-link" role="button" tabIndex={0} title="Only this index's shards" onClick={() => onIndex(s.index ?? undefined)} onKeyDown={keyClick(() => onIndex(s.index ?? undefined))}>{s.index}</span>}</td>
+                    <td className="num">{s.shard}</td>
+                    <td>{s.prirep === "p" ? "primary" : "replica"}</td>
+                    <td><span className={stateCls(s.state)}>{s.state ?? "?"}</span></td>
+                    <td className="mono faint">{s.node ?? "—"}</td>
+                    <td className="num">{fmtN(s.docs)}</td>
+                    <td className="num">{fmtSize(s.store)}</td>
+                    <td>{rec
+                      ? <div className="es-prog" title={`${rec.type ?? ""} recovery · stage ${rec.stage ?? "?"} · files ${rec.files_percent ?? "—"} · bytes ${rec.bytes_percent ?? "—"} · translog ${rec.translog_ops_percent ?? "—"}${rec.source_node ? ` · from ${rec.source_node}` : ""}`}>
+                        <span className="es-prog-bar"><span style={{ width: `${Number.isFinite(p) ? Math.min(100, p) : 0}%` }} /></span>
+                        <span className="mono">{rec.bytes_percent ?? "—"}</span><span className="faint">{rec.stage?.toLowerCase()}</span>
+                      </div>
+                      : s.state === "UNASSIGNED" ? <span className="mono faint">{s["unassigned.reason"] ?? "—"}</span> : null}</td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+            {shown.length > MAX_SHARDS && <div className="faint">The first {MAX_SHARDS.toLocaleString()} of {shown.length.toLocaleString()} shards — pick an index, or keep the ones not started.</div>}
+            {shown.some((s) => s.state === "UNASSIGNED") && <div className="faint">Why exactly: GET /_cluster/allocation/explain in the Console.</div>}
+          </div>
+        )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- shared by templates and snapshots
+
+const RO_TITLE = "Read only: this connection's profile only reads";
+
+/** Deleting what can't come back: enabled once its name is typed. */
+function TypeToDelete({ what, name, sub, onClose, run }: { what: string; name: string; sub: React.ReactNode; onClose(): void; run(): Promise<void> }) {
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const ok = typed.trim() === name;
+  const go = async () => {
+    if (!ok) return;
+    setBusy(true); setErr(undefined);
+    try { await run(); } catch (x) { setErr(errMsg(x)); setBusy(false); }
+  };
+  return (
+    <Dialog plain title={`Delete the ${what} ${name}`} sub={sub} onClose={onClose} onSubmit={() => void go()}
+      foot={<>
+        <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        <button type="submit" className="btn danger solid" disabled={busy || !ok}>{busy ? "Deleting…" : "Delete"}</button>
+      </>}>
+      <label className="f"><span className="vault-lbl">Type <span className="mono">{name}</span> to delete it</span><input className="input mono" autoFocus value={typed} spellCheck={false} onChange={(e) => setTyped(e.target.value)} /></label>
+      <ErrLine err={err} />
+    </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------- templates (US-P1.2.1, US-P1.2.2)
+
+interface IndexTemplate {
+  index_patterns?: string[] | string; priority?: number; composed_of?: string[]; version?: number; data_stream?: unknown;
+  template?: { settings?: unknown; mappings?: unknown; aliases?: unknown }; [k: string]: unknown;
+}
+interface TemplateItem { name: string; index_template: IndexTemplate }
+type TplPage = "settings" | "mappings" | "aliases" | "all";
+const patternsOf = (t: IndexTemplate) => (Array.isArray(t.index_patterns) ? t.index_patterns : t.index_patterns ? [t.index_patterns] : []);
+/** What GET answers but PUT refuses. */
+const STAMPS = ["created_date", "created_date_millis", "modified_date", "modified_date_millis"];
+const putBody = (t: IndexTemplate) => Object.fromEntries(Object.entries(t).filter(([k]) => !STAMPS.includes(k)));
+const TPL_START = JSON.stringify({
+  index_patterns: ["logs-app-*"], priority: 200,
+  template: { settings: { number_of_shards: 1 }, mappings: { properties: { "@timestamp": { type: "date" } } }, aliases: {} },
+}, null, 2);
+
+/** The composable index templates: listed, filtered, read; created, edited as JSON and deleted with write access. */
+function Templates({ conn }: { conn: VaultEntry }) {
+  const ro = !!conn.readOnly;
+  const [items, setItems] = useState<TemplateItem[]>();
+  const [err, setErr] = useState<string>();
+  const [q, setQ] = useState("");
+  const [picked, setPicked] = useState<string>();
+  const [ver, setVer] = useState(0);
+  const [editing, setEditing] = useState<{ item?: TemplateItem }>();
+  const [deleting, setDeleting] = useState<string>();
+  useEffect(() => {
+    const ac = new AbortController();
+    setErr(undefined);
+    es<{ index_templates?: TemplateItem[] }>(conn.id, "GET", "/_index_template", undefined, ac.signal)
+      .then((r) => { if (!ac.signal.aborted) setItems((r?.index_templates ?? []).sort((a, b) => a.name.localeCompare(b.name))); },
+        (e) => { if (!ac.signal.aborted && !isCancelled(e)) setErr(errMsg(e)); });
+    return () => ac.abort();
+  }, [conn.id, ver]);
+  const needle = q.trim().toLowerCase();
+  const shown = (items ?? []).filter((t) => !needle || t.name.toLowerCase().includes(needle) || patternsOf(t.index_template).some((p) => p.toLowerCase().includes(needle)));
+  const cur = items?.find((t) => t.name === picked);
+  const refresh = () => setVer((v) => v + 1);
+  return (
+    <div className="rds-browser">
+      <div className="dbx-bar">
+        <input className="input search rds-search" value={q} placeholder="Filter by name or index pattern" onChange={(e) => setQ(e.target.value)} />
+        <span className="faint rds-count">{items ? `${shown.length} of ${items.length}` : ""}</span>
+        <span className="spacer" />
+        <button className="btn ghost sm icon" title="Refresh" onClick={refresh}><Icon name="refresh" size={12} /></button>
+        <button className="btn primary sm" disabled={ro} title={ro ? RO_TITLE : "Create an index template"} onClick={() => setEditing({})}><Icon name="plus" size={12} />Template</button>
+      </div>
+      {err && <div className="rds-err"><ErrLine err={err} /></div>}
+      <div className="rds-split">
+        <div className="rds-keys es-tpls">
+          <div className="es-list-head"><span className="grow">Template · index patterns</span><span className="es-n">Priority</span></div>
+          <div className="rds-keys-in">
+            {!items ? !err && <div className="dbx-empty">Listing the index templates…</div>
+              : !shown.length ? <div className="dbx-empty">{needle ? "No template matches." : "No index template yet."}</div>
+              : shown.map((t) => (
+                <div key={t.name} className={"rds-key" + (t.name === picked ? " sel" : "")} title={`${t.name} — ${patternsOf(t.index_template).join(", ")}`}
+                  role="button" tabIndex={0} onClick={() => setPicked(t.name)} onKeyDown={keyClick(() => setPicked(t.name))}>
+                  <span className="grow ellipsis"><span className="mono">{t.name}</span> <span className="faint mono">{patternsOf(t.index_template).join(", ")}</span></span>
+                  <span className="es-n">{t.index_template.priority ?? "—"}</span>
+                </div>
+              ))}
+          </div>
+        </div>
+        <div className="rds-detail">
+          {cur
+            ? <TemplateDetail key={cur.name} item={cur} ro={ro} onEdit={() => setEditing({ item: cur })} onDelete={() => setDeleting(cur.name)} />
+            : <div className="dbx-empty">Pick a template to see its settings, mappings and aliases.</div>}
+        </div>
+      </div>
+      {editing && <TemplateEditor conn={conn} item={editing.item} ro={ro} onClose={() => setEditing(undefined)} onSaved={(n) => { setEditing(undefined); setPicked(n); refresh(); }} />}
+      {deleting && <TypeToDelete what="template" name={deleting} sub="Indices already made from it keep their settings and mappings; new ones no longer pick it up." onClose={() => setDeleting(undefined)}
+        run={async () => {
+          await es(conn.id, "DELETE", `/_index_template/${enc(deleting)}`);
+          useApp.getState().notify(`Deleted the template ${deleting}`);
+          if (picked === deleting) setPicked(undefined);
+          setDeleting(undefined); refresh();
+        }} />}
+    </div>
+  );
+}
+
+/** One template: its patterns and priority, and its settings, mappings and aliases as read-only JSON. */
+function TemplateDetail({ item, ro, onEdit, onDelete }: { item: TemplateItem; ro: boolean; onEdit(): void; onDelete(): void }) {
+  const [page, setPage] = useState<TplPage>("settings");
+  const t = item.index_template;
+  const json = JSON.stringify(page === "all" ? putBody(t) : t.template?.[page] ?? {}, null, 2);
+  return (
+    <div className="rds-kd">
+      <div className="rds-kd-head">
+        <span className="rds-kd-name mono ellipsis" title="Click to copy the name" role="button" tabIndex={0} onClick={() => void copyText(item.name, "the name")} onKeyDown={keyClick(() => void copyText(item.name, "the name"))}>{item.name}</span>
+        <span className="spacer" />
+        <Seg value={page} onChange={setPage} options={[{ v: "settings", label: "Settings" }, { v: "mappings", label: "Mappings" }, { v: "aliases", label: "Aliases" }, { v: "all", label: "JSON" }]} />
+        <button className="btn ghost sm" title={ro ? "Read only: shown, not saved" : "Edit the template as JSON"} onClick={onEdit}><Icon name={ro ? "eye" : "edit"} size={12} />{ro ? "View" : "Edit"}</button>
+        <button className="btn ghost sm icon" disabled={ro} title={ro ? RO_TITLE : "Delete the template…"} onClick={onDelete}><Icon name="trash" size={12} /></button>
+      </div>
+      <div className="rds-kd-meta">
+        <span>Index patterns <b className="mono">{patternsOf(t).join(", ") || "—"}</b></span>
+        <span>Priority <b>{t.priority ?? 0}</b></span>
+        {t.version !== undefined && <span>Version <b>{t.version}</b></span>}
+        {t.data_stream !== undefined && <span><b>Data stream</b></span>}
+        {!!t.composed_of?.length && <span>Composed of <b className="mono">{t.composed_of.join(", ")}</b></span>}
+      </div>
+      {page !== "all" && !!t.composed_of?.length && <div className="faint es-note">Its component templates add their own {page} on top of these.</div>}
+      <pre className="rds-pre es-json">{json}</pre>
+    </div>
+  );
+}
+
+/** A template as JSON: created (with its name), edited whole, or only read on a read-only profile. ES's refusal shows here, the text kept. */
+function TemplateEditor({ conn, item, ro, onClose, onSaved }: { conn: VaultEntry; item?: TemplateItem; ro: boolean; onClose(): void; onSaved(name: string): void }) {
+  const start = item ? JSON.stringify(putBody(item.index_template), null, 2) : TPL_START;
+  const [name, setName] = useState(item?.name ?? "");
+  const [t, setT] = useState(start);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const n = name.trim();
+  const save = async () => {
+    if (ro || !n) return;
+    setBusy(true); setErr(undefined);
+    try {
+      const body = JSON.parse(t) as unknown; // a syntax error shows in the editor
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("An index template is a JSON object: { \"index_patterns\": [ … ], \"template\": { … } }");
+      await es(conn.id, "PUT", `/_index_template/${enc(n)}`, body);
+      useApp.getState().notify(`Saved the template ${n}`);
+      onSaved(n);
+    } catch (x) { setErr(errMsg(x)); setBusy(false); }
+  };
+  return (
+    <Dialog wide plain title={ro ? `Index template ${item?.name ?? ""}` : item ? `Edit ${item.name}` : "New index template"} onClose={onClose} onSubmit={() => void save()}
+      sub={ro ? "Read only: this connection's profile only reads." : item ? "Saved whole: indices made from now on pick it up, those already made keep theirs." : "New indices whose names match its patterns pick it up (the highest priority wins)."}
+      foot={<>
+        <button type="button" className="btn" onClick={onClose}>{ro ? "Close" : "Cancel"}</button>
+        {!ro && <button type="submit" className="btn primary" disabled={busy || !n || !t.trim() || (!!item && t === start)}>{busy ? "Saving…" : "Save"}</button>}
+      </>}>
+      {!item && <label className="f"><span className="vault-lbl">Name</span><input className="input mono" autoFocus value={name} placeholder="logs-app" spellCheck={false} onChange={(x) => setName(x.target.value)} /></label>}
+      <textarea className="input mono es-docedit" autoFocus={!!item} readOnly={ro} value={t} spellCheck={false} onChange={(x) => setT(x.target.value)}
+        onKeyDown={(x) => { if (x.key === "Enter" && (x.metaKey || x.ctrlKey)) { x.preventDefault(); void save(); } }} />
+      <ErrLine err={err} />
+    </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------- snapshots (US-P1.1.1, US-P1.1.2)
+
+interface Repo { type?: string; settings?: Record<string, unknown> }
+interface Snap {
+  snapshot: string; state?: string; indices?: string[]; include_global_state?: boolean; reason?: string;
+  start_time_in_millis?: number; end_time_in_millis?: number; duration_in_millis?: number;
+  shards?: { total?: number; failed?: number; successful?: number }; failures?: { index?: string; shard_id?: number; reason?: string }[];
+}
+interface SnapStats { total?: { size_in_bytes?: number }; incremental?: { size_in_bytes?: number }; total_size_in_bytes?: number }
+const REPO_START = `PUT /_snapshot/backups\n{\n  "type": "fs",\n  "settings": { "location": "/mnt/backups" }\n}`;
+const fmtTime = (ms?: number) => (ms ? new Date(ms).toLocaleString() : "—");
+/** A duration kept short: 840 ms, 12 s, 3 min 4 s, 1 h 2 min. */
+function fmtDur(ms?: number) {
+  if (ms === undefined || ms < 0) return "—";
+  if (ms < 1000) return `${ms} ms`;
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m} min ${s % 60} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+const userIndex = (i: string) => !i.startsWith(".");
+
+/** The snapshot repositories, and the snapshots of the one picked. */
+function Snapshots({ conn, toConsole }: { conn: VaultEntry; toConsole(req: string): void }) {
+  const [repos, setRepos] = useState<Record<string, Repo>>();
+  const [err, setErr] = useState<string>();
+  const [repo, setRepo] = useState<string>();
+  const [ver, setVer] = useState(0);
+  useEffect(() => {
+    const ac = new AbortController();
+    setErr(undefined);
+    es<Record<string, Repo>>(conn.id, "GET", "/_snapshot", undefined, ac.signal)
+      .then((r) => {
+        if (ac.signal.aborted) return;
+        const list = r ?? {};
+        setRepos(list); setRepo((cur) => (cur && cur in list ? cur : Object.keys(list).sort()[0]));
+      }, (e) => { if (!ac.signal.aborted && !isCancelled(e)) { setRepos(undefined); setErr(errMsg(e)); } });
+    return () => ac.abort();
+  }, [conn.id, ver]);
+  const names = Object.keys(repos ?? {}).sort();
+  return (
+    <div className="rds-browser">
+      <div className="dbx-bar">
+        <b>Snapshots</b><span className="faint">{repos ? `${names.length} ${names.length === 1 ? "repository" : "repositories"}` : "Repositories and their snapshots"}</span>
+        <span className="spacer" />
+        <button className="btn ghost sm icon" title="Refresh" onClick={() => setVer((v) => v + 1)}><Icon name="refresh" size={12} /></button>
+      </div>
+      {err && <div className="rds-err"><ErrLine err={err} /></div>}
+      {!repos ? !err && <div className="dbx-empty">Listing the snapshot repositories…</div>
+        : !names.length ? (
+          <div className="dbx-empty es-empty">
+            <div>No snapshot repository yet. Register one (a shared file system, S3, GCS or Azure) with PUT /_snapshot/…, then its snapshots show here.</div>
+            <button className="btn ghost sm" onClick={() => toConsole(REPO_START)}><Icon name="terminal" size={12} />Register one in the Console…</button>
+          </div>
+        ) : (
+          <div className="rds-split">
+            <div className="rds-keys es-repos">
+              <div className="es-list-head"><span className="grow">Repository</span><span className="es-n">Type</span></div>
+              <div className="rds-keys-in">
+                {names.map((n) => (
+                  <div key={n} className={"rds-key" + (n === repo ? " sel" : "")} title={`${n} — ${repos[n].type ?? "?"} ${JSON.stringify(repos[n].settings ?? {})}`}
+                    role="button" tabIndex={0} onClick={() => setRepo(n)} onKeyDown={keyClick(() => setRepo(n))}>
+                    <Icon name="database" size={12} /><span className="grow ellipsis mono">{n}</span><span className="es-n">{repos[n].type ?? "—"}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="rds-detail">
+              {repo && repos[repo] ? <RepoSnapshots key={repo} conn={conn} repo={repo} info={repos[repo]} /> : <div className="dbx-empty">Pick a repository.</div>}
+            </div>
+          </div>
+        )}
+    </div>
+  );
+}
+
+/** A repository's snapshots, newest first: made, restored and deleted with write access; a running one followed until it ends. */
+function RepoSnapshots({ conn, repo, info }: { conn: VaultEntry; repo: string; info: Repo }) {
+  const ro = !!conn.readOnly;
+  const [snaps, setSnaps] = useState<Snap[]>();
+  const [err, setErr] = useState<string>();
+  const [q, setQ] = useState("");
+  const [picked, setPicked] = useState<string>();
+  const [ver, setVer] = useState(0);
+  const [dlg, setDlg] = useState<{ kind: "create" } | { kind: "restore" | "delete"; snap: Snap }>();
+  useEffect(() => {
+    const ac = new AbortController();
+    es<{ snapshots?: Snap[] }>(conn.id, "GET", `/_snapshot/${enc(repo)}/_all`, undefined, ac.signal)
+      .then((r) => { if (!ac.signal.aborted) { setSnaps((r?.snapshots ?? []).sort((a, b) => (b.start_time_in_millis ?? 0) - (a.start_time_in_millis ?? 0))); setErr(undefined); } },
+        (e) => { if (!ac.signal.aborted && !isCancelled(e)) setErr(errMsg(e)); });
+    return () => ac.abort();
+  }, [conn.id, repo, ver]);
+  // A snapshot running: the list follows it until it ends (SUCCESS, PARTIAL or FAILED).
+  const running = (snaps ?? []).some((s) => s.state === "IN_PROGRESS");
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => setVer((v) => v + 1), 3000);
+    return () => clearInterval(t);
+  }, [running]);
+  const refresh = () => setVer((v) => v + 1);
+  const needle = q.trim().toLowerCase();
+  const shown = (snaps ?? []).filter((s) => !needle || s.snapshot.toLowerCase().includes(needle) || (s.indices ?? []).some((i) => i.toLowerCase().includes(needle)));
+  const cur = snaps?.find((s) => s.snapshot === picked);
+  const settings = Object.entries(info.settings ?? {});
+  return (
+    <div className="rds-kd">
+      <div className="rds-kd-head">
+        <Icon name="database" size={13} />
+        <span className="rds-kd-name mono ellipsis" title="Click to copy the name" role="button" tabIndex={0} onClick={() => void copyText(repo, "the name")} onKeyDown={keyClick(() => void copyText(repo, "the name"))}>{repo}</span>
+        <span className="chip sm">{info.type ?? "?"}</span>
+        <span className="spacer" />
+        <input className="input search rds-ifilter" value={q} placeholder="Filter snapshots and indices" onChange={(e) => setQ(e.target.value)} />
+        <button className="btn primary sm" disabled={ro} title={ro ? RO_TITLE : "Snapshot chosen indices into this repository"} onClick={() => setDlg({ kind: "create" })}><Icon name="plus" size={12} />Snapshot</button>
+      </div>
+      {settings.length > 0 && <div className="rds-kd-meta">{settings.map(([k, v]) => <span key={k}>{k} <b className="mono">{typeof v === "string" ? v : JSON.stringify(v)}</b></span>)}</div>}
+      {err && <div className="rds-err"><ErrLine err={err} /></div>}
+      {!snaps ? !err && <div className="dbx-empty">Listing the snapshots…</div>
+        : !shown.length ? <div className="dbx-empty">{needle ? "No snapshot matches." : "No snapshot in this repository yet."}</div>
+        : (
+          <div className="rds-an-in">
+            <table className="rds-table">
+              <thead><tr><th>Snapshot</th><th style={{ width: 120 }}>State</th><th className="num" style={{ width: 70 }}>Indices</th><th style={{ width: 180 }}>Started</th><th className="num" style={{ width: 100 }}>Duration</th><th style={{ width: 70 }} /></tr></thead>
+              <tbody>{shown.map((s) => (
+                <tr key={s.snapshot} className={"rds-link" + (s.snapshot === picked ? " sel" : "")} title="Show its indices, shards and size" onClick={() => setPicked(s.snapshot === picked ? undefined : s.snapshot)}>
+                  <td className="mono">{s.snapshot}</td>
+                  <td><span className={stateCls(s.state)}>{s.state ?? "?"}</span></td>
+                  <td className="num">{s.indices?.length ?? "—"}</td>
+                  <td className="faint">{fmtTime(s.start_time_in_millis)}</td>
+                  <td className="num">{s.state === "IN_PROGRESS" ? "running" : fmtDur(s.duration_in_millis)}</td>
+                  <td className="es-acts" onClick={(e) => e.stopPropagation()}>
+                    <button className="btn ghost xs icon" disabled={ro || s.state === "IN_PROGRESS"} title={ro ? RO_TITLE : "Restore…"} onClick={() => setDlg({ kind: "restore", snap: s })}><Icon name="history" size={11} /></button>
+                    <button className="btn ghost xs icon" disabled={ro} title={ro ? RO_TITLE : "Delete…"} onClick={() => setDlg({ kind: "delete", snap: s })}><Icon name="trash" size={11} /></button>
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+            {cur && <SnapDetail key={cur.snapshot} conn={conn} repo={repo} snap={cur} />}
+          </div>
+        )}
+      {running && <div className="dbx-foot"><span className="spinner" /><span>A snapshot is running — the list follows it every 3 s.</span></div>}
+      {dlg?.kind === "create" && <CreateSnapshot conn={conn} repo={repo} onClose={() => setDlg(undefined)} onDone={(n) => { setDlg(undefined); setPicked(n); refresh(); }} />}
+      {dlg?.kind === "restore" && <RestoreSnapshot conn={conn} repo={repo} snap={dlg.snap} onClose={() => setDlg(undefined)} />}
+      {dlg?.kind === "delete" && <TypeToDelete what="snapshot" name={dlg.snap.snapshot} sub={<>Its files are removed from <span className="mono">{repo}</span> (what other snapshots share stays); it can't be restored afterwards.</>} onClose={() => setDlg(undefined)}
+        run={async () => {
+          const n = dlg.snap.snapshot;
+          await es(conn.id, "DELETE", `/_snapshot/${enc(repo)}/${enc(n)}`);
+          useApp.getState().notify(`Deleted the snapshot ${n}`);
+          if (picked === n) setPicked(undefined);
+          setDlg(undefined); refresh();
+        }} />}
+    </div>
+  );
+}
+
+/** The picked snapshot: its indices, shards, failures and size (read from _status). */
+function SnapDetail({ conn, repo, snap }: { conn: VaultEntry; repo: string; snap: Snap }) {
+  const [stats, setStats] = useState<SnapStats>();
+  const [err, setErr] = useState<string>();
+  useEffect(() => {
+    const ac = new AbortController();
+    es<{ snapshots?: { stats?: SnapStats }[] }>(conn.id, "GET", `/_snapshot/${enc(repo)}/${enc(snap.snapshot)}/_status`, undefined, ac.signal)
+      .then((r) => { if (!ac.signal.aborted) { setStats(r?.snapshots?.[0]?.stats ?? {}); setErr(undefined); } },
+        (e) => { if (!ac.signal.aborted && !isCancelled(e)) setErr(errMsg(e)); });
+    return () => ac.abort();
+  }, [conn.id, repo, snap.snapshot, snap.state]);
+  const size = stats?.total?.size_in_bytes ?? stats?.total_size_in_bytes;
+  const inc = stats?.incremental?.size_in_bytes;
+  const sh = snap.shards;
+  return (
+    <div className="es-snap">
+      <h3 className="dbx-h mono">{snap.snapshot}</h3>
+      <div className="rds-kd-meta">
+        <span>Started <b>{fmtTime(snap.start_time_in_millis)}</b></span>
+        <span>Ended <b>{fmtTime(snap.end_time_in_millis)}</b></span>
+        <span>Shards <b>{sh ? `${fmtN(sh.successful)} of ${fmtN(sh.total)}${sh.failed ? ` · ${fmtN(sh.failed)} failed` : ""}` : "—"}</b></span>
+        <span title={err}>Size <b>{err ? "—" : !stats ? "…" : fmtSize(size)}</b>{inc !== undefined && <> · <b>{fmtSize(inc)}</b> new in it</>}</span>
+        <span>Cluster state <b>{snap.include_global_state ? "included" : "not included"}</b></span>
+      </div>
+      {snap.reason && <div className="faint">{snap.reason}</div>}
+      <div className="es-chips">{(snap.indices ?? []).slice().sort().map((i) => <span key={i} className="chip sm mono">{i}</span>)}</div>
+      {!!snap.failures?.length && <>
+        <h3 className="dbx-h">Failures</h3>
+        <table className="rds-table">
+          <thead><tr><th>Index</th><th className="num" style={{ width: 60 }}>Shard</th><th>Why</th></tr></thead>
+          <tbody>{snap.failures.map((f, i) => <tr key={i}><td className="mono">{f.index ?? "—"}</td><td className="num">{f.shard_id ?? "—"}</td><td className="mono faint">{f.reason ?? "—"}</td></tr>)}</tbody>
+        </table>
+      </>}
+    </div>
+  );
+}
+
+/** Indices to tick, with a filter over them. */
+function IndexPicks({ list, chosen, onChange }: { list?: string[]; chosen: string[]; onChange(c: string[]): void }) {
+  const [q, setQ] = useState("");
+  const needle = q.trim().toLowerCase();
+  const shown = (list ?? []).filter((i) => !needle || i.toLowerCase().includes(needle));
+  const flip = (i: string) => onChange(chosen.includes(i) ? chosen.filter((x) => x !== i) : [...chosen, i]);
+  return (
+    <div className="f">
+      <div className="es-picks-bar">
+        <span className="vault-lbl grow">Indices · {chosen.length} of {list?.length ?? 0} picked</span>
+        <input className="input search rds-ifilter" value={q} placeholder="Filter" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} />
+        <button type="button" className="btn ghost xs" disabled={!shown.length} onClick={() => onChange([...new Set([...chosen, ...shown])])}>All shown</button>
+        <button type="button" className="btn ghost xs" disabled={!chosen.length} onClick={() => onChange([])}>None</button>
+      </div>
+      <div className="es-picks">
+        {!list ? <div className="es-pick faint">Listing the indices…</div>
+          : !shown.length ? <div className="es-pick faint">{needle ? "No index matches." : "No index."}</div>
+          : shown.map((i) => <label key={i} className="es-pick"><input type="checkbox" checked={chosen.includes(i)} onChange={() => flip(i)} /><span className="mono ellipsis">{i}</span></label>)}
+      </div>
+    </div>
+  );
+}
+
+/** A snapshot of chosen indices, started (not waited for): the list follows it to SUCCESS or FAILED. */
+function CreateSnapshot({ conn, repo, onClose, onDone }: { conn: VaultEntry; repo: string; onClose(): void; onDone(name: string): void }) {
+  const [name, setName] = useState(() => "snapshot-" + new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-"));
+  const [list, setList] = useState<string[]>();
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [global, setGlobal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  useEffect(() => {
+    const ac = new AbortController();
+    es<Row[]>(conn.id, "GET", "/_cat/indices?format=json&h=index&expand_wildcards=open,closed", undefined, ac.signal)
+      .then((r) => { if (!ac.signal.aborted) setList((r ?? []).map((x) => x.index ?? "").filter((i) => i && userIndex(i)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))); },
+        (e) => { if (!ac.signal.aborted && !isCancelled(e)) { setList([]); setErr(errMsg(e)); } });
+    return () => ac.abort();
+  }, [conn.id]);
+  const n = name.trim();
+  const save = async () => {
+    if (!n || !chosen.length) return;
+    setBusy(true); setErr(undefined);
+    try {
+      await es(conn.id, "PUT", `/_snapshot/${enc(repo)}/${enc(n)}`, { indices: chosen.join(","), include_global_state: global, ignore_unavailable: true });
+      useApp.getState().notify(`Started the snapshot ${n}`);
+      onDone(n);
+    } catch (x) { setErr(errMsg(x)); setBusy(false); }
+  };
+  return (
+    <Dialog wide plain title="Create snapshot" sub={<>Into <span className="mono">{repo}</span>; only what changed since the last snapshot is copied.</>} onClose={onClose} onSubmit={() => void save()}
+      foot={<>
+        <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        <button type="submit" className="btn primary" disabled={busy || !n || !chosen.length}>{busy ? "Starting…" : "Create snapshot"}</button>
+      </>}>
+      <label className="f"><span className="vault-lbl">Name (lowercase, no spaces)</span><input className="input mono" autoFocus value={name} spellCheck={false} onChange={(e) => setName(e.target.value.toLowerCase())} /></label>
+      <IndexPicks list={list} chosen={chosen} onChange={setChosen} />
+      <label className="rds-auto" title="Templates, persistent settings, ingest pipelines…"><input type="checkbox" checked={global} onChange={(e) => setGlobal(e.target.checked)} />Include the cluster state</label>
+      <ErrLine err={err} />
+    </Dialog>
+  );
+}
+
+/** Restoring a snapshot's indices, under their names or with a prefix. */
+function RestoreSnapshot({ conn, repo, snap, onClose }: { conn: VaultEntry; repo: string; snap: Snap; onClose(): void }) {
+  const list = useMemo(() => (snap.indices ?? []).slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [snap]);
+  const [chosen, setChosen] = useState<string[]>(() => list.filter(userIndex));
+  const [rename, setRename] = useState(false);
+  const [prefix, setPrefix] = useState("restored-");
+  const [global, setGlobal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const pre = prefix.trim();
+  const save = async () => {
+    if (!chosen.length || (rename && !pre)) return;
+    setBusy(true); setErr(undefined);
+    try {
+      const body: Record<string, unknown> = { indices: chosen.join(","), include_global_state: global };
+      if (rename) { body.rename_pattern = "(.+)"; body.rename_replacement = pre + "$1"; }
+      await es(conn.id, "POST", `/_snapshot/${enc(repo)}/${enc(snap.snapshot)}/_restore`, body);
+      useApp.getState().notify(`Restoring ${chosen.length} ${chosen.length === 1 ? "index" : "indices"} from ${snap.snapshot} — the Shards page shows how far it is`);
+      onClose();
+    } catch (x) { setErr(errMsg(x)); setBusy(false); }
+  };
+  return (
+    <Dialog wide plain title={`Restore ${snap.snapshot}`} sub="An open index can't be restored over: close or delete it first, or restore under new names. What's restored is written into the cluster." onClose={onClose} onSubmit={() => void save()}
+      foot={<>
+        <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        <button type="submit" className="btn primary" disabled={busy || !chosen.length || (rename && !pre)}>{busy ? "Restoring…" : "Restore"}</button>
+      </>}>
+      <IndexPicks list={list} chosen={chosen} onChange={setChosen} />
+      <label className="rds-auto"><input type="checkbox" checked={rename} onChange={(e) => setRename(e.target.checked)} />Restore under new names</label>
+      {rename && <label className="f"><span className="vault-lbl">Prefix — orders comes back as {pre || "…"}orders</span><input className="input mono" value={prefix} spellCheck={false} onChange={(e) => setPrefix(e.target.value)} /></label>}
+      <label className="rds-auto" title="Templates, persistent settings, ingest pipelines… — they replace the cluster's own"><input type="checkbox" checked={global} onChange={(e) => setGlobal(e.target.checked)} />Restore the cluster state too</label>
       <ErrLine err={err} />
     </Dialog>
   );

@@ -10,6 +10,9 @@ import { MustChangePassword } from "./components/MustChangePassword";
 const screen = <M extends Record<K, ComponentType<any>>, K extends keyof M>(load: () => Promise<M>, name: K) => lazy(() => load().then((m) => ({ default: m[name] })));
 const DatabaseScreen = screen(() => import("./screens/Database"), "DatabaseScreen");
 const DatabaseAdminScreen = screen(() => import("./screens/DatabaseAdmin"), "DatabaseAdminScreen");
+const BoardsScreen = screen(() => import("./screens/Boards"), "BoardsScreen");
+const ShareScreen = screen(() => import("./screens/Share"), "ShareScreen");
+const MySharesScreen = screen(() => import("./screens/MyShares"), "MySharesScreen");
 
 /** Yes / no; Esc or Cancel answers no, the primary button has the focus. */
 const ConfirmDialog = memo(function ConfirmDialog() {
@@ -71,6 +74,9 @@ function Toasts() {
 function screenOf(view: View) {
   if (view.kind === "db") return <DatabaseScreen view={view} />;
   if (view.kind === "dbadmin") return <DatabaseAdminScreen tab={view.tab} />;
+  if (view.kind === "boards") return <BoardsScreen id={view.id} />;
+  if (view.kind === "share") return <ShareScreen token={view.token} />;
+  if (view.kind === "shares") return <MySharesScreen />;
   return null;
 }
 
@@ -82,6 +88,13 @@ export function App() {
   // My scripts and drafts follow the account, not the browser.
   useEffect(() => { if (me?.email) useDB.getState().adoptUser(me.email); }, [me?.email]);
   const content = screenOf(view);
+  // A share link's page stands alone (US-P4.2.2): no way into the app, whose screens a visitor of a public link can't open.
+  if (view.kind === "share") return (
+    <>
+      <div className="webshell"><div className="webshell-body"><Suspense fallback={null}>{content}</Suspense></div></div>
+      <Toasts />
+    </>
+  );
   return (
     <>
       {content ? (

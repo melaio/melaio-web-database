@@ -26,8 +26,14 @@ import (
 
 func newConnEnv(t *testing.T) (*env, string) {
 	t.Helper()
+	return newConnEnvAt(t, t.TempDir())
+}
+
+// newConnEnvAt is newConnEnv on the data directory dataDir.
+func newConnEnvAt(t *testing.T, dataDir string) (*env, string) {
+	t.Helper()
 	root := t.TempDir()
-	return newEnv(t, &config.Config{MasterKey: bytes.Repeat([]byte{7}, 32), SQLiteRoot: root}), root
+	return newEnvAt(t, &config.Config{MasterKey: bytes.Repeat([]byte{7}, 32), SQLiteRoot: root}, dataDir), root
 }
 
 func driverInput(t *testing.T, root, name, driver string) map[string]any {

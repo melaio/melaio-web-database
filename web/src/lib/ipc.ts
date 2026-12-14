@@ -41,8 +41,9 @@ import type { DocRunProposal, FolderOpen, OpenWorkspaceReq, ProductFromWorkspace
 import type { ForgeNote } from "./types";
 import type { BenchPlan, BenchReq, BenchTask, EfficiencyReport, EfficiencyReq, Experiment, ExperimentDecision, ExperimentReq, IngestStatus, Insight, InsightsReq, SetupChange, SetupTimeline, SetupTimelineReq } from "./types";
 import type { DocAITemplates, DocAIStartReq, DocAIRun, DocAIActReq, DocAIPlan, DocAIPlanReq, DocAIStaleDoc, DocAIStyle } from "./docai-types";
-import type { CHMonRows, CHTableStats, DBDashStats, DBLockRow, DBScriptReq, DBScriptRes, DBSession, DBTableSize } from "./types";
-import type { DBAIReq, DBAIRes, DBAskEvent, DBColRule, DBEditReq, DBExportReq, DBExportRes, DBHistoryEntry, DBInfo, DBPlan, DBResult, DBRowsReq, DBSavedScript, DBSchema, DBSchemaDiff, DBSchemaObject, DBSearchReq, DBSearchRes, DBStmt, DBSyncReq, DBTableDraft, DBTableInfo } from "./types";
+import type { CHLogReq, CHLogRows, CHMonRows, CHTableStats, DBDashStats, DBLockRow, DBScriptReq, DBScriptRes, DBSession, DBTableSize } from "./types";
+import type { DBAIReq, DBAIRes, DBAskEvent, DBBoard, DBBoardPeople, DBBoardRun, DBBoardSave, DBColRule, DBEditReq, DBExportReq, DBExportRes, DBHistoryEntry, DBInfo, DBPlan, DBResult, DBRowsReq, DBSavedScript, DBSchema, DBSchemaDiff, DBSchemaObject, DBSearchReq, DBSearchRes, DBStmt, DBSyncReq, DBTableDraft, DBTableInfo } from "./types";
+import type { MyShare, ShareAccess, ShareCreateReq, ShareCreated, ShareOpened } from "./share";
 import type { DBAnalyzeMaskReq, DBAnalyzeMaskRes, DBAnalyzeSeedReq, DBAnalyzeSeedRes, DBAnalyzeSubsetReq, DBAnalyzeSubsetRes, DBAnalyzeTransferReq, DBAnalyzeTransferRes, DBCompareReq, DBCompareRes, DBDumpReq, DBDumpRes, DBExportMaskReq, DBExportMaskRes, DBImportOpts, DBImportPreview, DBImportReq, DBImportRes, DBMaskKeyReq, DBMaskKeyRes, DBMaskPreview, DBOperationRun, DBPreviewMaskReq, DBPreviewSubsetReq, DBRecipe, DBRecipeFile, DBRecipeImportReq, DBRecipeImportRes, DBSeedExportReq, DBSeedPreview, DBStartOperationReq, DBSubsetPreview, DBTransferReq, DBTransferRes } from "./types";
 import type { ESRequest, ESResponse, RedisCmdReq, RedisExecRes, RedisInfo, RedisKeyReq, RedisKeyValue, RedisScanReq, RedisScanRes, RedisSubState, RedisValue, S3Bucket, S3BucketList, S3CopyReq, S3DeleteReq, S3Drop, S3Event, S3ListReq, S3MetaReq, S3ObjectHead, S3ObjectList, S3Preview, S3PresignReq, S3RenameReq, S3TagsReq, S3TransferReq } from "./types";
 import type { NetReport, NetReq, NetRoute } from "./types";
@@ -1123,6 +1124,8 @@ export interface Api {
   dbTerminate(id: string, database: string, pid: number, end: boolean): Promise<void>;
   /** API-DB-CH-MONITOR: one view of a ClickHouse database's activity — its running queries, mutations, merges or tables' storage. */
   chMonitor<V extends keyof CHMonRows>(id: string, database: string, view: V): Promise<CHMonRows[V][]>;
+  /** API-DB-CH-QUERYLOG: what ran in a ClickHouse database, from system.query_log — query by query (history) or grouped by normalized_query_hash (top); only the connection's own ClickHouse user's. */
+  chQueryLog<V extends keyof CHLogRows>(id: string, database: string, view: V, f: CHLogReq): Promise<CHLogRows[V][]>;
   /** API-DB-CH-KILL: kills a query running in a ClickHouse database (its query_id) or one of its mutations (its mutation_id). */
   chKill(id: string, database: string, kind: "query" | "mutation", target: string): Promise<void>;
   /** API-DB-CH-TABLE-STATS: a ClickHouse table's engine, keys, size on disk, compression by column and partitions. */
@@ -1181,6 +1184,26 @@ export interface Api {
   dbSaveScript(s: DBSavedScript): Promise<DBSavedScript>;
   /** Removes one (API-DB-SCRIPT-DELETE). */
   dbDeleteScript(id: string): Promise<void>;
+  /** The dashboards I own or that are shared with me (API-DB-BOARD-LIST). */
+  dbBoards(): Promise<DBBoard[]>;
+  /** Creates or changes one of mine (API-DB-BOARD-SAVE). */
+  dbSaveBoard(b: DBBoardSave): Promise<DBBoard>;
+  /** Removes one of mine (API-DB-BOARD-DELETE). */
+  dbDeleteBoard(id: string): Promise<void>;
+  /** The accounts and roles a dashboard can be shared with (API-DB-BOARD-PEOPLE). */
+  dbBoardPeople(): Promise<DBBoardPeople>;
+  /** Runs one tile for me, with the filter values given (API-DB-BOARD-RUN); fresh: past the cache. */
+  dbRunBoard(id: string, tile: number, params: Record<string, string>, fresh: boolean): Promise<DBBoardRun>;
+  /** What lets me share (API-PERM-ME: the server-wide switch and my grants); undefined where there is no sharing (the desktop app). */
+  shareAccess(): Promise<ShareAccess | undefined>;
+  /** A snapshot link of picked rows (API-SHARE-CREATE). */
+  shareCreate(req: ShareCreateReq): Promise<ShareCreated>;
+  /** The rows a share link opens (API-SHARE-OPEN). */
+  shareOpen(token: string): Promise<ShareOpened>;
+  /** My share links (API-SHARE-LIST, US-P4.2.3). */
+  shareList(): Promise<MyShare[]>;
+  /** Removes one of my share links — Stop for a ref link (API-SHARE-DELETE). */
+  shareDelete(id: string): Promise<void>;
   /** How many days a finished run's report is kept. */
   dbOperationRetention(): Promise<number>;
   /** Changes it (1 to 3650 days). */
@@ -2565,6 +2588,8 @@ const wailsApi: Api = {
   dbTerminate: (id, db, pid, end) => call<void>("DBTerminate", id, db, pid, end).catch(dbErr),
   // API-DB-CH-MONITOR
   chMonitor: (id, db, view) => call<never[]>("CHMonitor", id, db, view).then((r) => r ?? []).catch(dbErr),
+  // API-DB-CH-QUERYLOG
+  chQueryLog: (id, db, view, f) => call<never[]>("CHQueryLog", id, db, view, f).then((r) => r ?? []).catch(dbErr),
   // API-DB-CH-KILL
   chKill: (id, db, kind, target) => call<void>("CHKill", id, db, kind, target).catch(dbErr),
   // API-DB-CH-TABLE-STATS
@@ -2596,6 +2621,16 @@ const wailsApi: Api = {
   dbScripts: () => call<DBSavedScript[] | null>("DBScripts").then((x) => x ?? []).catch(dbErr),
   dbSaveScript: (s) => call<DBSavedScript>("DBSaveScript", s).catch(dbErr),
   dbDeleteScript: (id) => call<void>("DBDeleteScript", id).catch(dbErr),
+  dbBoards: () => list(call<DBBoard[] | null>("DBBoards")).catch(dbErr),
+  dbSaveBoard: (b) => call<DBBoard>("DBSaveBoard", b).catch(dbErr),
+  dbDeleteBoard: (id) => call<void>("DBDeleteBoard", id).catch(dbErr),
+  dbBoardPeople: () => call<DBBoardPeople>("DBBoardPeople").catch(dbErr),
+  dbRunBoard: (id, tile, params, fresh) => call<DBBoardRun>("DBRunBoard", id, tile, params, fresh).then((x) => ({ ...x, result: fixResult(x.result) })).catch(dbErr),
+  shareAccess: () => call<ShareAccess>("ShareAccess").catch(() => undefined),
+  shareCreate: (q) => call<ShareCreated>("ShareCreate", q),
+  shareOpen: (token) => call<ShareOpened>("ShareOpen", token).then((s) => ({ ...s, columns: s.columns ?? [], rows: s.rows ?? [], masked: s.masked ?? [] })),
+  shareList: () => list(call<MyShare[] | null>("ShareList")),
+  shareDelete: (id) => call<void>("ShareDelete", id),
   dbOperationRetention: () => call<number>("DBOperationRetention"),
   dbSetOperationRetention: (d) => call<number>("DBSetOperationRetention", d),
   dbCompare: (q, sig) => callC<DBCompareRes>(sig, "DBCompare", q).then((r) => ({ ...r, columns: r.columns ?? [], added: r.added ?? [], removed: r.removed ?? [], modified: (r.modified ?? []).map((m) => ({ ...m, changes: m.changes ?? [] })) })).catch(dbErr),

@@ -218,8 +218,9 @@ func (s *Store) DisableUser(ctx context.Context, userID string) error {
 }
 
 // DeleteUser removes an account for good. Its sessions, the invites it sent,
-// its team and role memberships and its saved scripts go with it (ON DELETE
-// CASCADE); audit rows keep the user's id and email.
+// its team and role memberships, its saved scripts and its share links
+// (db_share, US-P4.2.3 AC4) go with it (ON DELETE CASCADE); audit rows keep
+// the user's id and email.
 func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 	return affected(s.DB.ExecContext(ctx, s.Rebind(`DELETE FROM "user" WHERE id = ?`), userID))
 }

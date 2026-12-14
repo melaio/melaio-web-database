@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/melaio/melaio-web-db/internal/authz"
+	"github.com/melaio/melaio-web-db/internal/dbc"
 )
 
 // API-DB-CH-MONITOR: POST /api/db/ch/monitor — one view of a ClickHouse
@@ -68,8 +69,43 @@ func (a *API) dbCHTableStats(w http.ResponseWriter, r *http.Request, s sessionCt
 	a.publish(r, s, in.Connection, "", nil)
 }
 
+// API-DB-CH-QUERYLOG: POST /api/db/ch/query-log — what ran in a ClickHouse
+// database, read from system.query_log: query by query (view "history") or
+// grouped by normalized_query_hash (view "top"). Only the connection's own
+// ClickHouse user's; mine: only what this account ran from db-server (its
+// log_comment). Read only, behind the Monitor grant (spec P2, FR-P2.3).
+func (a *API) dbCHQueryLog(w http.ResponseWriter, r *http.Request, s sessionCtx) {
+	var in struct {
+		Connection string `json:"connection"`
+		Mine       bool   `json:"mine"`
+		dbc.CHLogReq
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	d, ok := a.authorize(w, r, s, in.Connection, in.Database, authz.Monitor, "")
+	if !ok {
+		return
+	}
+	h, ok := a.openDB(w, r, s, in.Connection, d.Profile, d.ReadOnly)
+	if !ok {
+		return
+	}
+	in.Comment = ""
+	if in.Mine {
+		in.Comment = dbc.LogComment(s.user.ID)
+	}
+	out, err := h.DB.CHQueryLog(r.Context(), in.CHLogReq)
+	if err != nil {
+		a.dbError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+	a.publish(r, s, in.Connection, "", map[string]any{"view": in.View})
+}
+
 // API-DB-CH-KILL: POST /api/db/ch/kill — kills a query running in a ClickHouse
-// database, or one of its mutations.
+// database (only the connection's own user's), or one of its mutations.
 func (a *API) dbCHKill(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 	var in struct {
 		Connection string `json:"connection"`

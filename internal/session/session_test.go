@@ -8,6 +8,37 @@ import (
 	"time"
 )
 
+// US-P4.3.3 AC2: a ref share link's handle is its own, apart from its
+// sharer's; CloseShare closes it, once, and leaves theirs.
+func TestRegistryShareHandle(t *testing.T) {
+	r := New(time.Minute)
+	ownClosed, shareClosed := 0, 0
+	own := r.Put(NewHandle("u1", "c", "ro", nil, true, func() error { ownClosed++; return nil }))
+	sh := NewHandle("u1", "c", "ro", nil, true, func() error { shareClosed++; return nil })
+	sh.Share = "s1"
+	if got := r.Put(sh); got != sh {
+		t.Fatal("the share's handle was merged into the sharer's")
+	}
+	if got, ok := r.Share("s1"); !ok || got != sh {
+		t.Fatalf("Share(s1) = %v, %v", got, ok)
+	}
+	if got, ok := r.Get("u1", "c", "ro"); !ok || got != own {
+		t.Fatal("the sharer's own handle is not theirs")
+	}
+	if n := r.CloseConnection("u1", "c"); n != 1 || ownClosed != 1 || shareClosed != 0 {
+		t.Fatalf("CloseConnection closed %d (own %d, share %d), want only the sharer's", n, ownClosed, shareClosed)
+	}
+	if !r.CloseShare("s1") || shareClosed != 1 {
+		t.Fatalf("CloseShare: closed %d times, want 1", shareClosed)
+	}
+	if _, ok := r.Share("s1"); ok {
+		t.Fatal("the share's handle is still in the registry after CloseShare")
+	}
+	if r.CloseShare("s1") || shareClosed != 1 {
+		t.Fatal("CloseShare twice closed the handle again")
+	}
+}
+
 func TestRegistryOwnershipAndIdle(t *testing.T) {
 	r := New(time.Minute)
 	closed := 0

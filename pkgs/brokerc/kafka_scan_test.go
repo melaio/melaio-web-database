@@ -195,6 +195,63 @@ func TestScanBounds(t *testing.T) {
 	}
 }
 
+// US-P5.1.1: runaway recursion is a JS error, not a Go stack overflow, and
+// a panic inside the engine fails that message only; the next one runs on a
+// fresh runtime.
+func TestScanFilterCrash(t *testing.T) {
+	f, err := newFilter("function f(n) { return f(n + 1) }\nf(0)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each message is counted as the scan counts it: an error, and the scan
+	// goes on to the next one.
+	var s ScanStats
+	m := Message{Value: "{}"}
+	for range 2 {
+		hit, err := f.match(m)
+		s.count(m, hit, err)
+		if hit || err == nil || !strings.Contains(err.Error(), "call stack") {
+			t.Fatalf("recursion: %v %v", hit, err)
+		}
+	}
+	if s.Scanned != 2 || s.Errors != 2 || !strings.Contains(s.Error, "call stack") {
+		t.Fatalf("recursion stats: %+v", s)
+	}
+
+	f, err = newFilter("boom()")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.vm.Set("boom", func() { panic("engine bug") }); err != nil {
+		t.Fatal(err)
+	}
+	old := f.vm
+	s = ScanStats{}
+	hit, err := f.match(m)
+	s.count(m, hit, err)
+	if hit || err == nil || !strings.Contains(err.Error(), "the filter crashed the script engine: engine bug") {
+		t.Fatalf("panic: %v %v", hit, err)
+	}
+	if s.Errors != 1 || !strings.Contains(s.Error, "the filter crashed the script engine") {
+		t.Fatalf("panic stats: %+v", s)
+	}
+	if f.vm == old {
+		t.Fatal("the runtime wasn't replaced after a panic")
+	}
+	// The fresh runtime has no boom: a plain JS error now.
+	if _, err := f.match(Message{Value: "{}"}); err == nil || !strings.Contains(err.Error(), "ReferenceError") {
+		t.Fatalf("after the panic: %v", err)
+	}
+
+	f, err = newFilter(`value.amount > 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit, err := f.match(Message{Value: `{"amount":2}`}); !hit || err != nil {
+		t.Fatalf("plain filter: %v %v", hit, err)
+	}
+}
+
 // US-P111.3.1/AC5: the results shown, or every match of a filtered scan, go
 // out as JSON or CSV with partition, offset, timestamp, key, value and
 // headers, decoded and masked: the file holds no original value.

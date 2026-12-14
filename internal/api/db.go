@@ -30,6 +30,8 @@ import (
 type resultJSON struct {
 	dbc.Result
 	Truncated bool `json:"truncated,omitempty"`
+	// Transform: the table's transform that shaped this result (spec P5).
+	Transform *transformNote `json:"transform,omitempty"`
 }
 
 func resultOf(r dbc.Result) resultJSON { return resultJSON{Result: r, Truncated: r.More} }
@@ -81,6 +83,17 @@ func (a *API) openDB(w http.ResponseWriter, r *http.Request, s sessionCtx, conne
 		a.db.Touch(s.user.ID, connectionID, profile)
 		return h, true
 	}
+	h, ok := a.newHandle(w, r, s.user.ID, connectionID, profile, readOnly)
+	if !ok {
+		return nil, false
+	}
+	return a.db.Put(h), true
+}
+
+// newHandle opens connectionID on profile for userID, tracked so a role change
+// closes it (AC7); the registry does not keep it yet. It writes the error
+// itself, and ok is false when it did.
+func (a *API) newHandle(w http.ResponseWriter, r *http.Request, userID, connectionID, profile string, readOnly bool) (*dbsession.Handle, bool) {
 	res, err := a.connections.OpenProfile(r.Context(), connectionID, profile)
 	if err != nil {
 		a.dbError(w, err)
@@ -93,10 +106,13 @@ func (a *API) openDB(w http.ResponseWriter, r *http.Request, s sessionCtx, conne
 		writeError(w, http.StatusBadRequest, "this engine has no SQL database to browse: Redis, Elasticsearch and S3 have their own browser")
 		return nil, false
 	}
-	opened := a.TrackDBSession(s.user.ID, connectionID, profile, res.Close)
-	h := dbsession.NewHandle(s.user.ID, connectionID, profile, res.DB, readOnly, opened.Close)
+	if readOnly || res.ReadOnly {
+		res.DB.SetReadOnly(true) // ClickHouse: the server itself refuses writes (US-P2.1.1)
+	}
+	opened := a.TrackDBSession(userID, connectionID, profile, res.Close)
+	h := dbsession.NewHandle(userID, connectionID, profile, res.DB, readOnly, opened.Close)
 	h.Info = dbsession.Info{Driver: res.Info.Driver, Version: res.Info.Version, Database: res.Info.Database, Via: res.Info.Via, Databases: res.Info.Databases}
-	return a.db.Put(h), true
+	return h, true
 }
 
 // sessionTab checks that the query-tab id is this user's and records it on
@@ -805,7 +821,10 @@ func (a *API) dbExec(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 	if rec, ok := audit.From(r.Context()); ok {
 		rec.SetProfile(decision.Profile)
 	}
-	if decision.ReadOnly {
+	// ClickHouse holds a read-only profile read only itself (readonly=1 with each
+	// statement, US-P2.1.1): what the check can't tell (EXISTS…) runs, and a
+	// statement that writes gets the server's own error.
+	if decision.ReadOnly && row.Driver != dbc.ClickHouse {
 		if err := dbc.ReadOnly(sts); err != nil {
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden", "function": string(authz.Write)})
 			return
@@ -827,19 +846,26 @@ func (a *API) dbExec(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 	if db.IsMongo() {
 		schema = in.Database
 	}
-	out, err := db.Exec(r.Context(), in.Session, schema, in.SQL, a.rowLimit(in.Limit, 1000))
+	// ClickHouse: system.query_log names the account (log_comment), for History's Mine (US-P2.3.3).
+	out, err := db.Exec(dbc.WithLogComment(r.Context(), dbc.LogComment(s.user.ID)), in.Session, schema, in.SQL, a.rowLimit(in.Limit, 1000))
 	if err != nil {
 		a.dbError(w, err)
 		return
 	}
+	// Spec P5: a table's transform shapes its results before anyone sees them.
+	notes := a.applyTransforms(r, row.Driver, in.Connection, in.Database, out)
 	res := make([]resultJSON, len(out))
 	var rows int64
 	for i := range out {
 		res[i] = resultOf(out[i])
+		res[i].Transform = notes[i]
 		rows += int64(len(out[i].Rows))
 	}
 	if rec, ok := audit.From(r.Context()); ok {
 		rec.SetRows(rows)
+		if used := transformsUsed(notes); used != "" {
+			rec.SetDB(in.Connection, dbName, string(top), decision.Profile, in.SQL+"\n-- transforms: "+used)
+		}
 	}
 	writeJSON(w, http.StatusOK, res)
 	a.publish(r, s, in.Connection, in.Session, map[string]any{"statements": len(res), "rows": rows})

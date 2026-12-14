@@ -97,11 +97,17 @@ func (d *DB) CHMonitor(ctx context.Context, database, view string) (any, error) 
 	return nil, fmt.Errorf("unknown monitor view %q", view)
 }
 
+// chQueries: the queries of the connection's own ClickHouse user that run in
+// the database, or read its tables from another one (US-P2.2.1); another
+// user's stay theirs, to see and to kill. system.processes names no tables: a
+// query counts when its text names the database before a table (db.t, `db`.t).
 func (d *DB) chQueries(ctx context.Context, database string) ([]CHQuery, error) {
 	rows, err := d.maps(ctx, `SELECT query_id, user, toString(address) AS client, toInt64(elapsed * 1000) AS ms,
 		read_rows, read_bytes, total_rows_approx AS total, written_rows, memory_usage AS mem, substring(query, 1, 500) AS query
-		FROM system.processes WHERE current_database = ? AND query_id != queryID()
-		ORDER BY elapsed DESC`, database)
+		FROM system.processes
+		WHERE user = currentUser() AND query_id != queryID()
+			AND (current_database = ? OR multiSearchAny(query, [concat(?, '.'), concat(char(96), ?, char(96), '.'), concat(char(34), ?, char(34), '.')]))
+		ORDER BY elapsed DESC`, database, database, database, database)
 	if err != nil {
 		return nil, err
 	}
@@ -182,8 +188,9 @@ func (d *DB) chStorage(ctx context.Context, database string) ([]CHTableStorage, 
 }
 
 // CHKill kills a query running in the database (kind "query", id its query_id)
-// or one of its mutations (kind "mutation", id its mutation_id). ClickHouse
-// checks the user may: a query of someone else needs the KILL QUERY grant.
+// or one of its mutations (kind "mutation", id its mutation_id). A query is
+// only the connection's own ClickHouse user's to kill: another user's is left
+// running (US-P2.2.1).
 func (d *DB) CHKill(ctx context.Context, database, kind, id string) error {
 	if err := d.chOnly(); err != nil {
 		return err
@@ -194,8 +201,8 @@ func (d *DB) CHKill(ctx context.Context, database, kind, id string) error {
 	var q, gone string
 	switch kind {
 	case "query":
-		q = "KILL QUERY WHERE query_id = " + chLit(id, "") + " AND current_database = " + chLit(database, "") + " ASYNC"
-		gone = "that query isn't running any more"
+		q = "KILL QUERY WHERE query_id = " + chLit(id, "") + " AND user = currentUser() ASYNC"
+		gone = "that query isn't running any more, or it isn't this connection's ClickHouse user's"
 	case "mutation":
 		q = "KILL MUTATION WHERE database = " + chLit(database, "") + " AND mutation_id = " + chLit(id, "")
 		gone = "that mutation isn't there any more"

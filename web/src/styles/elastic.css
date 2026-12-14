@@ -33,3 +33,31 @@
 .es-code.ok { color: var(--ok); }
 .es-code.bad { color: var(--danger); }
 .es-con .rds-wb-ed textarea { min-height: calc(180 * var(--u)); }
+
+/* shards, templates, snapshots */
+.es-state.ok { color: var(--ok); }
+.es-state.bad { color: var(--danger); }
+.es-state.warn { color: #e2a400; }
+.es-state.run { color: var(--brand); }
+.es-link { cursor: pointer; }
+.es-link:hover { color: var(--brand); text-decoration: underline; }
+.es-prog { display: flex; align-items: center; gap: 8px; }
+.es-prog-bar { flex: 1; min-width: 50px; height: 6px; border-radius: 3px; background: var(--bg-hover); overflow: hidden; }
+.es-prog-bar > span { display: block; height: 100%; background: var(--brand); transition: width .3s; }
+.es-tpls { width: 420px; border-right: 1px solid var(--border); }
+.es-repos { width: 280px; border-right: 1px solid var(--border); }
+.es-note { padding: 6px 12px 0; font-size: var(--fs-xs); }
+.es-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.es-acts { text-align: right; white-space: nowrap; }
+.rds-table tr.sel td { background: var(--brand-softer); }
+.es-snap { margin-top: 12px; }
+.es-snap .rds-kd-meta { padding: 0 0 8px; border-bottom: none; }
+.es-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.es-picks-bar { display: flex; align-items: center; gap: 6px; }
+.es-picks-bar .grow { flex: 1; }
+.es-picks { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 0; }
+.es-pick { display: flex; align-items: center; gap: 8px; padding: 3px 10px; font-size: var(--fs-sm); cursor: pointer; min-width: 0; }
+.es-pick:hover { background: var(--bg-hover); }
+
+/* documents as MongoDB shows them (DocField) */
+.es-tree { white-space: normal; word-break: normal; padding: 8px 6px; line-height: 1.6; }

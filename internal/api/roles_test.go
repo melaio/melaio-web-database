@@ -85,7 +85,8 @@ func TestRoleCRUDAndTemplates(t *testing.T) {
 	if strings.Join(templates["editor"], ",") != "browse,query,monitor,write,export,import" {
 		t.Fatalf("editor template: %v", templates["editor"])
 	}
-	if len(templates["admin"]) != len(authz.All) {
+	// Every function but share_public, which no preset grants (US-P4.1.1 AC3).
+	if len(templates["admin"]) != len(authz.All)-1 {
 		t.Fatalf("admin template: %v", templates["admin"])
 	}
 

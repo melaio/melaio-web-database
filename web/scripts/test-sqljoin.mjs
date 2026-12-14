@@ -35,7 +35,7 @@ const read = async (schema, name) => {
 /** The join options the fixture gives (AC6 compares them): the same in both scripts. */
 const EXPECTED = {
   ac1: ["o.customer_id = c.id"],
-  ac2: ["i.order_id = o.id", "o.customer_id = c.id"],
+  ac2: ["i.order_id = o.id"],
   ac4: [["orders.customer_id = customers.id"], ["o.customer_id = customers.id"], ["public.orders.customer_id = public.customers.id"], ["e.manager_id = m.id", "m.manager_id = e.id"]],
 };
 
@@ -84,8 +84,12 @@ try {
   {
     const at = await complete(join, "SELECT * FROM customers c JOIN orders o ON o.customer_id = c.id JOIN order_items i ON |");
     got.ac2 = labels(at.res).sort();
-    ok(got.ac2.length === 2 && got.ac2.join() === EXPECTED.ac2.join(), `AC2 three tables, two FK pairs: exactly two join options — ${got.ac2.join(" | ")}`);
+    ok(got.ac2.join() === EXPECTED.ac2.join(), `AC2 after JOIN order_items i ON: only the condition of the table it joins — ${got.ac2.join(" | ")}`);
     ok(!got.ac2.some((l) => /\bc\./.test(l) && /\bi\./.test(l)), "AC2 none for customers–order_items (no foreign key between them)");
+    const where = labels((await complete(join, "SELECT * FROM customers c JOIN orders o ON true JOIN order_items i ON true WHERE |")).res).sort();
+    ok(where.join(" | ") === "i.order_id = o.id | o.customer_id = c.id", `AC2 after WHERE: three tables, two FK pairs, exactly two join options — ${where.join(" | ")}`);
+    const mid = labels((await complete(join, "SELECT * FROM customers c JOIN orders o ON | JOIN order_items i ON true")).res);
+    ok(mid.join() === "o.customer_id = c.id", `AC2 the ON of a JOIN in the middle: the pair of the table it joins — ${mid.join(" | ")}`);
   }
 
   // ---------- AC3: no FK, no join option; the columns still come ----------

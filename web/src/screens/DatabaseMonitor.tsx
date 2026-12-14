@@ -3,15 +3,16 @@
 // dashboard of its counters drawn over time. The backend gives one reading (internal/dbc/monitor.go); what moves —
 // a rate, a hit ratio — is worked out here from two readings.
 // ClickHouse (internal/dbc/chmonitor.go): a database's running queries and mutations (kill one), its background
-// merges, and its tables' storage — rows, size on disk, compression, parts.
+// merges, and its tables' storage — rows, size on disk, compression, parts; History and Top queries from
+// system.query_log (API-DB-CH-QUERYLOG). Queries and History show only the connection's own ClickHouse user's.
 import "../styles/dbmon.css";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { api, errMsg } from "../lib/ipc";
 import { useApp } from "../store/shell";
 import { useDB, type DBTab } from "../store/db";
 import { useVault } from "../store/conns";
-import type { CHTableStorage, DBDashStats, DBLockRow, DBTableSize } from "../lib/types";
+import type { CHLogEntry, CHLogReq, CHTableStorage, CHTopQuery, DBDashStats, DBLockRow, DBTableSize } from "../lib/types";
 
 type View = NonNullable<DBTab["mon"]>;
 const VIEWS: { k: View; label: string; icon: string }[] = [
@@ -24,6 +25,8 @@ const CH_VIEWS: { k: View; label: string; icon: string }[] = [
   { k: "mutations", label: "Mutations", icon: "edit" },
   { k: "merges", label: "Merges", icon: "route" },
   { k: "storage", label: "Storage", icon: "database" },
+  { k: "history", label: "History", icon: "history" },
+  { k: "top", label: "Top queries", icon: "chart" },
 ];
 const EVERY: [number, string][] = [[0, "Manual"], [2000, "2 s"], [5000, "5 s"], [15000, "15 s"]];
 interface PageProps { tab: DBTab; on: boolean; every: number; tick: number }
@@ -40,8 +43,8 @@ const size = (n: number) => {
 };
 const rate = (n: number) => (n >= 100 ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString();
 
-/** Loads now, then every `every` ms (0: only now and on reload) while `on` — a page off screen reads nothing. */
-function usePoll<T>(load: () => Promise<T>, every: number, on: boolean, tick: number) {
+/** Loads now, then every `every` ms (0: only now and on reload) while `on` — a page off screen reads nothing. key: what it reads (a filter) changed: read again. */
+function usePoll<T>(load: () => Promise<T>, every: number, on: boolean, tick: number, key = "") {
   const [data, setData] = useState<T>();
   const [err, setErr] = useState<string>();
   const [own, setOwn] = useState(0);
@@ -56,7 +59,7 @@ function usePoll<T>(load: () => Promise<T>, every: number, on: boolean, tick: nu
     };
     void run();
     return () => { dead = true; window.clearTimeout(timer); };
-  }, [on, every, tick, own]);
+  }, [on, every, tick, own, key]);
   return { data, err, reload: () => setOwn((n) => n + 1) };
 }
 
@@ -102,6 +105,8 @@ export function MonitorPage({ tab }: { tab: DBTab }) {
       {view === "mutations" && <CHMutationsView {...p} on={active} />}
       {view === "merges" && <CHMergesView {...p} on={active} />}
       {view === "storage" && <CHStorageView {...p} on={active} />}
+      {view === "history" && <CHHistoryView {...p} on={active} />}
+      {view === "top" && <CHTopView {...p} on={active} />}
     </div>
   );
 }
@@ -159,7 +164,127 @@ function CHQueriesView({ tab, on, every, tick }: PageProps) {
                 <td><button type="button" className="btn sm danger" title="KILL QUERY — ClickHouse stops it at its next check" onClick={() => void chKill(tab, "query", x.id, x.query, reload)}>Kill</button></td>
               </tr>
             ))}
-            {!rows.length && <tr><td colSpan={9} className="mon-empty">{data ? "No query is running in this database" : "Loading…"}</td></tr>}
+            {!rows.length && <tr><td colSpan={9} className="mon-empty">{data ? "No query of this connection's user is running in this database" : "Loading…"}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+const HOURS: [number, string][] = [[1, "1 hour"], [6, "6 hours"], [24, "24 hours"], [72, "3 days"], [168, "7 days"]];
+const RANK: [NonNullable<CHLogReq["sort"]>, string][] = [["time", "Total time"], ["memory", "Peak memory"], ["errors", "Errors"], ["count", "Runs"]];
+const took = (ms: number) => (ms < 1000 ? `${ms} ms` : dur(ms));
+
+/** History's and Top queries' filters: how far back (7 days at most), only the failed, only mine (their log_comment names me). */
+function LogFilter({ f, set }: { f: CHLogReq; set: (f: CHLogReq) => void }) {
+  return (
+    <>
+      <label className="faint">Last <select className="input" style={{ width: "auto" }} value={f.hours} onChange={(e) => set({ ...f, hours: Number(e.target.value) })}>{HOURS.map(([h, l]) => <option key={h} value={h}>{l}</option>)}</select></label>
+      <label className="faint"><input type="checkbox" checked={!!f.errors} onChange={(e) => set({ ...f, errors: e.target.checked })} /> Failed only</label>
+      <label className="faint" title="Only the queries you ran from Melaio's SQL editor: their log_comment names you"><input type="checkbox" checked={!!f.mine} onChange={(e) => set({ ...f, mine: e.target.checked })} /> Mine</label>
+    </>
+  );
+}
+
+/** A History row's Explain in a query tab, in the database it ran in: EXPLAIN json = 1, indexes = 1, as typed by hand — it runs when you run it. */
+function explainIn(tab: DBTab, x: CHLogEntry) {
+  useDB.getState().openQuery(tab.conn, `EXPLAIN json = 1, indexes = 1\n${x.query}`, "Explain");
+  const id = useDB.getState().active;
+  if (x.db) useDB.setState((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, db: x.db } : t)) }));
+}
+
+/** ClickHouse's History: the queries that ran in the database (system.query_log), the latest 500; a row opens its details. */
+function CHHistoryView({ tab, on, tick }: PageProps) {
+  const [f, setF] = useState<CHLogReq>({ hours: 24 });
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState<string>();
+  const { data, err } = usePoll(() => api.chQueryLog(tab.conn, chDbOf(tab), "history", f), 0, on, tick, JSON.stringify(f));
+  const all = data ?? [];
+  const needle = q.trim().toLowerCase();
+  const rows = all.filter((x) => !needle || `${x.id} ${x.kind} ${x.query} ${x.error ?? ""}`.toLowerCase().includes(needle));
+  const failed = all.filter((x) => x.error).length;
+  return (
+    <>
+      <div className="mon-tools">
+        <div className="mon-chips">
+          <span className="mon-chip"><b>{all.length}</b> {all.length >= 500 ? "queries (the latest 500)" : "queries"}</span>
+          {failed > 0 && <span className="mon-chip">failed <b>{failed}</b></span>}
+        </div>
+        <LogFilter f={f} set={setF} />
+        <span className="spacer" />
+        <input className="input" placeholder="Filter by query, kind, error or id" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      {err && <div className="mon-err">{err}</div>}
+      <div className="dbx-grid-wrap">
+        <table className="dbx-grid">
+          <thead><tr><th>At</th><th>Kind</th><th>Took</th><th>Read</th><th>Result</th><th>Memory</th><th>Query</th><th /></tr></thead>
+          <tbody>
+            {rows.map((x) => {
+              const key = `${x.id}@${x.at}`;
+              return (
+                <Fragment key={key}>
+                  <tr className="mon-row" onClick={() => setOpen(open === key ? undefined : key)}>
+                    <td>{x.at}</td><td>{x.kind}</td><td>{took(x.ms)}</td>
+                    <td>{rate(x.readRows)} rows · {size(x.readBytes)}</td>
+                    <td>{x.writtenRows ? `${rate(x.writtenRows)} written` : `${rate(x.resultRows)} rows`}</td>
+                    <td>{size(x.memory)}</td>
+                    <td className={"mon-q" + (x.error ? " mon-hot" : "")} title={x.error || x.query}>{x.query}</td>
+                    <td>{x.kind === "Select" && <button type="button" className="btn sm" disabled={x.cut} title={x.cut ? "The query is too long to explain from here" : "EXPLAIN json = 1, indexes = 1 of it in a query tab"} onClick={(e) => { e.stopPropagation(); explainIn(tab, x); }}>Explain</button>}</td>
+                  </tr>
+                  {open === key && (
+                    <tr className="mon-detail"><td colSpan={8}>
+                      <dl className="ch-keys">
+                        <div><dt>Query id</dt><dd>{x.id}</dd></div>
+                        {x.db && <div><dt>Ran in</dt><dd>{x.db}</dd></div>}
+                        <div><dt>Skipping indexes used</dt><dd>{x.indexes?.length ? x.indexes.join(", ") : "none"}</dd></div>
+                        {x.comment && <div><dt>log_comment</dt><dd>{x.comment}</dd></div>}
+                        {x.error && <div><dt>Error</dt><dd className="mon-hot">{x.error}</dd></div>}
+                      </dl>
+                      <pre>{x.query}{x.cut ? "\n…" : ""}</pre>
+                    </td></tr>
+                  )}
+                </Fragment>
+              );
+            })}
+            {!rows.length && <tr><td colSpan={8} className="mon-empty">{data ? "No query ran here in that time" : err ? "" : "Loading…"}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+/** ClickHouse's Top queries: queries alike but for their literals (normalized_query_hash) summed up, ranked by total time, peak memory, errors or runs. */
+function CHTopView({ tab, on, tick }: PageProps) {
+  const [f, setF] = useState<CHLogReq>({ hours: 24, sort: "time" });
+  const { data, err } = usePoll(() => api.chQueryLog(tab.conn, chDbOf(tab), "top", f), 0, on, tick, JSON.stringify(f));
+  const all = data ?? [];
+  const pick = (x: CHTopQuery) => (f.sort === "memory" ? x.peakMemory : f.sort === "errors" ? x.errors : f.sort === "count" ? x.count : x.totalMs);
+  const top = Math.max(1, ...all.map(pick));
+  return (
+    <>
+      <div className="mon-tools">
+        <label className="faint">Rank by <select className="input" style={{ width: "auto" }} value={f.sort ?? "time"} onChange={(e) => setF({ ...f, sort: e.target.value as CHLogReq["sort"] })}>{RANK.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+        <LogFilter f={f} set={setF} />
+        <span className="spacer" />
+        <span className="faint">Queries that differ only in their literals count as one</span>
+      </div>
+      {err && <div className="mon-err">{err}</div>}
+      <div className="dbx-grid-wrap">
+        <table className="dbx-grid">
+          <thead><tr><th>Query</th><th>Runs</th><th>Total time</th><th>Average</th><th>Slowest</th><th>Peak memory</th><th>Read</th><th>Errors</th><th>Last ran</th><th /></tr></thead>
+          <tbody>
+            {all.map((x) => (
+              <tr key={x.hash}>
+                <td className="mon-q" title={x.query}>{x.query}</td>
+                <td>{rate(x.count)}</td><td>{took(x.totalMs)}</td><td>{took(x.avgMs)}</td><td>{took(x.maxMs)}</td>
+                <td>{size(x.peakMemory)}</td><td>{rate(x.readRows)} rows</td>
+                <td className={x.errors ? "mon-hot" : ""}>{x.errors || ""}</td><td>{x.last}</td>
+                <td><span className="mon-meter"><i style={{ width: `${(100 * pick(x)) / top}%` }} /></span></td>
+              </tr>
+            ))}
+            {!all.length && <tr><td colSpan={10} className="mon-empty">{data ? "No query ran here in that time" : err ? "" : "Loading…"}</td></tr>}
           </tbody>
         </table>
       </div>

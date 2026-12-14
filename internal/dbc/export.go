@@ -41,6 +41,17 @@ type ExportReq struct {
 	Format  string `json:"format"`
 	Path    string `json:"path"`
 	Into    string `json:"into,omitempty"` // INSERT statements: the table they insert into (default: the table exported, or "result")
+	// Shape reshapes the rows on the server (spec P5: the table's transform); never from the client.
+	Shape RowShaper `json:"-"`
+}
+
+// RowShaper reshapes the rows an export writes. Head answers the file's
+// columns from the query's, or an error when it can't shape them: the rows
+// are then written as they are. Row answers a row reshaped, or keep false to
+// leave it out of the file.
+type RowShaper interface {
+	Head(cols []ResultCol) ([]ResultCol, error)
+	Row(ctx context.Context, row []any) (out []any, keep bool)
 }
 
 // ExportRes is what was written. Cut: why it stopped before the last row.
@@ -155,7 +166,15 @@ func (d *DB) sqlExport(ctx context.Context, q ExportReq, w io.Writer, progress f
 	if err != nil {
 		return ExportRes{}, err
 	}
-	if err := s.head(cols); err != nil {
+	head, shape := cols, q.Shape
+	if shape != nil {
+		if h, err := shape.Head(cols); err != nil {
+			shape = nil // it can't shape these columns: the rows go as they are
+		} else {
+			head = h
+		}
+	}
+	if err := s.head(head); err != nil {
 		return ExportRes{}, err
 	}
 	vals := make([]any, len(cols))
@@ -172,7 +191,15 @@ func (d *DB) sqlExport(ctx context.Context, q ExportReq, w io.Writer, progress f
 		for i, v := range vals {
 			row[i] = jsonValue(v, cols[i].Type)
 		}
-		if err := s.row(row); err != nil {
+		out := row
+		if shape != nil {
+			shaped, keep := shape.Row(ctx, row)
+			if !keep {
+				continue
+			}
+			out = shaped
+		}
+		if err := s.row(out); err != nil {
 			if errors.Is(err, errFull) {
 				res.Cut = fullWhy
 				break

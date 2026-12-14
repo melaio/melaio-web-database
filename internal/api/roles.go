@@ -110,6 +110,7 @@ func (a *API) createRole(w http.ResponseWriter, r *http.Request, _ sessionCtx) {
 		a.roleError(w, err)
 		return
 	}
+	auditShareChange(r, in.Name, nil, in.Grants)
 	role, err := a.roleWithAssignments(r.Context(), id)
 	if err != nil {
 		a.internal(w, "read role", err)
@@ -126,6 +127,11 @@ func (a *API) updateRole(w http.ResponseWriter, r *http.Request, _ sessionCtx) {
 		return
 	}
 	in.ID = id
+	before, err := a.st.RoleByID(r.Context(), id)
+	if err != nil {
+		a.roleError(w, err)
+		return
+	}
 	affected, err := a.st.RoleAffectedUserIDs(r.Context(), id)
 	if err != nil {
 		a.internal(w, "read role users", err)
@@ -135,6 +141,7 @@ func (a *API) updateRole(w http.ResponseWriter, r *http.Request, _ sessionCtx) {
 		a.roleError(w, err)
 		return
 	}
+	auditShareChange(r, in.Name, before.Grants, in.Grants)
 	a.closeStaleDBSessions(r.Context(), affected)
 	role, err := a.roleWithAssignments(r.Context(), id)
 	if err != nil {
@@ -147,6 +154,11 @@ func (a *API) updateRole(w http.ResponseWriter, r *http.Request, _ sessionCtx) {
 // API-ROLE-DELETE: DELETE /api/roles/{id}
 func (a *API) deleteRole(w http.ResponseWriter, r *http.Request, _ sessionCtx) {
 	id := r.PathValue("id")
+	before, err := a.st.RoleByID(r.Context(), id)
+	if err != nil {
+		a.roleError(w, err)
+		return
+	}
 	affected, err := a.st.RoleAffectedUserIDs(r.Context(), id)
 	if err != nil {
 		a.internal(w, "read role users", err)
@@ -156,6 +168,7 @@ func (a *API) deleteRole(w http.ResponseWriter, r *http.Request, _ sessionCtx) {
 		a.roleError(w, err)
 		return
 	}
+	auditShareChange(r, before.Name, before.Grants, nil)
 	a.closeStaleDBSessions(r.Context(), affected)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -232,7 +245,12 @@ func (a *API) myPermissions(w http.ResponseWriter, r *http.Request, s sessionCtx
 		}
 		out = append(out, m)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"permissions": out})
+	shareOn, err := a.st.ShareEnabled(r.Context())
+	if err != nil {
+		a.internal(w, "read share switch", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"permissions": out, "shareEnabled": shareOn})
 }
 
 func (a *API) readRoleInput(w http.ResponseWriter, r *http.Request) (store.RoleRow, bool) {
