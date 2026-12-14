@@ -583,6 +583,14 @@
 .dbx-tab.on, .dbx-tab.beside { border-color: var(--border); background: var(--bg-panel); box-shadow: none; }
 .dbx-tab.on { color: var(--fg); font-weight: 500; }
 .dbx-tab.on::before { content: ""; position: absolute; left: 8px; right: 8px; top: 0; height: 2px; border-radius: 0 0 2px 2px; background: var(--brand); pointer-events: none; }
+/* A tab of a connection the account gave a colour (API-CONN-COLOR): a soft tint and a bar in it. */
+.dbx-tab.tinted { background: color-mix(in srgb, var(--conn) 9%, transparent); }
+.dbx-tab.tinted:hover { background: color-mix(in srgb, var(--conn) 15%, transparent); }
+.dbx-tab.tinted.on, .dbx-tab.tinted.beside { background: color-mix(in srgb, var(--conn) 14%, var(--bg-panel)); border-color: color-mix(in srgb, var(--conn) 45%, var(--border)); }
+.dbx-tab.tinted::before { content: ""; position: absolute; left: 8px; right: 8px; top: 0; height: 2px; border-radius: 0 0 2px 2px; background: var(--conn); opacity: .5; pointer-events: none; }
+.dbx-tab.tinted.on::before { background: var(--conn); opacity: 1; }
+.dbx-tab.tinted.on > svg { color: var(--conn); }
+.dbx-conn-color { flex: none; width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, .08) inset; }
 .dbx-filter { padding: 8px 10px 6px; }
 .dbx-filter .input { height: calc(30 * var(--u)); border-radius: var(--radius-7); background: var(--bg-main); }
 .dbx-tree { padding: 4px 8px 12px; }
@@ -627,6 +635,24 @@
 /* cells dragged down one column: picked to copy, over any row shade */
 .dbx-grid.dbx-grid tbody tr td.csel { background: color-mix(in srgb, var(--brand) 18%, var(--bg-main)); box-shadow: inset 2px 0 0 var(--brand), inset -2px 0 0 var(--brand); }
 .dbx-grid-wrap.picking td { -webkit-user-select: none; user-select: none; }
+/* Pinned columns stick after the row numbers when the grid scrolls sideways; pinned rows sit in the thead, which sticks under the top. */
+.dbx-grid thead { position: sticky; top: 0; z-index: 3; }
+.dbx-grid th.pin { z-index: 3; }
+.dbx-grid td.pin { position: sticky; z-index: 1; }
+.dbx-grid .pin-end { border-right-color: color-mix(in srgb, var(--fg) 28%, transparent); }
+.dbx-grid tbody tr td.pin.changed { background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-main); }
+.dbx-grid tbody tr.added td.pin { background: linear-gradient(var(--ok-soft), var(--ok-soft)), var(--bg-main); }
+.dbx-grid tbody tr.deleted td.pin { background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--bg-main); }
+.dbx-grid thead tr.pinned td { background: color-mix(in srgb, var(--brand) 3%, var(--bg-main)); }
+.dbx-grid thead tr.pinned:hover td { background: color-mix(in srgb, var(--brand) 6%, var(--bg-main)); }
+.dbx-grid thead tr.pinned.sel td { background: color-mix(in srgb, var(--brand) 12%, var(--bg-main)); }
+.dbx-grid thead tr.pinned td.changed { background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-main); }
+.dbx-grid thead tr.pinned.deleted td { text-decoration: line-through; color: var(--fg-3); background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--bg-main); }
+.dbx-grid thead tr.pinned td.rn { background: color-mix(in srgb, var(--bg-main) 80%, var(--bg-panel)); }
+.dbx-grid.dbx-grid thead tr td.csel { background: color-mix(in srgb, var(--brand) 18%, var(--bg-main)); box-shadow: inset 2px 0 0 var(--brand), inset -2px 0 0 var(--brand); }
+.dbx-grid thead tr.pinned:last-child td { border-bottom-color: color-mix(in srgb, var(--fg) 28%, transparent); }
+.dbx-grid tbody tr.dbx-pinned-ghost td { background: var(--bg-main); color: var(--fg-3); font-family: var(--font-ui); font-size: var(--fs-xs); font-style: italic; cursor: pointer; }
+.dbx-grid tbody tr.dbx-pinned-ghost td.rn { background: color-mix(in srgb, var(--bg-main) 80%, var(--bg-panel)); cursor: default; }
 .dbx-th { min-width: 0; }
 .dbx-type { margin-left: auto; }
 .dbx-where { padding: 7px 12px; background: var(--bg-main); border-bottom-color: var(--dbx-soft-line); }

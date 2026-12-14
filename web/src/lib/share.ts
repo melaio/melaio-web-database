@@ -13,6 +13,13 @@ export function canShare(me: ShareAccess | undefined, connection: string, isPubl
     && (p.functions ?? []).some((f) => f === "share_public" || (!isPublic && f === "share")));
 }
 
+/** Whether my grants (API-PERM-ME) carry fn (an authz.Function: "query", "monitor"…) on connection, or on any connection when it is left out.
+ *  undefined (still loading): no; null (no grants to read, the desktop app): yes. The UI hides what this says no to; the server checks again. */
+export function granted(me: ShareAccess | null | undefined, fn: string, connection?: string): boolean {
+  if (me === null) return true;
+  return (me?.permissions ?? []).some((p) => (connection === undefined || p.connection === connection) && (p.functions ?? []).includes(fn));
+}
+
 /** Why a public link can't be made on this connection (US-P4.2.2 AC5), or undefined when it can. */
 export const publicShareBlocked = (me: ShareAccess | undefined, connection: string): string | undefined =>
   canShare(me, connection, true) ? undefined : "Your roles don't grant share_public on this connection";

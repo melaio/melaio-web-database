@@ -5,6 +5,9 @@ package api
 import (
 	"errors"
 	"net/http"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/melaio/melaio-web-db/internal/conn"
 	"github.com/melaio/melaio-web-db/internal/store"
@@ -41,6 +44,12 @@ func connectionJSON(c conn.Connection) map[string]any {
 
 // API-CONN-LIST: GET /api/connections
 func (a *API) listConnections(w http.ResponseWriter, r *http.Request, s sessionCtx) {
+	// The account's own colours (API-CONN-COLOR) go with the list as "color".
+	colors, err := a.st.ConnectionColors(r.Context(), s.user.ID)
+	if err != nil {
+		a.internal(w, "read connection colors", err)
+		return
+	}
 	if s.user.IsAdmin {
 		list, err := a.connections.List(r.Context())
 		if !a.connectionError(w, err) {
@@ -48,7 +57,11 @@ func (a *API) listConnections(w http.ResponseWriter, r *http.Request, s sessionC
 		}
 		out := make([]map[string]any, 0, len(list))
 		for _, c := range list {
-			out = append(out, connectionJSON(c))
+			m := connectionJSON(c)
+			if col := colors[c.ID]; col != "" {
+				m["color"] = col
+			}
+			out = append(out, m)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"connections": out})
 		return
@@ -63,9 +76,49 @@ func (a *API) listConnections(w http.ResponseWriter, r *http.Request, s sessionC
 		if dbs == nil {
 			dbs = []string{}
 		}
-		out = append(out, map[string]any{"id": c.ID, "name": c.Name, "driver": c.Driver, "databases": dbs})
+		m := map[string]any{"id": c.ID, "name": c.Name, "driver": c.Driver, "databases": dbs}
+		if col := colors[c.ID]; col != "" {
+			m["color"] = col
+		}
+		out = append(out, m)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"connections": out})
+}
+
+// connColor is the form of a connection's colour: #rrggbb.
+var connColor = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+
+// API-CONN-COLOR: PUT /api/connections/{id}/color — the account's own colour
+// for a connection it may use; its tree row and its tabs show it, other
+// accounts keep theirs. "" takes it away. A connection the account can't see
+// is not found.
+func (a *API) setConnectionColor(w http.ResponseWriter, r *http.Request, s sessionCtx) {
+	var in struct {
+		Color string `json:"color"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	color := strings.ToLower(strings.TrimSpace(in.Color))
+	if color != "" && !connColor.MatchString(color) {
+		writeError(w, http.StatusBadRequest, "color must be #rrggbb")
+		return
+	}
+	id := r.PathValue("id")
+	if !s.user.IsAdmin {
+		list, err := a.connections.Visible(r.Context(), s.user.ID)
+		if !a.connectionError(w, err) {
+			return
+		}
+		if !slices.ContainsFunc(list, func(c conn.VisibleConnection) bool { return c.ID == id }) {
+			writeError(w, http.StatusNotFound, "connection not found")
+			return
+		}
+	}
+	if !a.connectionError(w, a.st.SetConnectionColor(r.Context(), s.user.ID, id, color)) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"color": color})
 }
 
 // API-CONN-SAVE: POST /api/connections

@@ -65,3 +65,7 @@ Every screen and every API endpoint has one stable ID, and every place that is a
 - `API-DB-TRANSFORM-SAVE`: POST /api/db/transforms — a table's CEL computed columns and filter; version up on each save (admin only).
 - `API-DB-TRANSFORM-DELETE`: DELETE /api/db/transforms/{id} (admin only).
 - `SCR-DBW-ADMIN-TRANSFORMS`: the Transforms tab of Administration (`/admin/transforms`, `web/src/screens/DatabaseAdmin/TransformsPanel.tsx`); calls the three above and says a transform is not a security layer (US-P5.3.4).
+
+## IDs in use: connection colors
+
+- `API-CONN-COLOR`: PUT /api/connections/{id}/color — `{color: "#rrggbb"}` sets the account's own color for a connection it may use (an admin: any; anyone else: one a role grants, else 404); `""` removes it. Other accounts keep theirs; deleting the account or the connection removes it (table `connection_color`). `API-CONN-LIST` gives it to that account as `color`. From `SCR-DBW-DB`: a connection's menu › Color; its tree row shows a dot and its tabs a tint and bar in that color.

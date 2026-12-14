@@ -93,6 +93,7 @@ const vaultEntry = (c: Record<string, any>) => {
     hasPassword: c.profiles ? !!c.profiles[0]?.hasSecret : !!c.hasPassword,
     readOnly: !!c.profiles?.[0]?.readOnly || undefined,
     ...(folder ? { folder } : {}),
+    ...(typeof c.color === "string" && c.color ? { color: c.color } : {}),
     created: 0, updated: 0,
   };
 };
@@ -357,6 +358,8 @@ function dispatch(method: string, a: any[]): Promise<any> {
       });
     case "VaultSave": return vaultSave(a[0] ?? {});
     case "VaultDelete": return http(`/api/connections/${encodeURIComponent(a[0])}`, undefined, "DELETE");
+    // API-CONN-COLOR: this account's own colour for a connection
+    case "DBConnColor": return http(`/api/connections/${encodeURIComponent(a[0])}/color`, { color: a[1] ?? "" }, "PUT");
     case "DBTest": return dbTest(a[0] ?? {});
     case "VaultSecret": return Promise.reject(new Error("a saved password can't be shown on the web — set a new one"));
     case "BrokerTest": return brokerTest(a[0]);
