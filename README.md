@@ -300,8 +300,3 @@ in closed-source products, as long as you keep the copyright and license
 notices. The license also grants patent rights. See [LICENSE](LICENSE) for the
 full text.
 
-The database drivers and operations under
-[`internal/dbc`](internal/dbc) are licensed Apache-2.0 as well (see
-[`internal/dbc/LICENSE`](internal/dbc/LICENSE)).
-The web UI is the Melaio Database screen.
-

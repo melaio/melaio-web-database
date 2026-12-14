@@ -455,8 +455,30 @@
   --jse-selection-background-color: var(--brand-soft); --jse-selection-background-inactive-color: var(--bg-active); --jse-hover-background-color: var(--bg-hover);
   --jse-modal-background: var(--bg-raised); --jse-input-background: var(--bg-input); --jse-input-border: 1px solid var(--border-strong);
   --jse-button-primary-background: var(--brand); --jse-button-primary-color: var(--on-brand); --jse-button-primary-background-highlight: var(--brand-deep);
-  --jse-context-menu-background: var(--bg-raised); --jse-context-menu-color: var(--fg); --jse-a-color: var(--link); }
+  --jse-context-menu-background: var(--bg-raised); --jse-context-menu-color: var(--fg); --jse-a-color: var(--link);
+  --jse-text-color-inverse: var(--fg-2); --jse-input-color: var(--fg); --jse-input-border-focus: 1px solid var(--brand); --jse-modal-code-background: var(--bg-input);
+  --jse-button-secondary-background: var(--bg-hover); --jse-button-secondary-background-highlight: var(--bg-active); --jse-button-secondary-color: var(--fg);
+  --jse-svelte-select-background: var(--bg-input); --jse-svelte-select-border: 1px solid var(--border-strong); --jse-item-is-active-bg: var(--brand);
+  --list-background: var(--bg-raised); --list-shadow: var(--shadow); --item-color: var(--fg); --item-hover-bg: var(--bg-hover); --item-hover-color: var(--fg);
+  --item-is-active-color: var(--on-brand); --item-active-background: var(--bg-active); --input-color: var(--fg); --selected-item-color: var(--fg); --placeholder-color: var(--fg-3);
+  --multi-item-bg: var(--bg-active); --multi-item-color: var(--fg); --multi-item-outline: 1px solid var(--border-strong); --multi-item-clear-icon-color: var(--fg-2); --multi-clear-bg: var(--fg-3);
+  --border-hover: 1px solid var(--fg-3); --border-focused: 1px solid var(--brand); --multi-item-active-outline: 1px solid var(--brand); --clear-select-focus-outline: 1px solid var(--brand);
+  --disabled-background: var(--bg-panel); --disabled-border-color: var(--border); --disabled-color: var(--fg-3); --disabled-placeholder-color: var(--fg-3); --list-empty-color: var(--fg-3); --item-is-not-selectable-color: var(--fg-3);
+  --jse-edit-outline: 2px solid var(--brand); --jse-active-line-background-color: var(--bg-hover); --jse-panel-background-border: 1px solid var(--border);
+  --jse-panel-button-color-highlight: var(--fg); --jse-panel-button-background-highlight: var(--bg-hover);
+  --jse-navigation-bar-background: var(--bg-panel); --jse-navigation-bar-background-highlight: var(--bg-hover); --jse-navigation-bar-dropdown-color: var(--fg);
+  --jse-button-background: var(--bg-hover); --jse-button-background-highlight: var(--bg-active); --jse-button-color: var(--fg);
+  --jse-table-header-background: var(--bg-panel); --jse-table-header-background-highlight: var(--bg-hover); --jse-table-row-odd-background: var(--bg-hover);
+  --jse-collapsed-items-background-color: var(--bg-panel); --jse-collapsed-items-selected-background-color: var(--bg-active); --jse-collapsed-items-link-color: var(--fg-3); --jse-collapsed-items-link-color-highlight: var(--brand);
+  --jse-context-menu-background-highlight: var(--bg-hover); --jse-context-menu-separator-color: var(--border); --jse-context-menu-pointer-background: var(--bg-active); --jse-context-menu-pointer-hover-background: var(--bg-hover); --jse-context-menu-pointer-color: var(--fg); --jse-context-menu-color-disabled: var(--fg-3);
+  --jse-tooltip-color: var(--fg); --jse-tooltip-background: var(--bg-raised); --jse-tooltip-border: 1px solid var(--border-strong); --jse-tooltip-action-button-background: var(--bg-active); --jse-tooltip-action-button-color: var(--fg);
+  --jse-tag-background: var(--bg-active); --jse-tag-color: var(--fg-2);
+  --jse-search-match-color: var(--warn-soft); --jse-search-match-outline: 1px solid var(--warn); --jse-search-match-active-color: var(--warn-soft); --jse-search-match-active-outline: 2px solid var(--warn); --jse-search-match-background-color: var(--warn-soft);
+  --jse-color-picker-background: var(--bg-raised); --jse-color-picker-border-box-shadow: var(--border-strong) 0 0 0 1px; }
 .dbx-jse > .jse-main { flex: 1; min-height: 0; }
+/* The tree/text/table switch borders and fills itself with --jse-menu-color (the menu text): light in dark mode */
+.dbx-jse.dbx-jse .jse-menu .jse-button.jse-group-button { border-color: var(--border-strong); }
+.dbx-jse.dbx-jse .jse-menu .jse-button.jse-group-button.jse-selected { background: var(--bg-active); color: var(--fg); }
 .dbx-rview > .dbx-grid-wrap { min-width: 0; }
 /* the gutter between a grid and the picked row's fields: drags to resize them */
 .dbx-rec-gut { flex: none; width: 8px; position: relative; cursor: col-resize; background: var(--bg-panel); border-left: 1px solid var(--border); border-right: 1px solid var(--border); touch-action: none; }
