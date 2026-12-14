@@ -185,6 +185,8 @@ func (a *API) endpoints() []endpoint {
 		// API-CONN-HOSTKEY: list and accept
 		{web.Route{ID: "API-CONN-HOSTKEY", Pattern: "GET /api/connections/{id}/host-keys", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.listHostKeys)},
 		{web.Route{ID: "API-CONN-HOSTKEY", Pattern: "POST /api/connections/{id}/host-keys", Access: web.AccessAdmin}, a.guarded(true, a.acceptHostKey)},
+		// API-CONN-COLOR: the account's own colour for a connection it may use
+		{web.Route{ID: "API-CONN-COLOR", Pattern: "PUT /api/connections/{id}/color", Access: web.AccessUser}, a.guarded(true, a.setConnectionColor)},
 		// API-ROLE-LIST
 		{web.Route{ID: "API-ROLE-LIST", Pattern: "GET /api/roles", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.listRoles)},
 		// API-ROLE-SAVE: create and update

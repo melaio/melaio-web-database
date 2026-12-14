@@ -8,7 +8,7 @@
 import "../styles/db.css";
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { DT_TOOL_ITEM, Shell, useServerMe } from "../layout/Frame";
+import { DT_TOOL_ITEM, Shell, useMyGrants, useServerMe } from "../layout/Frame";
 import { openMiniItem } from "../lib/mini";
 import { Icon } from "../components/Icon";
 import { DriverIcon } from "../components/DriverIcon";
@@ -34,12 +34,12 @@ import { dbIconUrl } from "../lib/dbicons";
 import type { DBCompareRes, DBScriptReq, DBDumpReq, DBEditReq, DBImportFormat, DBImportOpts, DBImportPreview, DBImportReq, DBAnalyzeMaskRes, DBAnalyzeSeedRes, DBAnalyzeSubsetRes, DBAnalyzeTransferRes, DBOperationRun, DBOperationState, DBMaskKind, DBMaskPreview, DBMaskRequest, DBMaskRule, DBRecipe, DBRecipeFile, DBSeedColumnGenerator, DBSeedKind, DBSeedPreview, DBSeedRequest, DBSubsetPreview, DBSubsetRelation, DBSubsetRelationMode, DBSubsetRequest, DBTransferSchemaPolicy, DBTransferWritePolicy, DBWriteOutcome } from "../lib/types";
 import { useHotkey, useShown } from "../lib/hotkeys";
 import { findRanges, highlights, Highlight } from "../lib/search";
-import { isWebRuntime, timeAgo } from "../lib/util";
+import { IDENTITY_COLORS, isWebRuntime, timeAgo } from "../lib/util";
 import { setConnFolder } from "../lib/conn-folders";
 import type { DBColumn, DBColumnDraft, DBDriver, DBEdit, DBExportFormat, DBExportReq, DBResult, DBSchemaDiff, DBSchemaObject, DBSearchRes, DBSort, DBSyncReq, DBSyncSide, DBTableDiff, DBTableDraft, DBRowsReq, DBSchema, DBStmt, DBTableInfo, DBValue, VaultEntry } from "../lib/types";
 import { PaneCtx, useApp, usePanes } from "../store/shell";
 import { byKind, copyText, hostLabel, useVault } from "../store/conns";
-import { canShare, shareMenuItems, shareRef, shareURL, snapshotOf, type ShareAccess } from "../lib/share";
+import { canShare, granted, shareMenuItems, shareRef, shareURL, snapshotOf, type ShareAccess, type Snapshot } from "../lib/share";
 import { DB_GRID_DEFAULT, browses, connLabel, connURI, dbConns, dbGridConfig, defaultDatabase, driverOf, parseConnString, sideOf, treeKey, useDB, type Side, type AggStage, type ColRule, type ConnState, type DBGridConfig, type DBDraft, type DBRun, type DBScript, type DBTab, type DBView, type ESPage } from "../store/db";
 import { DRIVER_DBMS, dbmsLabel, detect, fmtPct, metricsOf, parsePlan, planOfResult, shares, type Dbms } from "../lib/explain";
 import { useExplain } from "../store/explain";
@@ -49,6 +49,7 @@ import { RedisNav, RedisWorkspace, redisViews } from "./Redis";
 import { ESNav, ESWorkspace } from "./Elastic";
 import { S3Nav, S3Workspace } from "./S3";
 import { BrokerBadge, BrokerHost, closeBroker } from "./BrokersUI";
+import { NewDatabaseDialog } from "./NewDatabase";
 import { BROKERS, asDriver, brokerOf, driverOfEntry, useBrokers } from "../store/brokers";
 
 const BINARY = /bytea|blob|binary/i;
@@ -401,6 +402,7 @@ function DBSide() {
   const needle = q.trim().toLowerCase();
   const here = D.tabs.find((t) => t.id === D.active)?.conn;
   const [picking, setPicking] = useState<{ e: VaultEntry; x: number; y: number }>(); // the database picker, open on a connection
+  const [newDb, setNewDb] = useState<VaultEntry>(); // the New database dialog, open on a connection
   /** The server's databases the sidebar lists under a connection (loaded once connected); undefined when its tree has no database level. */
   const dbNames = (e: VaultEntry) => D.dbs[e.id] ?? (DB_LEVEL.includes(driverOf(e.driver).v) ? D.trees[treeKey(e.id)]?.map((s) => s.name) : undefined);
   /** Connects when it isn't yet; false when it couldn't (and says why). */
@@ -446,18 +448,25 @@ function DBSide() {
   };
   /** Engines whose server makes a database with CREATE DATABASE (MongoDB makes one on first write, SQLite is a file). */
   const canCreateDb = (e: VaultEntry) => e.kind !== "broker" && !e.readOnly && ["postgres", "mysql", "clickhouse"].includes(driverOf(e.driver).v);
-  /** Asks for a name, then opens a query tab with CREATE DATABASE filled in; nothing runs until it is run there. */
-  const newDatabase = async (e: VaultEntry, x: number, y: number) => {
-    const name = (await askText(x, y, `New database on ${e.name}`, "my_database"))?.trim();
-    if (!name) return;
-    D.openQuery(e.id, `CREATE DATABASE ${quoter(e.driver)(name)};`, "Create " + name);
-  };
+  /** Asks for a name and the engine's options (charset, collation, encoding…), then opens a query tab with CREATE DATABASE filled in; nothing runs until it is run there. */
+  const newDatabase = (e: VaultEntry) => setNewDb(e);
   /** The tab a connection opens in a mini window: its overview, or its own tab for Redis, Elasticsearch, S3 and brokers. */
   const miniConnTab = (e: VaultEntry): DBTab => e.kind === "broker" ? { id: "", conn: e.id, kind: "broker", title: e.name }
     : e.driver === "redis" ? { id: "", conn: e.id, kind: "redis", title: e.name }
     : e.driver === "elasticsearch" ? { id: "", conn: e.id, kind: "es", title: e.name }
       : e.driver === "s3" ? { id: "", conn: e.id, kind: "s3", title: e.name }
         : { id: "", conn: e.id, kind: "overview", database: e.database, title: e.name };
+  /** This account's own colour for a connection (API-CONN-COLOR); "" takes it away. */
+  const setColor = async (e: VaultEntry, color: string) => {
+    try { await api.dbConnColor(e.id, color); await useVault.getState().load(); } catch (x) { useApp.getState().fail(x); }
+  };
+  /** The Color submenu: only the web server keeps a colour per account. */
+  const colorItems = (e: VaultEntry): MenuEntry[] => !isWebRuntime() ? [] : ["-", submenu("Color", [
+    { swatches: IDENTITY_COLORS.map((c) => ({ color: c, title: c, on: e.color?.toLowerCase() === c, run: () => void setColor(e, c) })) },
+    "-",
+    { label: "Custom color…", icon: "droplet", run: () => pickColor(e.color, (c) => void setColor(e, c)) },
+    { label: "No color", icon: "x", disabled: !e.color, run: () => void setColor(e, "") },
+  ], "palette", "Your own color for this connection: its row and its tabs show it")];
   const connMenu = (e: VaultEntry, x: number, y: number) => {
     if (e.kind === "broker") {
       // A broker connects by opening its tab.
@@ -466,6 +475,7 @@ function DBSide() {
         on ? { label: "Disconnect", icon: "plug", run: () => closeBroker(e.id) } : { label: "Connect", icon: "plug", run: () => D.openBroker(e.id) },
         "-",
         { label: "Open in a Mini Window", icon: "maximize", title: "This connection alone, in a small window of its own, always on top", run: () => openMiniItem("db", `Database · ${e.name}`, { kind: "db" }, { kind: "db", tab: miniConnTab(e) }, { x: window.screenX + x, y: window.screenY + y }) },
+        ...colorItems(e),
       ]);
       return;
     }
@@ -478,11 +488,12 @@ function DBSide() {
         : [{ label: "New query", icon: "code", run: () => D.openQuery(e.id) }]),
       ...(e.driver === "mongodb" ? [{ label: "Open MongoDB shell", icon: "terminal", run: () => openShell(e.id) }] : []),
       ...(browses(e.driver) ? [{ label: "Databases", icon: "database", run: () => void browse(e) }] : []),
-      ...(canCreateDb(e) ? [{ label: "New database…", icon: "plus", title: "CREATE DATABASE on this server — opens a query tab to review and run", run: () => void newDatabase(e, x, y) }] : []),
+      ...(canCreateDb(e) ? [{ label: "New database…", icon: "plus", title: "CREATE DATABASE on this server — opens a query tab to review and run", run: () => newDatabase(e) }] : []),
       ...(on && e.driver !== "redis" && e.driver !== "elasticsearch" && e.driver !== "s3" ? [{ label: "Refresh", icon: "refresh", run: () => void D.refresh(e.id) }] : []),
       ...(on && dbNames(e)?.length ? [{ label: "Choose databases…", icon: "database", title: "Which of the server's databases show under this connection here", run: () => setPicking({ e, x, y }) }] : []),
       "-",
       { label: "Open in a Mini Window", icon: "maximize", title: "This connection alone, in a small window of its own, always on top", run: () => openMiniItem("db", `Database · ${e.name}`, { kind: "db" }, { kind: "db", tab: miniConnTab(e) }, { x: window.screenX + x, y: window.screenY + y }) },
+      ...colorItems(e),
     ]);
   };
   // Every folder, with the ones above it (a connection in "A/B" makes A show too).
@@ -576,6 +587,7 @@ function DBSide() {
         onClick={() => D.openBroker(e.id)} onContextMenu={(x) => { x.preventDefault(); connMenu(e, x.clientX, x.clientY); }}>
         <Icon name="chevR" size={10} />
         <BrokerBadge d={driverOfEntry(e)} />
+        {e.color && <span className="dbx-conn-color" style={{ background: e.color }} />}
         <span className="grow ellipsis">{e.name}</span>
         {st?.status === "connecting" && <span className="spinner" title="Connecting…" />}
         {st?.status === "open" && (
@@ -615,6 +627,7 @@ function DBSide() {
           onClick={() => openConn(e)} onContextMenu={(x) => { x.preventDefault(); connMenu(e, x.clientX, x.clientY); }}>
           {browses(e.driver) || e.driver === "redis" || e.driver === "elasticsearch" || e.driver === "s3" ? <Twist open={exp} onClick={() => void twist(e)} /> : <Icon name={exp ? "chevD" : "chevR"} size={10} />}
           <DriverIcon driver={e.driver} product={e.flavor} />
+          {e.color && <span className="dbx-conn-color" style={{ background: e.color }} />}
           <span className="grow ellipsis">{e.name}</span>
           {e.prod && <span className="chip sm danger" title="Production: every change asks first">PROD</span>}
           {e.readOnly && <span className="chip sm" title="Read only: only what reads runs">RO</span>}
@@ -659,8 +672,8 @@ function DBSide() {
         {conns.some(canCreateDb) && (
           <button className="btn ghost xs icon" title="New database — CREATE DATABASE on a connection" onClick={(x) => {
             const r = x.currentTarget.getBoundingClientRect(), list = conns.filter(canCreateDb);
-            if (list.length === 1) { void newDatabase(list[0], r.left, r.bottom + 4); return; }
-            openMenu(r.left, r.bottom + 4, list.map((e) => ({ label: e.name, icon: "database", run: () => void newDatabase(e, r.left, r.bottom + 4) })));
+            if (list.length === 1) { newDatabase(list[0]); return; }
+            openMenu(r.left, r.bottom + 4, list.map((e) => ({ label: e.name, icon: "database", run: () => newDatabase(e) })));
           }}><Icon name="database" size={13} /></button>
         )}
       </div>
@@ -672,6 +685,7 @@ function DBSide() {
         <Scripts conns={dbConns(all)} />
       </div>
       {picking && <DbPicker conn={picking.e} all={dbNames(picking.e) ?? []} x={picking.x} y={picking.y} onClose={() => setPicking(undefined)} />}
+      {newDb && <NewDatabaseDialog key={newDb.id} conn={newDb} onClose={() => setNewDb(undefined)} onOpen={(sql, name) => D.openQuery(newDb.id, sql, "Create " + name)} />}
     </>
   );
 }
@@ -752,6 +766,7 @@ function DatabaseList({ conn, dbs, needle }: { conn: VaultEntry; dbs: string[]; 
   const cur = st?.status === "open" ? defaultDatabase(dbs, st.info.database) : undefined;
   const tab = D.tabs.find((t) => t.id === D.active);
   const on = tab?.conn === conn.id && !(tab.kind === "overview" && !tab.database) ? tab.database || cur : undefined; // the database the tab on screen works in
+  const monitor = granted(useMyGrants(), "monitor", conn.id); // Sessions, Locks, Dashboard answer 403 without it
   /** The schema a database-level action works on: the connection's own, else public, else the first (loads the tree when it isn't). */
   const inSchema = (db: string, f: (schema: string) => void) => async () => {
     const at = () => useDB.getState().trees[treeKey(conn.id, db)];
@@ -794,12 +809,11 @@ function DatabaseList({ conn, dbs, needle }: { conn: VaultEntry; dbs: string[]; 
                 { label: "Storage", icon: "database", title: "The tablespaces, their owner, location and size", run: () => D.openQuery(conn.id, "SELECT spcname AS tablespace, pg_get_userbyid(spcowner) AS owner, pg_tablespace_location(oid) AS location, pg_size_pretty(pg_tablespace_size(oid)) AS size FROM pg_tablespace ORDER BY 1;", "Storage", db) },
                 ], "database"),
                 "-",
-                submenu("Monitor", [
+                ...(monitor ? [submenu("Monitor", [
                 { label: "Sessions", icon: "rows", title: "Who is connected and what each session is doing — refreshes itself; cancel a query or end a session", run: () => D.openMonitor(conn.id, "sessions", db) },
                 { label: "Locks", icon: "shield", title: "The locks held and waited on, and who blocks whom — refreshes itself", run: () => D.openMonitor(conn.id, "locks", db) },
                 { label: "Dashboard", icon: "columns", title: "Size, connections, transactions, cache hit and the biggest tables, drawn over time", run: () => D.openMonitor(conn.id, "dashboard", db) },
-                ], "rows"),
-                "-",
+                ], "rows"), "-" as const] : []),
                 { label: "Refresh", icon: "refresh", run: () => void D.loadTree(conn.id, db) }]); }}>
               <Twist open={exp} onClick={toggle} /><Icon name="database" size={12} />
               <span className={"grow ellipsis" + (db === cur ? " dbx-cur" : "")}>{db}</span>
@@ -824,6 +838,7 @@ function SchemaList({ conn, tree, needle, database }: { conn: VaultEntry; tree: 
   const flat = tree.length === 1 && conn.driver === "sqlite";
   const mongo = conn.driver === "mongodb"; // its schemas are databases: a click lists their collections on the right
   const inDb = database ? " in-db" : "";
+  const monitor = granted(useMyGrants(), "monitor", conn.id);
   return (
     <>
       {tree.map((s) => {
@@ -845,7 +860,7 @@ function SchemaList({ conn, tree, needle, database }: { conn: VaultEntry; tree: 
                   ...(mongo ? [] : [{ label: "Compare with…", icon: "columns", title: "Its tables against another schema's — and deploy the differences", run: () => openSchemaDiff({ conn, schema: s.name, database }) },
                     { label: "Search data…", icon: "search", title: "A word in every table's text columns", run: () => openDataSearch({ conn, schema: s.name, database }) }]),
                   ], "database")]),
-                  ...(conn.driver === "clickhouse" ? [submenu("Monitor", [
+                  ...(conn.driver === "clickhouse" && monitor ? [submenu("Monitor", [
                     { label: "Queries", icon: "rows", title: "The queries running in this database — refreshes itself; kill one", run: () => D.openMonitor(conn.id, "queries", undefined, s.name) },
                     { label: "Mutations", icon: "edit", title: "ALTER … UPDATE / DELETE still rewriting parts (the grid's edits too) and why one fails — kill one", run: () => D.openMonitor(conn.id, "mutations", undefined, s.name) },
                     { label: "Merges", icon: "route", title: "The background merges of its tables' parts", run: () => D.openMonitor(conn.id, "merges", undefined, s.name) },
@@ -1370,7 +1385,8 @@ function DBTabs({ side, active: paneActive, onDrag }: { /** the split view's sid
       {tabs.map((t) => {
         const c = list.find((e) => e.id === t.conn);
         return (
-          <div key={t.id} role="tab" aria-selected={t.id === active} tabIndex={0} onKeyDown={keyClick(() => D.activate(t.id))} className={"dbx-tab" + (t.id === active ? " on" : t.id === shown ? " beside" : "") + (over === t.id ? " drop-before" : "")}
+          <div key={t.id} role="tab" aria-selected={t.id === active} tabIndex={0} onKeyDown={keyClick(() => D.activate(t.id))} className={"dbx-tab" + (t.id === active ? " on" : t.id === shown ? " beside" : "") + (over === t.id ? " drop-before" : "") + (c?.color ? " tinted" : "")}
+            style={c?.color ? { "--conn": c.color } as CSSProperties : undefined}
             title={`${t.title}${c ? " — " + c.name : ""}\n${split ? "Drag it onto the other side's tabs to move it there" : "Drag it down to the left or right to see two groups of tabs side by side"}\nDrop it on Melaio's tab bar for a second Database pane beside this one`}
             onClick={() => D.activate(t.id)} onAuxClick={(e) => { if (e.button === 1) D.closeTab(t.id); }}
             draggable onDragStart={(e) => { e.dataTransfer.setData("text/x-db-tab", t.id); e.dataTransfer.setData(DT_TOOL_ITEM, JSON.stringify({ kind: "db", item: t.id, conn: c?.id })); e.dataTransfer.effectAllowed = "move"; setTimeout(() => onDrag(t.id)); }} onDragEnd={() => { setOver(undefined); onDrag(undefined); }}
@@ -1401,6 +1417,19 @@ function DBTabs({ side, active: paneActive, onDrag }: { /** the split view's sid
       <button className="btn ghost xs icon" title="New query" onClick={newQuery}><Icon name="plus" size={12} /></button>
     </div>
   );
+}
+
+/** The browser's own colour picker, opened from a menu; done gets the picked #rrggbb. */
+function pickColor(initial: string | undefined, done: (color: string) => void) {
+  const i = document.createElement("input");
+  i.type = "color";
+  i.value = initial ?? IDENTITY_COLORS[1];
+  i.style.cssText = "position:fixed;left:50%;top:40%;width:0;height:0;opacity:0;pointer-events:none";
+  document.body.appendChild(i);
+  const end = () => i.remove();
+  i.addEventListener("change", () => { done(i.value.toLowerCase()); end(); });
+  i.addEventListener("cancel", end);
+  try { i.showPicker(); } catch { i.click(); }
 }
 
 /** The connection a tab works on: it connects only when asked (Waiting's Connect), never on its own. */
@@ -1701,7 +1730,7 @@ function Checklist({ names, picked, onChange, extra }: { names: string[]; picked
 /** Table tabs, for the app session (by tab id): coming back to the Database tool shows them as they were, without reading them again. */
 const tableInfos = new Map<string, DBTableInfo>();
 type TableView = { whereText: string; where: string; order?: DBSort[]; offset: number; limit: number; res?: DBResult; total?: number;
-  edits: Record<number, Record<string, DBValue>>; deleted: number[]; added: Record<string, DBValue>[] };
+  edits: Record<number, Record<string, DBValue>>; deleted: number[]; added: Record<string, DBValue>[]; pinRows?: number[] };
 const tableViews = new Map<string, TableView>();
 
 type TablePageKind = NonNullable<DBTab["page"]>;
@@ -1860,9 +1889,10 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   const [edits, setEdits] = useState<Record<number, Record<string, DBValue>>>(saved?.edits ?? {});
   const [deleted, setDeleted] = useState<number[]>(saved?.deleted ?? []);
   const [added, setAdded] = useState<Record<string, DBValue>[]>(saved?.added ?? []);
+  const [pinRows, setPinRows] = useState<number[]>(saved?.pinRows ?? []); // rows of the page pinned under the header, kept in view when scrolling down
   // Restored: the first load (rows, count) is what was on screen — no need to read it again.
   const skip = useRef({ rows: !!saved?.res, count: saved?.total !== undefined });
-  useEffect(() => { tableViews.set(tab.id, { whereText, where, order, offset, limit, res, total, edits, deleted, added }); });
+  useEffect(() => { tableViews.set(tab.id, { whereText, where, order, offset, limit, res, total, edits, deleted, added, pinRows }); });
   // The applied filter, sort and page size go with the tab, so they're kept when the app opens again.
   useEffect(() => {
     const t = useDB.getState().tabs.find((x) => x.id === tab.id);
@@ -1894,7 +1924,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
     const ac = new AbortController();
     setBusy(true); setErr(undefined);
     api.dbRows(tab.conn, req, ac.signal)
-      .then((r) => { wrap.current?.scrollTo({ top: 0 }); setRes(r); setEdits({}); setDeleted([]); setAdded([]); setCell(undefined); setSel([]); setSelecting(false); setColSel(undefined); }, (e) => { if (!isCancelled(e)) setErr(errMsg(e)); })
+      .then((r) => { wrap.current?.scrollTo({ top: 0 }); setRes(r); setEdits({}); setDeleted([]); setAdded([]); setPinRows([]); setCell(undefined); setSel([]); setSelecting(false); setColSel(undefined); }, (e) => { if (!isCancelled(e)) setErr(errMsg(e)); })
       .finally(() => { if (!ac.signal.aborted) setBusy(false); });
     return () => ac.abort();
   }, [ver, where, orderKey, offset, limit, docs]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1929,9 +1959,34 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   const masked = (r: string, c: string) => blurred.includes(c) && !seen.cols.includes(c) && !seen.cells.includes(r + "\u0000" + c);
   const toggleBlur = (c: string) => useDB.getState().patchTab(tab.id, { blurred: blurred.includes(c) ? blurred.filter((x) => x !== c) : [...blurred, c] });
   const toggleSeen = (c: string) => setSeen((s) => (s.cols.includes(c) ? { cols: s.cols.filter((x) => x !== c), cells: s.cells.filter((k) => !k.endsWith("\u0000" + c)) } : { ...s, cols: [...s.cols, c] }));
-  const shown = ruled.order.filter((c) => !hidden.includes(c)); // the columns on screen, in order
+  const pinnedAll = tab.pinned ?? [];
+  const pinCols = pinnedAll.filter((c) => ruled.order.includes(c) && !hidden.includes(c)); // pinned columns on screen: first, in the order pinned
+  const shown = [...pinCols, ...ruled.order.filter((c) => !hidden.includes(c) && !pinCols.includes(c))]; // the columns on screen, in order
+  const togglePin = (c: string) => useDB.getState().patchTab(tab.id, { pinned: pinnedAll.includes(c) ? (pinnedAll.length > 1 ? pinnedAll.filter((x) => x !== c) : undefined) : [...pinnedAll, c] });
+  // Share (spec P4): the picked saved rows as a snapshot (columns on screen, blurred ones as dots; unsaved edits and new rows aren't shared),
+  // or this view (filter, sort, page) as a live ref link.
+  const share = useShare(isWebRuntime() && conn.driver !== "mongodb" ? tab.conn : undefined, tab.database);
+  const savedPicked = sel.filter((s) => s.startsWith("r")).map((s) => +s.slice(1)).sort((a, b) => a - b);
+  const shareMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (!res) return;
+    const colBlur = (c: string) => blurred.includes(c) && !seen.cols.includes(c);
+    const q = quoter(conn.driver);
+    const sql = `SELECT * FROM ${qualified(conn.driver, tab.schema!, tab.table!)}${where.trim() ? ` WHERE ${where}` : ""}`
+      + (order.length ? ` ORDER BY ${order.map((o) => q(o.col) + (o.desc ? " DESC" : "")).join(", ")}` : "")
+      + ` LIMIT ${limit}${offset ? ` OFFSET ${offset}` : ""}`;
+    share.menu(e, {
+      picked: savedPicked.length,
+      snapshot: () => snapshotOf(shown.map((c) => ({ name: c, type: typeOf(c) })), res.rows.map((row) => shown.map((c) => row[cols.indexOf(c)] ?? null)), savedPicked, (j) => colBlur(shown[j])),
+      sql,
+      masked: () => shown.filter(colBlur),
+    });
+  };
   const widthReset = useMemo(() => `${colKey}\u0001${grid.fontSize}\u0001${grid.maxColWidth}`, [colKey, grid.fontSize, grid.maxColWidth]);
   const cw = useColWidths(widthReset, (n, max) => guessWidth(n, typeOf(n), res ? res.rows.slice(0, 80).map((x) => cellText(x[cols.indexOf(n)] ?? null)) : [], max ?? grid.maxColWidth, grid.fontSize));
+  // Pinned columns stick after the row numbers when the grid scrolls sideways: each one's left edge.
+  const pinLeft = new Map<string, number>();
+  pinCols.reduce((x, c) => { pinLeft.set(c, x); return x + cw.width(c); }, multi ? 84 : 56);
+  const lastPin = pinCols[pinCols.length - 1];
   const orig = (i: number, c: string): DBValue => res!.rows[i][cols.indexOf(c)];
   const valueAt = (i: number, c: string): DBValue => (edits[i] && c in edits[i] ? edits[i][c] : orig(i, c));
   // ClickHouse can't UPDATE a key column: a saved row's key stays as it is (a new row still sets it).
@@ -2092,6 +2147,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
       "-",
       ...(conn.driver !== "mongodb" && !BINARY.test(typeOf(c)) && !COMPLEX.test(typeOf(c)) ? [{ label: "Filter by its values…", icon: "filter", title: "The column's values with their counts — keep or leave out the ones you pick", run: () => guard(() => setValues(c))() }] : []),
       { label: "Fit the column", run: () => cw.fit(c) },
+      { label: pinnedAll.includes(c) ? "Unpin the column" : "Pin the column", icon: "pin", title: "A pinned column comes first and stays in view when the grid scrolls sideways", run: () => togglePin(c) },
       { label: blurred.includes(c) ? "Stop blurring the values" : "Blur the values", icon: blurred.includes(c) ? "eye" : "eyeOff", title: "Blurred until viewed — for screenshots and presenting", run: () => toggleBlur(c) },
       { label: "Copy the column's name", icon: "copy", run: () => void copyText(c, "the name") },
     ]);
@@ -2121,6 +2177,12 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
       { label: "Copy value", icon: "copy", run: () => void copyText(cellText(v), "the value") },
     ];
     if (colSel && colSel.c === c && colSel.rows.length > 1 && colSel.rows.includes(r)) items.unshift({ label: `Copy ${colSel.rows.length} values of ${c}`, icon: "copy", run: () => { const p = copyRef.current(); if (p) void copyText(p.text, p.what); } });
+    const pinTarget = target.filter((x) => x.startsWith("r")).map((x) => +x.slice(1));
+    if (pinTarget.length) {
+      const allPinned = pinTarget.every((k) => pinRows.includes(k)), n = pinTarget.length;
+      items.push({ label: allPinned ? (n > 1 ? `Unpin ${n} rows` : "Unpin the row") : (n > 1 ? `Pin ${n} rows on top` : "Pin the row on top"), icon: "pin", title: "A pinned row stays under the header when the grid scrolls down",
+        run: () => setPinRows((p) => (allPinned ? p.filter((k) => !pinTarget.includes(k)) : [...p, ...pinTarget.filter((k) => !p.includes(k))])) });
+    }
     if (i >= 0) {
       items.push({ label: "Copy row as JSON", icon: "copy", run: () => void copyText(JSON.stringify(Object.fromEntries(cols.map((x) => [x, valueAt(i, x)])), null, 2), "the row") });
       items.push({ label: `Filter: ${c} = this value`, icon: "filter", run: () => applyWhere(conn.driver === "mongodb" ? `{ ${JSON.stringify(c)}: ${mongoLit(v)} }` : v === null ? `${q(c)} IS NULL` : `${q(c)} = ${typeof v === "number" ? v : sqlString(String(v))}`) });
@@ -2162,7 +2224,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   };
   const colPicked = colSel ? new Set(colSel.rows) : undefined;
   const row = (r: string, value: (c: string) => DBValue | undefined, changed: (c: string) => boolean, gone: boolean) => shown.map((c) => (
-    <GridCell key={c} v={value(c)} type={typeOf(c)} changed={changed(c)} sorted={order.some((t) => t.col === c)} picked={colSel?.c === c && !!colPicked?.has(r)} editing={cell?.r === r && cell.c === c} masked={masked(r, c)}
+    <GridCell key={c} v={value(c)} type={typeOf(c)} changed={changed(c)} sorted={order.some((t) => t.col === c)} picked={colSel?.c === c && !!colPicked?.has(r)} editing={cell?.r === r && cell.c === c} masked={masked(r, c)} pin={pinLeft.get(c)} pinEnd={c === lastPin}
       onEdit={canEdit(c, r) && !gone && !multi ? () => setCell({ r, c }) : undefined} onClick={(e) => {
         if (cellDrag.current?.moved) return;
         if (multi || e.metaKey || e.ctrlKey || e.shiftKey) { pickRow(r, e); return; }
@@ -2368,13 +2430,28 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
             </span></th>{shown.map((name) => {
               const type = typeOf(name) || res.columns.find((x) => x.name === name)?.type || "", rule = ruled.why[name], at = order.findIndex((t) => t.col === name);
               return (
-                <th key={name} className={at >= 0 ? "sorted" : undefined} onClick={(e) => sortBy(name, undefined, e.shiftKey)} onContextMenu={(e) => headMenu(e, name)} title={`${name} — ${type} · click adds it to the sort, ⇧-click sorts by it alone, right-click for more${rule && (rule.place === "first" || rule.place === "last") ? `\nPlaced ${rule.place} by the column rule “${rule.pattern}”` : ""}`}>
-                  <span className="dbx-th">{rule && (rule.place === "first" || rule.place === "last") && <span className="dbx-ruled">{rule.place === "first" ? "⇤" : "⇥"}</span>}{keyCols.includes(name) && <span className="dbx-key"><Icon name="key" size={10} /></span>}{name}<span className="dbx-type">{type}</span>{at >= 0 && <span className="dbx-sortb">{order.length > 1 ? `${at + 1} ` : ""}{order[at].desc ? "DESC" : "ASC"}</span>}
+                <th key={name} className={[at >= 0 && "sorted", pinLeft.has(name) && "pin", name === lastPin && "pin-end"].filter(Boolean).join(" ") || undefined} style={pinLeft.has(name) ? { left: pinLeft.get(name) } : undefined} onClick={(e) => sortBy(name, undefined, e.shiftKey)} onContextMenu={(e) => headMenu(e, name)} title={`${name} — ${type} · click adds it to the sort, ⇧-click sorts by it alone, right-click for more${rule && (rule.place === "first" || rule.place === "last") ? `\nPlaced ${rule.place} by the column rule “${rule.pattern}”` : ""}`}>
+                  <span className="dbx-th">{pinLeft.has(name) && <span className="dbx-ruled" title="Pinned"><Icon name="pin" size={10} /></span>}{rule && (rule.place === "first" || rule.place === "last") && <span className="dbx-ruled">{rule.place === "first" ? "⇤" : "⇥"}</span>}{keyCols.includes(name) && <span className="dbx-key"><Icon name="key" size={10} /></span>}{name}<span className="dbx-type">{type}</span>{at >= 0 && <span className="dbx-sortb">{order.length > 1 ? `${at + 1} ` : ""}{order[at].desc ? "DESC" : "ASC"}</span>}
                     {blurred.includes(name) && <BlurEye seen={seen.cols.includes(name)} onClick={() => toggleSeen(name)} />}</span>
                   <span className="dbx-colrs" role="presentation" title="Drag to resize — double-click to fit" onPointerDown={cw.startResize(name)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); cw.fit(name); }} />
                 </th>
               );
-            })}<th className="fill" /></tr></thead>
+            })}<th className="fill" /></tr>
+              {/* Pinned rows: under the header (the thead sticks), in view whatever the scroll. */}
+              {pinRows.filter((i) => i < res.rows.length).map((i) => {
+                const r = "r" + i, gone = deleted.includes(i);
+                return (
+                  <tr key={"p" + r} className={"pinned" + (sel.includes(r) ? " sel" : "") + (gone ? " deleted" : "")}>
+                    <td className="rn" title="Pinned — right-click a cell to unpin" onClick={(e) => pickRow(r, e)} onDoubleClick={() => { setSel([r]); setRecOpen(true); }}><span className="dbx-row-pick">
+                      <input type="checkbox" aria-label={`Select row ${offset + i + 1}`} checked={selSet.has(r)} disabled={busy || saving}
+                        onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onChange={() => toggleRow(r)} /><span>{offset + i + 1}</span>
+                    </span></td>
+                    {row(r, (c) => valueAt(i, c), (c) => !!edits[i] && c in edits[i], gone)}
+                    <td className="fill" />
+                  </tr>
+                );
+              })}
+            </thead>
             <tbody>
               {/* New rows first (newest on top): visible right under the header, whatever the page size. */}
               {added.map((a, j) => {
@@ -2394,6 +2471,13 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
               {visibleRows.map((_, j) => {
                 const i = virtual.start + j;
                 const r = "r" + i, gone = deleted.includes(i);
+                // A pinned row shows on top: its place keeps its height (the virtual list counts it).
+                if (pinRows.includes(i)) return (
+                  <tr key={r} className="dbx-pinned-ghost">
+                    <td className="rn"><span className="dbx-row-pick"><span>{offset + i + 1}</span></span></td>
+                    <td colSpan={shown.length + 1} title="Put the row back in its place" onClick={() => setPinRows((p) => p.filter((k) => k !== i))}>Pinned on top — click to put it back</td>
+                  </tr>
+                );
                 return (
                   <tr key={r} data-row-h="" className={(sel.includes(r) ? "sel " : "") + (gone ? "deleted" : "")}>
                     <td className="rn" onClick={(e) => pickRow(r, e)} onDoubleClick={() => { setSel([r]); setRecOpen(true); }}><span className="dbx-row-pick">
@@ -2429,6 +2513,10 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
                 () => sel.map((s) => shown.map((c) => (s.startsWith("n") ? added[+s.slice(1)]?.[c] ?? null : valueAt(+s.slice(1), c)))),
                 { driver: conn.driver, table: conn.driver === "mongodb" ? undefined : qualified(conn.driver, tab.schema!, tab.table!) });
             }}><Icon name="copy" size={12} />Copy</button>
+          {share.sharable && (
+            <button className="btn ghost sm" title={savedPicked.length ? `Share the ${savedPicked.length} picked row${savedPicked.length === 1 ? "" : "s"}, or this view as a live ref, through a link` : "Share this view as a live ref through a link, or pick rows to share them as a snapshot"} onClick={shareMenu}>
+              <Icon name="external" size={12} />Share</button>
+          )}
           {editable && <>
             <button className="btn ghost sm" disabled={!sel.length} title="Copy the picked rows as new rows to insert (saved with Save)" onClick={() => duplicateRows(sel)}><Icon name="copy" size={12} />Duplicate</button>
             <button className="btn ghost sm" disabled={!sel.length} title={allGone ? "Keep the picked rows" : "Delete the picked rows (saved with Save)"} onClick={() => deleteRows(sel)}><Icon name="trash" size={12} />{allGone ? "Keep" : "Delete"}</button>
@@ -2668,16 +2756,19 @@ function BlurEye({ seen, onClick }: { seen: boolean; onClick(): void }) {
 /** A value blurred until viewed: no tooltip, no selecting its text. */
 const Blurred = ({ children }: { children: React.ReactNode }) => <span className="dbx-blur" title="Blurred — click to view">{children}</span>;
 
-function GridCell({ v, type, changed, sorted, picked, editing, masked, onEdit, onClick, onDown, onOver, onMenu, onDone }: {
+function GridCell({ v, type, changed, sorted, picked, editing, masked, pin, pinEnd, onEdit, onClick, onDown, onOver, onMenu, onDone }: {
   v: DBValue | undefined; type: string; changed: boolean; /** in the column the rows are sorted by */ sorted?: boolean; /** in the cells dragged down a column */ picked?: boolean; editing: boolean;
   /** blurred until viewed */ masked?: boolean;
+  /** in a pinned column: its left edge (px), where it sticks when the grid scrolls sideways */ pin?: number; /** the last pinned column */ pinEnd?: boolean;
   onEdit?(): void; onClick(e: React.MouseEvent): void; /** a drag may start here */ onDown?(e: React.MouseEvent): void; /** a drag goes over it */ onOver?(): void; onMenu(e: React.MouseEvent): void; onDone(v?: DBValue): void;
 }) {
-  if (editing) return <td className="editing"><CellInput v={v ?? null} onDone={onDone} /></td>;
+  const pinCls = pin !== undefined ? (pinEnd ? "pin pin-end " : "pin ") : "";
+  const pinStyle = pin !== undefined ? { left: pin } : undefined;
+  if (editing) return <td className={pinCls + "editing"} style={pinStyle}><CellInput v={v ?? null} onDone={onDone} /></td>;
   const text = v === undefined ? "" : cellText(v);
   const shown = v === undefined ? <span className="dbx-def">(default)</span> : v === null ? <span className="dbx-null">NULL</span> : clip(text);
   return (
-    <td className={(changed ? "changed " : "") + (sorted ? "sorted " : "") + (picked ? "csel " : "") + (NUMERIC.test(type) ? "num" : "")} title={!masked && text.length > 40 ? text.slice(0, 2000) : undefined}
+    <td className={pinCls + (changed ? "changed " : "") + (sorted ? "sorted " : "") + (picked ? "csel " : "") + (NUMERIC.test(type) ? "num" : "")} style={pinStyle} title={!masked && text.length > 40 ? text.slice(0, 2000) : undefined}
       onClick={onClick} onDoubleClick={onEdit} onContextMenu={onMenu} onMouseDown={onDown} onMouseEnter={onOver}>
       {masked ? <Blurred>{shown}</Blurred> : shown}
     </td>
@@ -6239,6 +6330,43 @@ function RecordPanel({ title, fields, onCopy, onClose }: { title: string; fields
   );
 }
 
+/** Share (spec P4) for a grid: whether its Share button shows — the server's switch and my roles allow it on conn; the server checks again —
+ *  and its menu: the picked rows as a snapshot link (US-P4.2.1) or the query as a live ref link (US-P4.3.1). The link made is copied. */
+function useShare(conn: string | undefined, database?: string) {
+  const [access, setAccess] = useState<ShareAccess>();
+  useEffect(() => { if (conn) void api.shareAccess().then(setAccess); }, [conn]);
+  const sharable = !!conn && canShare(access, conn);
+  /** A share link was made: its address is copied, and the note opens or copies it. */
+  const linkMade = async (token: string, what: string) => {
+    const url = shareURL(location.origin, token);
+    const copied = await navigator.clipboard.writeText(url).then(() => true, () => false);
+    useApp.getState().notify(`${what}${copied ? " — link copied" : ""}`,
+      [{ label: "Open", run: () => window.open(url, "_blank", "noopener") }, { label: "Copy link", run: () => void copyText(url, "the link") }]);
+  };
+  /** The picked rows as a snapshot link (API-SHARE-CREATE): in the order on screen, a blurred column as dots. */
+  const shareRows = async (isPublic: boolean, snap: Snapshot) => {
+    if (!conn || !snap.rows.length) return;
+    try {
+      const made = await api.shareCreate({ connection: conn, kind: "snapshot", public: isPublic, ...snap });
+      await linkMade(made.token, `Shared ${made.rows} row${made.rows === 1 ? "" : "s"} as a ${isPublic ? "public" : "private"} snapshot`);
+    } catch (e) { useApp.getState().fail(e); }
+  };
+  /** The query as a live ref link (API-SHARE-CREATE kind "ref"): the warning first (AC1); the server refuses it, and says why,
+   *  without a read-only profile (AC2) or for SQL that writes (AC3). */
+  const shareQuery = async (isPublic: boolean, sql: string, masked: string[]) => {
+    if (!conn) return;
+    try {
+      const made = await shareRef({ connection: conn, public: isPublic, sql, database, masked }, (q) => useApp.getState().confirm(q), (q) => api.shareCreate(q));
+      if (made) await linkMade(made.token, `Shared the query as a live ${isPublic ? "public" : "private"} ref link`);
+    } catch (e) { useApp.getState().fail(e); }
+  };
+  const menu = (e: React.MouseEvent<HTMLButtonElement>, s: { picked: number; snapshot(): Snapshot; sql: string; masked(): string[] }) => {
+    const b = e.currentTarget.getBoundingClientRect();
+    openMenu(b.left, b.top - 150, shareMenuItems(access, conn ?? "", (isPublic, kind) => void (kind === "ref" ? shareQuery(isPublic, s.sql, s.masked()) : shareRows(isPublic, s.snapshot())), { picked: s.picked }));
+  };
+  return { sharable, menu };
+}
+
 /** A query's rows: a grid (sort and resize columns) or text, picked in the bar on the right; a picked row also shows as fields and values. */
 function ResultGrid({ r, driver, onPlan, onPick, saved, onChart, shareConn, shareDatabase }: { r: DBResult; driver?: DBDriver; onPlan?(dbms: Dbms, text: string): void; onPick?(i?: number): void; /** the tab's chart (US-P3.2.1): shown when it fits the result */ saved?: ChartConfig; /** the view picked by hand: the chart, or none (the table) */ onChart?(c: ChartConfig | undefined): void; /** the connection whose rows can be shared through a link (spec P4); unset: no Share */ shareConn?: string; /** the database a live ref link of the query runs in (US-P4.3.1) */ shareDatabase?: string }) {
   const plan = isPlan(r);
@@ -6276,9 +6404,8 @@ function ResultGrid({ r, driver, onPlan, onPick, saved, onChart, shareConn, shar
   const dbConfig = useDB((d) => d.config);
   const grid = useMemo(() => dbGridConfig(dbConfig), [dbConfig]);
   // Share (spec P4, US-P4.2.1): shown only when the server's switch and my roles allow it on this connection; the server checks again.
-  const [shareAccess, setShareAccess] = useState<ShareAccess>();
-  useEffect(() => { if (shareConn) void api.shareAccess().then(setShareAccess); }, [shareConn]);
-  const sharable = !!shareConn && canShare(shareAccess, shareConn);
+  const share = useShare(shareConn, shareDatabase);
+  const sharable = share.sharable;
   // Blurred columns (for screenshots and presenting): by hand, or what the column rules blur; seen: the columns (eye in the header) and cells (a click) shown anyway.
   const rules = useDB((d) => d.colRules);
   const ruleBlur = useMemo(() => applyColRules(r.columns.map((c) => c.name), rules).blur, [r, rules]);
@@ -6395,35 +6522,12 @@ function ResultGrid({ r, driver, onPlan, onPick, saved, onChart, shareConn, shar
       { label: "Copy the column's name", icon: "copy", run: () => void copyText(r.columns[j].name, "the name") },
     ]);
   };
-  /** A share link was made: its address is copied, and the note opens or copies it. */
-  const linkMade = async (token: string, what: string) => {
-    const url = shareURL(location.origin, token);
-    const copied = await navigator.clipboard.writeText(url).then(() => true, () => false);
-    useApp.getState().notify(`${what}${copied ? " — link copied" : ""}`,
-      [{ label: "Open", run: () => window.open(url, "_blank", "noopener") }, { label: "Copy link", run: () => void copyText(url, "the link") }]);
-  };
-  /** The picked rows as a snapshot link (API-SHARE-CREATE): in the order on screen, every column in its order, a blurred column as dots; the link is copied. */
-  const shareRows = async (isPublic: boolean) => {
-    if (!shareConn || !pickedRows.length) return;
-    try {
-      const made = await api.shareCreate({ connection: shareConn, kind: "snapshot", public: isPublic, ...snapshotOf(r.columns, r.rows, pickedRows, colBlurred) });
-      await linkMade(made.token, `Shared ${made.rows} row${made.rows === 1 ? "" : "s"} as a ${isPublic ? "public" : "private"} snapshot`);
-    } catch (e) { useApp.getState().fail(e); }
-  };
-  /** The query as a live ref link (API-SHARE-CREATE kind "ref", US-P4.3.1): the warning first (AC1); the server refuses it, and says why,
-   *  without a read-only profile (AC2) or for SQL that writes (AC3). */
-  const shareQuery = async (isPublic: boolean) => {
-    if (!shareConn) return;
-    try {
-      const made = await shareRef({ connection: shareConn, public: isPublic, sql: r.statement, database: shareDatabase, masked: r.columns.filter((_, j) => colBlurred(j)).map((c) => c.name) },
-        (q) => useApp.getState().confirm(q), (q) => api.shareCreate(q));
-      if (made) await linkMade(made.token, `Shared the query as a live ${isPublic ? "public" : "private"} ref link`);
-    } catch (e) { useApp.getState().fail(e); }
-  };
-  const shareMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
-    const b = e.currentTarget.getBoundingClientRect();
-    openMenu(b.left, b.top - 150, shareMenuItems(shareAccess, shareConn ?? "", (isPublic, kind) => void (kind === "ref" ? shareQuery(isPublic) : shareRows(isPublic)), { picked: pickedRows.length }));
-  };
+  const shareMenu = (e: React.MouseEvent<HTMLButtonElement>) => share.menu(e, {
+    picked: pickedRows.length,
+    snapshot: () => snapshotOf(r.columns, r.rows, pickedRows, colBlurred),
+    sql: r.statement,
+    masked: () => r.columns.filter((_, j) => colBlurred(j)).map((c) => c.name),
+  });
   const rowJSON = (row: DBValue[]) => JSON.stringify(Object.fromEntries(r.columns.map((c, k) => [c.name, row[k]])), null, 2);
   const exportMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
     const b = e.currentTarget.getBoundingClientRect();

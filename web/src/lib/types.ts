@@ -1333,6 +1333,7 @@ export interface VaultEntry {
   /** ssh: a key file it pointed at before keys moved into the keychain (imported from the editor). */ keyPath?: string;
   url?: string; notes?: string; tags?: string[];
   /** db: the folder it's in, in the Database tool's list (none: outside folders). */ folder?: string;
+  /** db/broker on the web server: this account's own colour for it (#rrggbb, API-CONN-COLOR); its row and tabs show it. */ color?: string;
   /** The encrypted folder (P102) of the same synced vault it sits in; not `folder` above. */ folderId?: string;
   /** key: what shows without its secret. */ publicKey?: string; fingerprint?: string; keyType?: string; encrypted?: boolean;
   /** key: why ssh can't use it (saved before keys were checked). */ problem?: string;

@@ -973,6 +973,8 @@ export interface Api {
   vaultList(): Promise<VaultEntry[]>;
   vaultSave(req: { entry: Partial<VaultEntry> & { kind: VaultKind }; change: VaultChange }): Promise<VaultEntry>;
   vaultDelete(id: string): Promise<void>;
+  /** API-CONN-COLOR: this account's own colour for a connection (#rrggbb, "" none); web server only. */
+  dbConnColor(id: string, color: string): Promise<void>;
   /** Moves entries to another tier (local, personal or a team), rewriting references (P94). */
   vaultMove(ids: string[], scope: "local" | "personal" | "team", teamId?: string): Promise<void>;
   /** Encrypted folders of the synced vaults, names opened by the core (P102). */
@@ -2510,6 +2512,8 @@ const wailsApi: Api = {
   vaultList: () => call<VaultEntry[]>("VaultList").then((x) => x ?? []),
   vaultSave: (q) => call("VaultSave", q),
   vaultDelete: (id) => call("VaultDelete", id),
+  // API-CONN-COLOR
+  dbConnColor: (id, color) => call("DBConnColor", id, color),
   vaultMove: (ids, scope, teamId) => call("VaultMove", ids, scope, teamId ?? ""),
   vaultFolders: () => call<VaultFolder[]>("VaultFolders").then((x) => x ?? []),
   vaultSaveFolder: (f) => call<VaultFolder>("VaultSaveFolder", f),

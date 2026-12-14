@@ -9,6 +9,8 @@ import { toggleFocus, useFocus } from "../lib/focus";
 import { createPortal } from "react-dom";
 import { DisplaySettingsDialog } from "../components/DisplaySettings";
 import { applyPanelWidths, nudgePanel, resetPanel, startPanelDrag } from "../lib/resize";
+import { api } from "../lib/ipc";
+import { granted, type ShareAccess } from "../lib/share";
 
 /** The drag type the Database tab strip uses (kept for that code). */
 export const DT_TOOL_ITEM = "application/x-bee-tool-item";
@@ -32,6 +34,20 @@ export function useServerMe(): ServerMe | null | undefined {
     return () => { gone = true; };
   }, []);
   return me;
+}
+
+let grantsOnce: Promise<ShareAccess | null> | undefined;
+/** My grants (API-PERM-ME; an admin's cover every connection), one request per page load:
+ *  undefined while it loads, null where there are none to read (the desktop app). */
+export function useMyGrants(): ShareAccess | null | undefined {
+  const [g, setG] = useState<ShareAccess | null>();
+  useEffect(() => {
+    grantsOnce ??= api.shareAccess().then((a) => a ?? null);
+    let gone = false;
+    void grantsOnce.then((a) => { if (!gone) setG(a); });
+    return () => { gone = true; };
+  }, []);
+  return g;
 }
 
 function CrumbLabel({ c, cur }: { c: Crumb; cur: boolean }) {
@@ -108,6 +124,7 @@ export function WebNav() {
   const view = useApp((s) => s.view);
   const go = useApp((s) => s.go);
   const me = useServerMe();
+  const grants = useMyGrants();
   const open = (v: View) => (e: MouseEvent<HTMLAnchorElement>) => { e.preventDefault(); go(v); };
   const tab = (on: boolean) => "rtab" + (on ? " active" : "");
   return (
@@ -115,9 +132,12 @@ export function WebNav() {
       <a className={tab(view.kind === "db")} href="/" onClick={open({ kind: "db" })} aria-current={view.kind === "db" ? "page" : undefined}>
         <Icon name="home" size={12} /><span>Home</span>
       </a>
-      <a className={tab(view.kind === "boards")} href="/boards" onClick={open({ kind: "boards" })} aria-current={view.kind === "boards" ? "page" : undefined}>
-        <Icon name="chart" size={12} /><span>Dashboards</span>
-      </a>
+      {/* A tile runs with the viewer's query grant (API-DB-BOARD-RUN): without one anywhere, no dashboard can show anything. */}
+      {granted(grants, "query") && (
+        <a className={tab(view.kind === "boards")} href="/boards" onClick={open({ kind: "boards" })} aria-current={view.kind === "boards" ? "page" : undefined}>
+          <Icon name="chart" size={12} /><span>Dashboards</span>
+        </a>
+      )}
       <a className={tab(view.kind === "shares")} href="/shares" onClick={open({ kind: "shares" })} aria-current={view.kind === "shares" ? "page" : undefined}>
         <Icon name="external" size={12} /><span>My shares</span>
       </a>

@@ -149,6 +149,7 @@ export interface DBTab {
   /** a monitor tab's view (PostgreSQL: its sessions, locks, or a dashboard of its counters; ClickHouse: its queries, mutations, merges, storage, history or top queries) */ mon?: "sessions" | "locks" | "dashboard" | "queries" | "mutations" | "merges" | "storage" | "history" | "top";
   /** a table tab's columns hidden from the grid (none: what the column rules hide) */ hidden?: string[];
   /** a table tab's columns whose values are blurred until viewed (none: what the column rules blur) */ blurred?: string[];
+  /** a table tab's columns pinned first, kept in view when the grid scrolls sideways */ pinned?: string[];
   /** a query tab editing one of My scripts */ scriptId?: string;
   /** a query tab's result shown as a chart, and how (none: the table); its Script saves it (US-P3.2.1) */ chart?: ChartConfig;
   /** a table tab shown in the table's own column order (the column rules off) */ raw?: boolean;
@@ -219,7 +220,7 @@ const KEY = "melaio:db";
 /** Drafts belong to the signed-in account, not the browser (scripts live on the server). */
 const userKey = (email: string) => `${KEY}:user:${email.trim().toLowerCase()}`;
 let scriptsOwner = "";
-type Kept = { open?: boolean; last?: DBView; tabs?: DBTab[]; active?: string; split?: DBSplit; history?: DBRun[]; config?: DBConfig; colRules?: ColRule[]; folders?: string[]; scripts?: DBScript[]; drafts?: DBDraft[]; snippets?: SqlSnippet[]; links?: Record<string, string[]>; shownDbs?: Record<string, string[]> };
+type Kept = { owner?: string; open?: boolean; last?: DBView; tabs?: DBTab[]; active?: string; split?: DBSplit; history?: DBRun[]; config?: DBConfig; colRules?: ColRule[]; folders?: string[]; scripts?: DBScript[]; drafts?: DBDraft[]; snippets?: SqlSnippet[]; links?: Record<string, string[]>; shownDbs?: Record<string, string[]> };
 const kept: Kept = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}") as Kept; } catch { return {}; } })();
 /** A kept split view stands when each side still shows one of its own tabs; else the tabs come back as one group. */
 const keptSplit = (() => {
@@ -229,6 +230,8 @@ const keptSplit = (() => {
 const keptTabs = keptSplit ? kept.tabs ?? [] : (kept.tabs ?? []).map((t) => (t.side ? { ...t, side: undefined } : t));
 const keptActive = keptSplit && kept.active !== keptSplit.left && kept.active !== keptSplit.right ? keptSplit.left : kept.active;
 const keptConfig: DBConfig = kept.config?.grid ? { ...kept.config, grid: dbGridConfig(kept.config) } : kept.config ?? {};
+/** The account the kept tabs were run by: the server ties a query tab's id to it (session owner). */
+let tabsOwner = kept.owner ?? "";
 let seq = 0;
 const newId = () => "t" + Date.now().toString(36) + (++seq).toString(36);
 
@@ -613,6 +616,19 @@ export const useDB = create<DBState>((set, get) => ({
     const user = email.trim().toLowerCase();
     if (!user || user === scriptsOwner) return;
     scriptsOwner = user;
+    // The tabs are kept per browser, but the server ties a query tab's id to the account that ran it:
+    // another account's tabs come over with new ids (and without its scripts), else running one is "db session not found".
+    if (tabsOwner !== user) {
+      tabsOwner = user;
+      const ids = new Map(get().tabs.map((t) => [t.id, newId()] as const));
+      const re = (id: string) => ids.get(id) ?? id;
+      const { active, split } = get();
+      set({
+        tabs: get().tabs.map((t) => ({ ...t, id: re(t.id), scriptId: undefined })),
+        active: active && re(active),
+        split: split && { ...split, left: re(split.left), right: re(split.right) },
+      });
+    }
     let mine: Kept = {};
     try { mine = JSON.parse(localStorage.getItem(userKey(user)) || "{}") as Kept; } catch { /* private mode */ }
     // Scripts are read from the server (loadScripts); drafts stay in this browser.
@@ -723,7 +739,7 @@ useDB.subscribe((s, p) => {
   try {
     // Browser-level UI state stays shared; drafts go to the account's own key.
     // Scripts are on the server (API-DB-SCRIPT-*), never in this browser.
-    localStorage.setItem(KEY, JSON.stringify({ open: s.open, last: s.last, tabs: s.tabs, active: s.active, split: s.split, config: s.config, colRules: s.colRules, folders: s.folders, links: s.links, shownDbs: s.shownDbs } satisfies Kept));
+    localStorage.setItem(KEY, JSON.stringify({ owner: tabsOwner || undefined, open: s.open, last: s.last, tabs: s.tabs, active: s.active, split: s.split, config: s.config, colRules: s.colRules, folders: s.folders, links: s.links, shownDbs: s.shownDbs } satisfies Kept));
     if (scriptsOwner) localStorage.setItem(userKey(scriptsOwner), JSON.stringify({ drafts: s.drafts, snippets: s.snippets } satisfies Kept));
   } catch { /* private mode */ }
 });
