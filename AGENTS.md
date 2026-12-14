@@ -32,20 +32,14 @@ Every screen and every API endpoint has one stable ID, and every place that is a
 - An ID you can't find in the project: say so and ask, don't guess which screen or endpoint was meant.
 <!-- /melaio:corrid -->
 
-## IDs in use: dashboards (spec P3, FR-P3.3)
+## Retired IDs: dashboards (spec P3, FR-P3.3)
 
-- `API-DB-BOARD-LIST`: GET /api/db/boards — the dashboards the account owns or views.
-- `API-DB-BOARD-SAVE`: POST /api/db/boards — create a dashboard, or change one of the account's own.
-- `API-DB-BOARD-DELETE`: DELETE /api/db/boards/{id}
-- `API-DB-BOARD-PEOPLE`: GET /api/db/boards/people — the accounts and roles a dashboard can be shared with.
-- `API-DB-BOARD-RUN`: POST /api/db/boards/{id}/run — one tile, run for the viewer.
-- `SCR-DBW-BOARDS`: the Dashboards screen of the web app (`/boards[/<id>]`, `web/src/screens/Boards.tsx`).
-
-`API-DB-DASHBOARD` is the PostgreSQL monitor's dashboard, not these.
+The Dashboards screen was removed (migration `0014_drop_db_board.sql` drops its tables). `SCR-DBW-BOARDS` and `API-DB-BOARD-LIST`, `-SAVE`, `-DELETE`, `-PEOPLE`, `-RUN` are retired: don't reuse them. `API-DB-DASHBOARD` (the PostgreSQL monitor's dashboard) is unrelated and stays.
 
 ## IDs in use: sharing (spec P4)
 
-- `API-SHARE-SETTINGS`: GET and PUT /api/share/settings — the server-wide share switch (admin), on `SCR-DBW-ADMIN-ROLES`. `API-PERM-ME` carries it as `shareEnabled`.
+- `API-SHARE-SETTINGS`: GET and PUT /api/share/settings — the server-wide share switch (admin), on `SCR-DBW-ADMIN-SETTINGS`. `API-PERM-ME` carries it as `shareEnabled`.
+- `SCR-DBW-ADMIN-SETTINGS`: the Settings tab of Administration (`/admin/settings`, `web/src/screens/DatabaseAdmin/SettingsPanel.tsx`); holds the share switch and calls `API-SHARE-SETTINGS`.
 - `API-SHARE-CREATE`: POST /api/shares — a snapshot link of rows picked in a query result (US-P4.2.1), or with `kind: "ref"` a live ref link of the query (US-P4.3.1): `confirmed` must be true, the SQL one statement that only reads, the sharer's grants must give a read-only profile; the SQL is kept with its sha256. From `SCR-DBW-DB`.
 - `API-SHARE-OPEN`: GET /api/shares/{token} — the rows a share link opens; a public link needs no session. An unknown, removed or stopped token is the same 404. A ref link runs its kept SQL (checked against its hash) on the sharer's read-only profile; the query string and body are ignored. Each ref open checks the sharer's grants again before anything else (no query once `query` is gone), reuses a result for 60 s (`at` = when fetched, `cached`), gives 1000 rows at most (`truncated`, `max`) and allows 120 ref opens a minute per IP, then 429 with `Retry-After`; the audit row of a run names the sharer and the share id (US-P4.3.2).
 - `API-SHARE-LIST`: GET /api/shares — my share links: kind, visibility, connection, rows, created and last opened (no link: only the token's hash is kept), on `SCR-DBW-SHARES` (US-P4.2.3).

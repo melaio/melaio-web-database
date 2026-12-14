@@ -219,9 +219,10 @@ func (a *API) shareCreate(w http.ResponseWriter, r *http.Request, s sessionCtx) 
 		Connection string `json:"connection"`
 		Kind       string `json:"kind"`
 		Public     bool   `json:"public"`
-		SQL        string `json:"sql"`       // a ref link: the query it runs,
-		Database   string `json:"database"`  // the database it runs in,
-		Confirmed  bool   `json:"confirmed"` // and the sharer's yes to refWarning
+		SQL        string   `json:"sql"`       // a ref link: the query it runs,
+		Database   string   `json:"database"`  // the database it runs in,
+		Confirmed  bool     `json:"confirmed"` // and the sharer's yes to refWarning
+		Keep       []string `json:"keep"`      // the columns it shows (none: all of them)
 		shareSnapshot
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, shareSnapshotBytes)).Decode(&in); err != nil {
@@ -235,7 +236,7 @@ func (a *API) shareCreate(w http.ResponseWriter, r *http.Request, s sessionCtx) 
 		return
 	}
 	if in.Kind == "ref" {
-		a.shareCreateRef(w, r, s, in.Connection, in.Database, in.SQL, in.Masked, in.Public, in.Confirmed)
+		a.shareCreateRef(w, r, s, in.Connection, in.Database, in.SQL, in.Masked, in.Keep, in.Public, in.Confirmed)
 		return
 	}
 	ctx := r.Context()
@@ -347,12 +348,14 @@ const refWarning = "Anyone with this link runs this query with your permissions,
 const noReadOnlyProfile = "a ref link runs only on a read-only profile, and your grants on this connection give none: ask an admin for one"
 
 // shareRef is what a ref link keeps (db_share.body): the locked SQL and its
-// hash, the database it runs in, and the columns blurred when it was shared.
+// hash, the database it runs in, the columns blurred when it was shared, and
+// the columns the sharer picked to show (none: all of them).
 type shareRef struct {
 	SQL      string   `json:"sql"`
 	Hash     string   `json:"hash"`
 	Database string   `json:"database,omitempty"`
 	Masked   []string `json:"masked"`
+	Keep     []string `json:"keep,omitempty"`
 }
 
 func sqlHash(sql string) string {
@@ -398,7 +401,7 @@ func (a *API) refProfile(ctx context.Context, userID string, row store.Connectio
 // shareCreateRef is API-SHARE-CREATE for a live ref link (US-P4.3.1): the
 // sharer confirmed refWarning (AC1), the SQL only reads (AC3) and their grants
 // give a read-only profile (AC2). The SQL is kept with its hash; no row is.
-func (a *API) shareCreateRef(w http.ResponseWriter, r *http.Request, s sessionCtx, connection, database, sql string, masked []string, public, confirmed bool) {
+func (a *API) shareCreateRef(w http.ResponseWriter, r *http.Request, s sessionCtx, connection, database, sql string, masked, keep []string, public, confirmed bool) {
 	ctx := r.Context()
 	rec, recOK := audit.From(ctx)
 	if recOK {
@@ -439,7 +442,7 @@ func (a *API) shareCreateRef(w http.ResponseWriter, r *http.Request, s sessionCt
 		masked = []string{}
 	}
 	hash := sqlHash(sql)
-	body, err := json.Marshal(shareRef{SQL: sql, Hash: hash, Database: database, Masked: masked})
+	body, err := json.Marshal(shareRef{SQL: sql, Hash: hash, Database: database, Masked: masked, Keep: keep})
 	if err != nil {
 		a.internal(w, "write ref share", err)
 		return
@@ -668,7 +671,7 @@ func (a *API) runRef(w http.ResponseWriter, r *http.Request, sh store.Share, row
 		writeError(w, http.StatusBadGateway, "the query failed: "+res.Error)
 		return snap, false, false
 	}
-	snap, err = refSnapshot(res, ref.Masked)
+	snap, err = refSnapshot(res, ref.Masked, ref.Keep)
 	if err != nil {
 		a.internal(w, "read ref result", err)
 		return snap, false, false
@@ -704,14 +707,33 @@ func (a *API) openRefDB(w http.ResponseWriter, r *http.Request, sh store.Share, 
 	return h, true
 }
 
-// refSnapshot is a ref link's result as the share page reads it, a column
+// refSnapshot is a ref link's result as the share page reads it: only the
+// columns the sharer picked (keep; none: all of them, and a picked column the
+// query no longer gives is left out, never replaced by the others), a column
 // blurred when it was shared still masked (a blurred column the query no
 // longer gives is left out).
-func refSnapshot(res dbc.Result, masked []string) (shareSnapshot, error) {
-	s := shareSnapshot{Columns: make([]shareColumn, len(res.Columns)), Rows: make([][]json.RawMessage, len(res.Rows)), Masked: []string{}}
-	known := make(map[string]bool, len(res.Columns))
-	for j, c := range res.Columns {
-		s.Columns[j] = shareColumn{Name: c.Name, Type: c.Type}
+func refSnapshot(res dbc.Result, masked, keep []string) (shareSnapshot, error) {
+	cols := make([]int, 0, len(res.Columns))
+	if len(keep) == 0 {
+		for j := range res.Columns {
+			cols = append(cols, j)
+		}
+	} else {
+		want := make(map[string]bool, len(keep))
+		for _, name := range keep {
+			want[name] = true
+		}
+		for j, c := range res.Columns {
+			if want[c.Name] {
+				cols = append(cols, j)
+			}
+		}
+	}
+	s := shareSnapshot{Columns: make([]shareColumn, len(cols)), Rows: make([][]json.RawMessage, len(res.Rows)), Masked: []string{}}
+	known := make(map[string]bool, len(cols))
+	for k, j := range cols {
+		c := res.Columns[j]
+		s.Columns[k] = shareColumn{Name: c.Name, Type: c.Type}
 		known[c.Name] = true
 	}
 	for _, name := range masked {
@@ -720,13 +742,17 @@ func refSnapshot(res dbc.Result, masked []string) (shareSnapshot, error) {
 		}
 	}
 	for i, row := range res.Rows {
-		s.Rows[i] = make([]json.RawMessage, len(row))
-		for j, v := range row {
+		s.Rows[i] = make([]json.RawMessage, len(cols))
+		for k, j := range cols {
+			var v any
+			if j < len(row) {
+				v = row[j]
+			}
 			b, err := json.Marshal(v)
 			if err != nil {
 				return s, err
 			}
-			s.Rows[i][j] = b
+			s.Rows[i][k] = b
 		}
 	}
 	return s, maskSnapshot(&s)

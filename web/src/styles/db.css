@@ -420,6 +420,14 @@
 .dbx-rview { flex: 1; min-height: 0; display: flex; }
 .dbx-rmain { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .dbx-text { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 14px; font: calc(12 * var(--u)) / 1.55 var(--font-mono); white-space: pre; user-select: text; color: var(--fg); background: var(--bg-main); tab-size: 2; }
+/* JsonView: one colour per kind of token, from the theme's own palette (light and dark). */
+.json-view .json-key { color: var(--info); }
+.json-view .json-str { color: var(--ok); }
+.json-view .json-num { color: var(--warn); }
+.json-view .json-bool { color: var(--danger); font-weight: 600; }
+.json-view .json-null { color: var(--fg-2); font-style: italic; }
+.json-view .json-masked { color: var(--fg-2); }
+.json-view .json-punct { color: var(--fg-2); }
 .dbx-text:focus { outline: none; }
 .dbx-plan-hint { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 10px; border-bottom: 1px solid var(--border); background: var(--brand-softer); color: var(--fg-2); font-size: var(--fs-xs); }
 .dbx-plan-hint > svg { flex: none; color: var(--brand); }
@@ -428,6 +436,27 @@
 .dbx-rbar button { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 5px; background: none; color: var(--fg-3); cursor: pointer; }
 .dbx-rbar button:hover { background: var(--bg-hover); color: var(--fg); }
 .dbx-rbar button.on { background: var(--brand-softer); color: var(--brand); }
+/* JSON playground (the result's JSON mode): vanilla-jsoneditor in the app's colours, light and dark. */
+.dbx-jse-wrap { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--bg-main); }
+.dbx-jse-note { flex: none; display: flex; align-items: center; gap: 10px; padding: 4px 10px; border-bottom: 1px solid var(--border); background: var(--bg-panel); font-size: calc(11.5 * var(--u)); color: var(--fg-2); white-space: nowrap; overflow: hidden; }
+.dbx-jse-note .warn { color: var(--warn); }
+.dbx-jse-q { flex: none; display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-bottom: 1px solid var(--border); background: var(--bg-panel); }
+.dbx-jse-q select { flex: none; height: calc(24 * var(--u)); padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--fg); font: inherit; font-size: calc(12 * var(--u)); }
+.dbx-jse-q input { flex: 1; min-width: 0; height: calc(24 * var(--u)); padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--fg); font: calc(12 * var(--u)) var(--font-mono); outline: none; }
+.dbx-jse-q input:focus { border-color: var(--brand); }
+.dbx-jse-applied { flex: none; padding: 1px 8px; border-radius: 10px; background: var(--brand-soft); color: var(--brand); font-size: calc(11.5 * var(--u)); }
+.dbx-jse-err { flex: none; padding: 4px 10px; border-bottom: 1px solid var(--border); background: var(--danger-soft); color: var(--danger); font: calc(11.5 * var(--u)) var(--font-mono); white-space: pre-wrap; }
+.dbx-jse { flex: 1; min-height: 0; display: flex; flex-direction: column;
+  --jse-theme-color: var(--bg-panel); --jse-theme-color-highlight: var(--bg-active); --jse-menu-color: var(--fg-2);
+  --jse-background-color: var(--bg-main); --jse-text-color: var(--fg); --jse-text-readonly: var(--fg-3);
+  --jse-panel-background: var(--bg-panel); --jse-panel-color: var(--fg-2); --jse-panel-color-readonly: var(--fg-3); --jse-panel-border: 1px solid var(--border); --jse-main-border: none;
+  --jse-font-family: var(--font-ui); --jse-font-family-mono: var(--font-mono); --jse-font-size-mono: calc(12 * var(--u));
+  --jse-key-color: var(--lane-3); --jse-value-color-string: var(--ok); --jse-value-color-number: var(--lane-1); --jse-value-color-boolean: var(--lane-2); --jse-value-color-null: var(--fg-3); --jse-delimiter-color: var(--fg-3);
+  --jse-selection-background-color: var(--brand-soft); --jse-selection-background-inactive-color: var(--bg-active); --jse-hover-background-color: var(--bg-hover);
+  --jse-modal-background: var(--bg-raised); --jse-input-background: var(--bg-input); --jse-input-border: 1px solid var(--border-strong);
+  --jse-button-primary-background: var(--brand); --jse-button-primary-color: var(--on-brand); --jse-button-primary-background-highlight: var(--brand-deep);
+  --jse-context-menu-background: var(--bg-raised); --jse-context-menu-color: var(--fg); --jse-a-color: var(--link); }
+.dbx-jse > .jse-main { flex: 1; min-height: 0; }
 .dbx-rview > .dbx-grid-wrap { min-width: 0; }
 /* the gutter between a grid and the picked row's fields: drags to resize them */
 .dbx-rec-gut { flex: none; width: 8px; position: relative; cursor: col-resize; background: var(--bg-panel); border-left: 1px solid var(--border); border-right: 1px solid var(--border); touch-action: none; }

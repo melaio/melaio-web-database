@@ -1,6 +1,6 @@
 // SCR-DBW-ADMIN-ROLES: create, edit and delete roles and assign them to a
-// user or a team (US-DBS2.6.1 AC5, AC6), and the server-wide share switch
-// (API-SHARE-SETTINGS, US-P4.1.1).
+// user or a team (US-DBS2.6.1 AC5, AC6). The server-wide share switch is on
+// the Settings tab (SCR-DBW-ADMIN-SETTINGS).
 import { useCallback, useEffect, useState } from "react";
 import { adminApi } from "./api";
 import type { AdminApi, AdminRole, ConnectionSummary, RoleGrant, RoleTemplate, User } from "./api";
@@ -22,13 +22,11 @@ export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
   const [adding, setAdding] = useState<{ role: AdminRole; picked: string[]; q: string } | null>(null);
   const [assignBusy, setAssignBusy] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [share, setShare] = useState<boolean | null>(null);
 
   const load = useCallback(async () => {
     setLoadError("");
     try {
-      const [roleList, conns, userList, shareOn] = await Promise.all([api.roles(), api.connections(), api.users(), api.shareEnabled()]);
-      setShare(shareOn);
+      const [roleList, conns, userList] = await Promise.all([api.roles(), api.connections(), api.users()]);
       setRoles(roleList.roles);
       setTemplates(roleList.templates);
       setConnections(conns);
@@ -56,16 +54,6 @@ export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
       setActionError(err instanceof Error ? err.message : "The role could not be saved.");
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function toggleShare(on: boolean) {
-    setActionError("");
-    try {
-      setShare(await api.setShareEnabled(on));
-      setNotice(on ? "Share links are on: people share on the connections their roles allow." : "Share links are off: no share can be created and every share link stops opening.");
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "The share switch could not be saved.");
     }
   }
 
@@ -119,10 +107,6 @@ export function RolesPanel({ api = adminApi }: { api?: AdminApi }) {
           <p className="dbadmin-note">Guardrails for this tool. The database user behind each profile is the real limit — give every purpose its own database user and connection.</p>
         </div>
         <div className="dbadmin-actions">
-          <label className="dbadmin-check" title="One switch for the whole server. Roles grant share and share_public per connection.">
-            <input type="checkbox" aria-label="Share links" checked={share === true} disabled={share === null} onChange={(e) => void toggleShare(e.target.checked)} />
-            Share links
-          </label>
           <button type="button" className="btn primary sm" onClick={() => { setActionError(""); setEditing(null); }}>New role</button>
         </div>
       </header>

@@ -130,6 +130,13 @@
 .dbadmin-panel-head .dbadmin-search { margin-left: auto; max-width: 240px; }
 .dbadmin-panel-head .dbadmin-actions { margin-left: auto; }
 .dbadmin-headtext { display: grid; gap: 2px; min-width: 0; }
+/* Settings (SCR-DBW-ADMIN-SETTINGS): one card per switch, its text on the left and the switch on the right. */
+.dbadmin-setting { display: flex; align-items: flex-start; gap: 16px; max-width: 760px; }
+.dbadmin-setting-text { display: grid; gap: 6px; flex: 1; min-width: 0; justify-items: start; }
+.dbadmin-setting-text h3 { margin: 0; font-size: var(--fs); }
+.dbadmin-setting-text p { margin: 0; }
+.dbadmin-switch { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--fg-2); cursor: pointer; white-space: nowrap; }
+.dbadmin-switch input { width: 18px; height: 18px; cursor: pointer; }
 .dbadmin-note { margin: 0; color: var(--fg-3); font-size: var(--fs-xs); line-height: 1.4; }
 /* SCR-DBW-ADMIN-TRANSFORMS: the not-a-security-layer line, and the form's rows. */
 .dbadmin-notice { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--border-strong); border-left: 3px solid var(--warn, var(--brand)); border-radius: var(--radius); background: var(--bg-input); color: var(--fg-2); font-size: var(--fs-sm); line-height: 1.4; }

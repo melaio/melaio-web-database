@@ -10,7 +10,6 @@ import { MustChangePassword } from "./components/MustChangePassword";
 const screen = <M extends Record<K, ComponentType<any>>, K extends keyof M>(load: () => Promise<M>, name: K) => lazy(() => load().then((m) => ({ default: m[name] })));
 const DatabaseScreen = screen(() => import("./screens/Database"), "DatabaseScreen");
 const DatabaseAdminScreen = screen(() => import("./screens/DatabaseAdmin"), "DatabaseAdminScreen");
-const BoardsScreen = screen(() => import("./screens/Boards"), "BoardsScreen");
 const ShareScreen = screen(() => import("./screens/Share"), "ShareScreen");
 const MySharesScreen = screen(() => import("./screens/MyShares"), "MySharesScreen");
 
@@ -74,7 +73,6 @@ function Toasts() {
 function screenOf(view: View) {
   if (view.kind === "db") return <DatabaseScreen view={view} />;
   if (view.kind === "dbadmin") return <DatabaseAdminScreen tab={view.tab} />;
-  if (view.kind === "boards") return <BoardsScreen id={view.id} />;
   if (view.kind === "share") return <ShareScreen token={view.token} />;
   if (view.kind === "shares") return <MySharesScreen />;
   return null;

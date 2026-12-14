@@ -426,16 +426,6 @@ function dispatch(method: string, a: any[]): Promise<any> {
     case "DBSaveScript": return http("/api/db/scripts", a[0]);
     // API-DB-SCRIPT-DELETE
     case "DBDeleteScript": return http(`/api/db/scripts/${encodeURIComponent(a[0])}`, undefined, "DELETE");
-    // Dashboards (spec P3, FR-P3.3). API-DB-BOARD-LIST
-    case "DBBoards": return http("/api/db/boards", undefined, "GET");
-    // API-DB-BOARD-SAVE
-    case "DBSaveBoard": return http("/api/db/boards", a[0]);
-    // API-DB-BOARD-DELETE
-    case "DBDeleteBoard": return http(`/api/db/boards/${encodeURIComponent(a[0])}`, undefined, "DELETE");
-    // API-DB-BOARD-PEOPLE
-    case "DBBoardPeople": return http("/api/db/boards/people", undefined, "GET");
-    // API-DB-BOARD-RUN
-    case "DBRunBoard": return http(`/api/db/boards/${encodeURIComponent(a[0])}/run`, { tile: a[1], params: a[2], fresh: a[3] });
     // Sharing rows (spec P4). API-PERM-ME: the switch and my grants decide the Share button.
     case "ShareAccess": return http("/api/me/permissions", undefined, "GET");
     // API-SHARE-CREATE

@@ -404,16 +404,6 @@ func (a *API) endpoints() []endpoint {
 		{web.Route{ID: "API-DB-SCRIPT-SAVE", Pattern: "POST /api/db/scripts", Access: web.AccessUser}, a.guarded(true, a.dbScriptSave)},
 		// API-DB-SCRIPT-DELETE
 		{web.Route{ID: "API-DB-SCRIPT-DELETE", Pattern: "DELETE /api/db/scripts/{id}", Access: web.AccessUser}, a.guarded(true, a.dbScriptDelete)},
-		// API-DB-BOARD-LIST: dashboards the account owns or views (spec P3)
-		{web.Route{ID: "API-DB-BOARD-LIST", Pattern: "GET /api/db/boards", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.dbBoardList)},
-		// API-DB-BOARD-PEOPLE: accounts and roles a dashboard can be shared with
-		{web.Route{ID: "API-DB-BOARD-PEOPLE", Pattern: "GET /api/db/boards/people", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.dbBoardPeople)},
-		// API-DB-BOARD-SAVE
-		{web.Route{ID: "API-DB-BOARD-SAVE", Pattern: "POST /api/db/boards", Access: web.AccessUser}, a.guarded(true, a.dbBoardSave)},
-		// API-DB-BOARD-DELETE
-		{web.Route{ID: "API-DB-BOARD-DELETE", Pattern: "DELETE /api/db/boards/{id}", Access: web.AccessUser}, a.guarded(true, a.dbBoardDelete)},
-		// API-DB-BOARD-RUN: one tile, for the viewer (their permissions, read only, cached)
-		{web.Route{ID: "API-DB-BOARD-RUN", Pattern: "POST /api/db/boards/{id}/run", Access: web.AccessUser}, a.guarded(true, a.dbBoardRun)},
 		// API-DB-TRANSFORM-LIST: a connection's per-table transforms (spec P5, admin only)
 		{web.Route{ID: "API-DB-TRANSFORM-LIST", Pattern: "GET /api/db/transforms", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.dbTransformList)},
 		// API-DB-TRANSFORM-SAVE

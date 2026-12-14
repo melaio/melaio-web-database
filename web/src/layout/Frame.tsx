@@ -132,15 +132,12 @@ export function WebNav() {
       <a className={tab(view.kind === "db")} href="/" onClick={open({ kind: "db" })} aria-current={view.kind === "db" ? "page" : undefined}>
         <Icon name="home" size={12} /><span>Home</span>
       </a>
-      {/* A tile runs with the viewer's query grant (API-DB-BOARD-RUN): without one anywhere, no dashboard can show anything. */}
-      {granted(grants, "query") && (
-        <a className={tab(view.kind === "boards")} href="/boards" onClick={open({ kind: "boards" })} aria-current={view.kind === "boards" ? "page" : undefined}>
-          <Icon name="chart" size={12} /><span>Dashboards</span>
+      {/* My shares (US-P4.2.3): only while the server's share switch is on and a role lets me share somewhere, as the Share button. */}
+      {grants?.shareEnabled && (granted(grants, "share") || granted(grants, "share_public")) && (
+        <a className={tab(view.kind === "shares")} href="/shares" onClick={open({ kind: "shares" })} aria-current={view.kind === "shares" ? "page" : undefined}>
+          <Icon name="external" size={12} /><span>My shares</span>
         </a>
       )}
-      <a className={tab(view.kind === "shares")} href="/shares" onClick={open({ kind: "shares" })} aria-current={view.kind === "shares" ? "page" : undefined}>
-        <Icon name="external" size={12} /><span>My shares</span>
-      </a>
       {me?.isAdmin !== false && (
         <a className={tab(view.kind === "dbadmin")} href="/admin" onClick={open({ kind: "dbadmin" })} aria-current={view.kind === "dbadmin" ? "page" : undefined}>
           <Icon name="shield" size={12} /><span>Administration</span>

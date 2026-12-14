@@ -42,7 +42,6 @@
     "test:sqlparams": "node scripts/test-sqlparams.mjs",
     "test:chart": "node scripts/test-chart.mjs",
     "test:share": "node scripts/test-share.mjs",
-    "test:boards": "node scripts/test-boards.mjs",
     "test:transform": "node scripts/test-transform.mjs",
     "test:transform-admin": "node scripts/test-transform-admin.mjs",
     "test:scale": "node scripts/e2e-control-scale.mjs",
@@ -306,6 +305,7 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "sql-formatter": "^15.9.0",
+    "vanilla-jsoneditor": "^3.13.1",
     "zustand": "^5.0.15"
   },
   "devDependencies": {

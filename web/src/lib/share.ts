@@ -66,7 +66,7 @@ export function refNote(s: Pick<ShareOpened, "kind" | "at" | "truncated" | "max"
 /** What the sharer confirms before a ref link is made (AC1); refWarning in internal/api/share.go says the same. */
 export const REF_WARNING = "Anyone with this link runs this query with your permissions, on your read-only profile, each time they open it.";
 /** A ref link as API-SHARE-CREATE takes it: the query, its database, the blurred columns, and the yes to REF_WARNING. */
-export interface RefCreateReq { connection: string; kind: "ref"; public: boolean; sql: string; database?: string; masked: string[]; confirmed: true }
+export interface RefCreateReq { connection: string; kind: "ref"; public: boolean; sql: string; database?: string; masked: string[]; /** the columns the link shows (unset: all); the server drops the others on each open */ keep?: string[]; confirmed: true }
 export type Confirm = (q: { title: string; body: string; ok: string }) => Promise<boolean>;
 
 /** A ref link: the warning first, and only a yes sends API-SHARE-CREATE (AC1); undefined when the sharer said no. */
