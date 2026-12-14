@@ -600,6 +600,13 @@
 .dbx-node.conn { position: sticky; top: 0; z-index: 2; background: var(--bg-side); box-shadow: 0 1px 0 var(--dbx-soft-line, var(--border)); }
 .dbx-node.conn:hover { background: linear-gradient(color-mix(in srgb, var(--fg) 5%, transparent), color-mix(in srgb, var(--fg) 5%, transparent)), var(--bg-side); }
 .dbx-node.conn.here { background: linear-gradient(var(--brand-softer), var(--brand-softer)), var(--bg-side); }
+/* A fixed height, so an open database's row knows where to stick: right under it. */
+.dbx-node.conn { height: calc(34 * var(--u)); min-height: 0; padding-block: 0; }
+/* An open database's row sticks under its connection's while its tables scroll under it. */
+.dbx-node.database { position: sticky; top: calc(34 * var(--u)); z-index: 1; background: var(--bg-side); }
+.dbx-node.database:not(:last-child) { box-shadow: 0 1px 0 var(--dbx-soft-line, var(--border)); }
+.dbx-node.database:hover { background: linear-gradient(color-mix(in srgb, var(--fg) 5%, transparent), color-mix(in srgb, var(--fg) 5%, transparent)), var(--bg-side); }
+.dbx-node.database.here { background: linear-gradient(var(--brand-softer), var(--brand-softer)), var(--bg-side); }
 .dbx-node.sel { background: var(--brand-soft); }
 .dbx-node.sel > svg { color: var(--brand); }
 .dbx-node.obj { color: var(--fg-2); }

@@ -305,6 +305,12 @@ func (a *API) dbExport(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 	}
 	token := a.tokenFor(in.Token)
 	defer a.ops.DropProgress(s.user.ID, token)
+	// Spec P5 (US-P5.3.2): the file holds the rows the table's transform shapes, as on screen.
+	shape := a.exportShape(r, in.Connection, in.Database, in.ExportReq)
+	in.ExportReq.Shape = nil
+	if shape != nil {
+		in.ExportReq.Shape = shape
+	}
 	res, err := db.Export(r.Context(), in.ExportReq, a.progressCounter(s.user.ID, in.Connection, token, "API-DB-EXPORT"))
 	if err != nil {
 		a.dbError(w, err)
@@ -316,11 +322,19 @@ func (a *API) dbExport(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 		return
 	}
 	kept = true
+	var note *transformNote
+	if shape != nil {
+		note = &shape.note
+	}
 	if rec, ok := audit.From(r.Context()); ok {
 		rec.SetRows(res.Rows)
-		rec.SetDB(in.Connection, in.Database, string(authz.Export), d.Profile, fileNote("export", f, res.Rows))
+		what := fileNote("export", f, res.Rows)
+		if used := transformsUsed([]*transformNote{note}); used != "" {
+			what += "\n-- transforms: " + used
+		}
+		rec.SetDB(in.Connection, in.Database, string(authz.Export), d.Profile, what)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"rows": res.Rows, "ms": res.Ms, "cut": res.Cut, "token": token, "fileId": f.ID, "file": f})
+	writeJSON(w, http.StatusOK, map[string]any{"rows": res.Rows, "ms": res.Ms, "cut": res.Cut, "token": token, "fileId": f.ID, "file": f, "transform": note})
 	a.publishEvent(s.user.ID, "API-DB-EXPORT", in.Connection, "ok", map[string]any{"rows": res.Rows, "fileId": f.ID})
 }
 

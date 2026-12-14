@@ -176,8 +176,40 @@ func TestTemplates(t *testing.T) {
 	if !reflect.DeepEqual(byName["editor"], wantEditor) {
 		t.Fatalf("editor: %v", byName["editor"])
 	}
-	if !reflect.DeepEqual(byName["admin"], All) {
+	if !reflect.DeepEqual(byName["admin"], without(All, SharePublic)) {
 		t.Fatalf("admin: %v", byName["admin"])
+	}
+	// US-P4.1.1 AC3: no built-in preset grants share_public.
+	for name, fns := range byName {
+		if includesFunction(fns, SharePublic) {
+			t.Errorf("preset %s grants share_public: %v", name, fns)
+		}
+	}
+}
+
+// US-P4.1.1 AC2: share and share_public are granted per connection, and
+// share_public also allows a private link.
+func TestCanShare(t *testing.T) {
+	perms := []Permission{
+		{Connection: "staging", Databases: []string{"*"}, Functions: []Function{Query, SharePublic}, Profile: "ro"},
+		{Connection: "production", Databases: []string{"shop"}, Functions: []Function{Query, Share}, Profile: "ro"},
+		{Connection: "other", Databases: []string{"*"}, Functions: []Function{Query}, Profile: "ro"},
+	}
+	for _, tc := range []struct {
+		conn   string
+		public bool
+		want   bool
+	}{
+		{"staging", true, true},
+		{"staging", false, true},
+		{"production", true, false},
+		{"production", false, true},
+		{"other", false, false},
+		{"missing", false, false},
+	} {
+		if got := CanShare(perms, tc.conn, tc.public); got != tc.want {
+			t.Errorf("CanShare(%s, public=%v) = %v, want %v", tc.conn, tc.public, got, tc.want)
+		}
 	}
 }
 

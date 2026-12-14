@@ -30,6 +30,9 @@ var (
 	scanMaxMessages int64 = 100_000
 	scanMaxTime           = 60 * time.Second
 	filterTimeout         = 50 * time.Millisecond
+	// filterStackDepth bounds JS call depth so runaway recursion is a JS
+	// RangeError, not a Go stack overflow (fatal, recover can't catch it).
+	filterStackDepth = 256
 	// scanIdle: nothing more for this long after a message, the rest are
 	// gaps (compaction, transactions) — like Read.
 	scanIdle = 3 * time.Second
@@ -109,9 +112,11 @@ func newFilter(src string) (*filter, error) {
 		var one *parser.Error
 		switch {
 		case errors.As(err, &list) && len(list) > 0:
-			return nil, &FilterSyntaxError{Line: list[0].Position.Line, Column: list[0].Position.Column, Message: list[0].Message}
+			line, col := parserPos(list[0])
+			return nil, &FilterSyntaxError{Line: line, Column: col, Message: list[0].Message}
 		case errors.As(err, &one):
-			return nil, &FilterSyntaxError{Line: one.Position.Line, Column: one.Position.Column, Message: one.Message}
+			line, col := parserPos(one)
+			return nil, &FilterSyntaxError{Line: line, Column: col, Message: one.Message}
 		}
 		return nil, fmt.Errorf("the filter: %w", err)
 	}
@@ -129,7 +134,36 @@ func newFilter(src string) (*filter, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the filter: %w", err)
 	}
-	return &filter{vm: goja.New(), prog: prog}, nil
+	return &filter{vm: newVM(), prog: prog}, nil
+}
+
+// newVM is a filter runtime with its call depth bounded (US-P5.1.1).
+func newVM() *goja.Runtime {
+	vm := goja.New()
+	vm.SetMaxCallStackSize(filterStackDepth)
+	return vm
+}
+
+// run runs the filter once. goja can panic on hostile input; that fails
+// this message only, and the next one runs on a fresh runtime, since the
+// old one's state is unknown (US-P5.1.1).
+func (f *filter) run() (v goja.Value, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			f.vm = newVM()
+			v, err = nil, fmt.Errorf("the filter crashed the script engine: %v", p)
+		}
+	}()
+	return f.vm.RunProgram(f.prog)
+}
+
+// parserPos is where a parse error is (goja keeps its file and offset).
+func parserPos(e *parser.Error) (line, column int) {
+	if e.File == nil {
+		return 0, 0
+	}
+	p := e.File.Position(e.Offset)
+	return p.Line, p.Column
 }
 
 // jsValue is a key or value as the filter sees it: a JSON object or array
@@ -164,16 +198,18 @@ func (f *filter) match(m Message) (bool, error) {
 		}
 	}
 	// The timer interrupts this run only: once it's over, a late tick does nothing.
+	// The timer holds this run's runtime: run may replace f.vm after a panic.
+	vm := f.vm
 	var mu sync.Mutex
 	running := true
 	timer := time.AfterFunc(filterTimeout, func() {
 		mu.Lock()
 		defer mu.Unlock()
 		if running {
-			f.vm.Interrupt("timeout")
+			vm.Interrupt("timeout")
 		}
 	})
-	v, err := f.vm.RunProgram(f.prog)
+	v, err := f.run()
 	mu.Lock()
 	running = false
 	mu.Unlock()
@@ -181,10 +217,13 @@ func (f *filter) match(m Message) (bool, error) {
 	f.vm.ClearInterrupt()
 	if err != nil {
 		var ie *goja.InterruptedError
+		var so *goja.StackOverflowError
 		var ex *goja.Exception
 		switch {
 		case errors.As(err, &ie):
 			return false, fmt.Errorf("the filter ran over %s and was stopped", filterTimeout)
+		case errors.As(err, &so):
+			return false, fmt.Errorf("the filter went over %d nested calls (maximum call stack size)", filterStackDepth)
 		case errors.As(err, &ex) && ex.Value() != nil:
 			return false, errors.New(ex.Value().String())
 		}

@@ -107,6 +107,12 @@ function statementText(cx: CompletionContext, at?: StatementAt, skip?: number): 
   return skip === undefined ? doc.slice(from, to) : `${doc.slice(from, Math.max(from, skip))} ${doc.slice(cx.pos, to)}`;
 }
 
+/** The statement under the caret, from its start up to the caret. */
+function statementHead(cx: CompletionContext, at?: StatementAt): string {
+  const doc = cx.state.doc.toString(), s = at?.(doc, cx.pos);
+  return doc.slice(s ? s.from : 0, cx.pos);
+}
+
 const WORD = /[\w$]/;
 
 /** "qualifier.partial" right before the caret (the qualifier a name, "quoted" or `quoted`), read backwards on its line — no regex backtracking. */
@@ -175,8 +181,9 @@ function pointsAt(fk: DBForeignKey, t: string): boolean {
 export interface JoinCondition { text: string; via: string }
 
 /** The join conditions the foreign keys between a statement's tables give, each once: alias.col = refAlias.refCol, the table's name
- *  where it has no alias. Only pairs a foreign key links — never a guess from the column names. */
-export function joinConditions(refs: TableRef[], fksOf: (table: string) => DBForeignKey[] | undefined, kw: (word: string) => string = (w) => w): JoinCondition[] {
+ *  where it has no alias. Only pairs a foreign key links — never a guess from the column names. only: the index in refs of the table
+ *  a JOIN … ON brings in — then only the pairs it is one side of. */
+export function joinConditions(refs: TableRef[], fksOf: (table: string) => DBForeignKey[] | undefined, kw: (word: string) => string = (w) => w, only?: number): JoinCondition[] {
   const out = new Map<string, string>();
   refs.forEach((a, i) => {
     const qa = a.alias ?? a.table;
@@ -184,7 +191,8 @@ export function joinConditions(refs: TableRef[], fksOf: (table: string) => DBFor
       if (!fk.columns.length || fk.columns.length !== fk.refColumns.length) continue;
       refs.forEach((b, j) => {
         const qb = b.alias ?? b.table;
-        if (i === j || qa.toLowerCase() === qb.toLowerCase() || !pointsAt(fk, b.table)) return;
+        // only: one side is the table that JOIN brings in, the other a table named before it (one after isn't joined yet)
+        if (i === j || (only !== undefined && Math.max(i, j) !== only) || qa.toLowerCase() === qb.toLowerCase() || !pointsAt(fk, b.table)) return;
         const text = fk.columns.map((c, k) => `${qa}.${c} = ${qb}.${fk.refColumns[k]}`).join(` ${kw("AND")} `);
         if (!out.has(text)) out.set(text, `${a.table}.${fk.columns.join(", ")} → ${b.table}.${fk.refColumns.join(", ")}`);
       });
@@ -232,7 +240,8 @@ const literal = (s: string) => s.replace(/[{}]/g, "\\$&");
 const option = (c: JoinCondition) => snippetCompletion(literal(c.text), { label: c.text, detail: c.via, type: "keyword", boost: 20 });
 
 /** Join suggestions from the foreign keys of the tables the statement names; nothing while on() is false (the Join suggestions setting).
- *  After ON / WHERE: the conditions between those tables (two or more; US-P113.2.1). Right after JOIN: whole clauses to the tables
+ *  After ON: the conditions of the table that JOIN brings in with the others; after WHERE: those between all of them (two or more;
+ *  US-P113.2.1). Right after JOIN: whole clauses to the tables
  *  their foreign keys point at (US-P113.2.2) — none without a foreign key, so the dialect's table names come alone, as before.
  *  JOIN / ON / AND are written as the Keyword case setting says (US-P113.4.1); preserve: in the case of the JOIN / ON / WHERE typed. */
 export const joinSource = (fks: () => ForeignKeysOf | undefined, on: () => boolean, at?: StatementAt, kcase: () => KeywordCase = () => "upper") => async (cx: CompletionContext): Promise<CompletionResult | null> => {
@@ -245,8 +254,16 @@ export const joinSource = (fks: () => ForeignKeysOf | undefined, on: () => boole
   // The JOIN being typed (and its table so far) isn't one of the statement's tables
   const stmt = statementText(cx, at, clause ? from : undefined), derived = derivedOf(stmt);
   // A CTE or a subquery has no foreign keys: never those of a table of the same name (US-P113.5.1)
-  const refs = tableRefsOf(stmt).filter((r) => r.table.includes(".") || !derived.has(r.table.toLowerCase()));
+  const keep = (r: TableRef) => r.table.includes(".") || !derived.has(r.table.toLowerCase());
+  const refs = tableRefsOf(stmt).filter(keep);
   if (refs.length < (clause ? 1 : 2)) return null;
+  // After ON: only the conditions of the table that JOIN brings in — the last one named before the caret (a CTE or a subquery: none)
+  let only: number | undefined;
+  if (!clause && /^on\b/i.test(m[0])) {
+    const head = tableRefsOf(statementHead(cx, at));
+    if (!head.length || !keep(head[head.length - 1])) return null;
+    only = head.filter(keep).length - 1;
+  }
   const tables = [...new Set(refs.map((r) => r.table))];
   const lists = await Promise.all(tables.map((t) => get(t, cx.explicit ? 600 : 120)));
   if (cx.aborted) return null;
@@ -258,7 +275,7 @@ export const joinSource = (fks: () => ForeignKeysOf | undefined, on: () => boole
     // filter: false — the clause replaces "JOIN …" from the keyword on; it is matched here by its table's name
     return clauses.length ? { from, options: clauses.map(option), filter: false } : null;
   }
-  const conds = joinConditions(refs, fksOf, kw);
+  const conds = joinConditions(refs, fksOf, kw, only);
   if (!conds.length) return null;
   return { from, options: conds.map(option), validFor: /^[\w$.]*$/ };
 };

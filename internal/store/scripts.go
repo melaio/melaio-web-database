@@ -20,13 +20,19 @@ type Script struct {
 	SQL        string
 	Connection string
 	Database   string
-	CreatedAt  int64 // Unix milliseconds
-	UpdatedAt  int64
+	// Chart is how its result draws in the Chart view (US-P3.2.1): JSON with
+	// version 1, or "" (the table).
+	Chart string
+	// KeepChart: SaveScript leaves the saved chart as it is (a save that
+	// sends none, such as a rename).
+	KeepChart bool
+	CreatedAt int64 // Unix milliseconds
+	UpdatedAt int64
 }
 
 // ListScripts returns the account's scripts, the newest change first.
 func (s *Store) ListScripts(ctx context.Context, userID string) ([]Script, error) {
-	rows, err := s.DB.QueryContext(ctx, s.Rebind(`SELECT id, user_id, name, sql_text, connection_id, database_name, created_at, updated_at
+	rows, err := s.DB.QueryContext(ctx, s.Rebind(`SELECT id, user_id, name, sql_text, connection_id, database_name, chart, created_at, updated_at
 FROM db_script WHERE user_id = ? ORDER BY updated_at DESC, id`), userID)
 	if err != nil {
 		return nil, err
@@ -35,12 +41,24 @@ FROM db_script WHERE user_id = ? ORDER BY updated_at DESC, id`), userID)
 	out := []Script{}
 	for rows.Next() {
 		var sc Script
-		if err := rows.Scan(&sc.ID, &sc.UserID, &sc.Name, &sc.SQL, &sc.Connection, &sc.Database, &sc.CreatedAt, &sc.UpdatedAt); err != nil {
+		if err := rows.Scan(&sc.ID, &sc.UserID, &sc.Name, &sc.SQL, &sc.Connection, &sc.Database, &sc.Chart, &sc.CreatedAt, &sc.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, sc)
 	}
 	return out, rows.Err()
+}
+
+// ScriptByID reads one of the account's scripts; another account's is not found.
+func (s *Store) ScriptByID(ctx context.Context, userID, id string) (Script, error) {
+	var sc Script
+	err := s.DB.QueryRowContext(ctx, s.Rebind(`SELECT id, user_id, name, sql_text, connection_id, database_name, chart, created_at, updated_at
+FROM db_script WHERE id = ? AND user_id = ?`), id, userID).
+		Scan(&sc.ID, &sc.UserID, &sc.Name, &sc.SQL, &sc.Connection, &sc.Database, &sc.Chart, &sc.CreatedAt, &sc.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Script{}, ErrNotFound
+	}
+	return sc, err
 }
 
 // SaveScript creates or updates one of the account's scripts. An id that
@@ -50,7 +68,12 @@ func (s *Store) SaveScript(ctx context.Context, userID string, in Script) (Scrip
 	in.UserID = userID
 	now := time.Now().UnixMilli()
 	var created int64
-	err := s.DB.QueryRowContext(ctx, s.Rebind(`SELECT created_at FROM db_script WHERE id = ? AND user_id = ?`), in.ID, userID).Scan(&created)
+	var chart string
+	err := s.DB.QueryRowContext(ctx, s.Rebind(`SELECT created_at, chart FROM db_script WHERE id = ? AND user_id = ?`), in.ID, userID).Scan(&created, &chart)
+	if in.KeepChart {
+		in.Chart = chart // a new script has none to keep: ""
+	}
+	in.KeepChart = false
 	switch {
 	case errors.Is(err, sql.ErrNoRows) && in.ID == "":
 		id, err := NewID()
@@ -78,8 +101,8 @@ func (s *Store) SaveScript(ctx context.Context, userID string, in Script) (Scrip
 		return Script{}, err
 	}
 	in.CreatedAt, in.UpdatedAt = created, now
-	_, err = s.DB.ExecContext(ctx, s.Rebind(`UPDATE db_script SET name = ?, sql_text = ?, connection_id = ?, database_name = ?, updated_at = ?
-WHERE id = ? AND user_id = ?`), in.Name, in.SQL, in.Connection, in.Database, in.UpdatedAt, in.ID, userID)
+	_, err = s.DB.ExecContext(ctx, s.Rebind(`UPDATE db_script SET name = ?, sql_text = ?, connection_id = ?, database_name = ?, chart = ?, updated_at = ?
+WHERE id = ? AND user_id = ?`), in.Name, in.SQL, in.Connection, in.Database, in.Chart, in.UpdatedAt, in.ID, userID)
 	if err != nil {
 		return Script{}, err
 	}
@@ -87,8 +110,8 @@ WHERE id = ? AND user_id = ?`), in.Name, in.SQL, in.Connection, in.Database, in.
 }
 
 func (s *Store) insertScript(ctx context.Context, in Script) error {
-	_, err := s.DB.ExecContext(ctx, s.Rebind(`INSERT INTO db_script (id, user_id, name, sql_text, connection_id, database_name, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)`), in.ID, in.UserID, in.Name, in.SQL, in.Connection, in.Database, in.CreatedAt, in.UpdatedAt)
+	_, err := s.DB.ExecContext(ctx, s.Rebind(`INSERT INTO db_script (id, user_id, name, sql_text, connection_id, database_name, chart, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`), in.ID, in.UserID, in.Name, in.SQL, in.Connection, in.Database, in.Chart, in.CreatedAt, in.UpdatedAt)
 	return err
 }
 

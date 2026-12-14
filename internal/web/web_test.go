@@ -45,6 +45,45 @@ func do(h http.Handler, method, target string, mod func(*http.Request)) *httptes
 	return w
 }
 
+// US-P4.2.2: the share page (SCR-DBW-SHARE) as the server answers it.
+func TestSharePage(t *testing.T) {
+	s := newServer(nil, fakeHealth{})
+	status := http.StatusOK
+	s.SetShareCheck(func(_ *http.Request, token string) int {
+		if token != "tok_-9" {
+			return http.StatusNotFound
+		}
+		return status
+	})
+	// AC3: an open link gets the page and no Referer leaves it.
+	w := do(s, "GET", "/share/tok_-9", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "db-web") {
+		t.Fatalf("open link: %d %q", w.Code, w.Body)
+	}
+	if rp := w.Header().Get("Referrer-Policy"); rp != "no-referrer" {
+		t.Fatalf("open link: Referrer-Policy %q", rp)
+	}
+	// AC4: a token that opens nothing is a 404 (the page itself, which says so).
+	w = do(s, "GET", "/share/nope", nil)
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "db-web") || w.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("unknown token: %d %q %v", w.Code, w.Body, w.Header())
+	}
+	// AC1: a private link without a session goes to the login page, the token after #.
+	status = http.StatusUnauthorized
+	w = do(s, "GET", "/share/tok_-9", nil)
+	loc := w.Header().Get("Location")
+	if w.Code != http.StatusFound || loc != "/login.html#next=%2Fshare%2Ftok_-9" || strings.Contains(loc, "?") {
+		t.Fatalf("private link signed out: %d Location %q", w.Code, loc)
+	}
+	if rp := w.Header().Get("Referrer-Policy"); rp != "no-referrer" {
+		t.Fatalf("login redirect: Referrer-Policy %q", rp)
+	}
+	// No check installed: no share opens.
+	if w := do(newServer(nil, fakeHealth{}), "GET", "/share/tok_-9", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("no share check: %d", w.Code)
+	}
+}
+
 func TestHealthzOK(t *testing.T) {
 	w := do(newServer(nil, fakeHealth{}), "GET", "/healthz", nil)
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"ok":true}` {

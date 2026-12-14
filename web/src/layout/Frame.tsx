@@ -81,7 +81,7 @@ export function Shell({ crumbs, actions, side, main, ctx, status, noCtx, noSide,
         <span className="dot" />Web Database
         {status}
         <span className="spacer" />
-        <a className="credit" href="https://melaio.com" target="_blank" rel="noopener noreferrer" title="Melaio">Made by Melaio <Icon name="heart" size={11} /></a>
+        <span className="credit">Made by Melaio <Icon name="heart" size={11} /></span>
       </div>
     </div>
   );
@@ -102,7 +102,7 @@ function SideEdge() {
   );
 }
 
-/** The web app's top bar: its two screens as real links (a middle click opens
+/** The web app's top bar: its screens as real links (a middle click opens
  *  one in a new window), Home being "/". */
 export function WebNav() {
   const view = useApp((s) => s.view);
@@ -114,6 +114,12 @@ export function WebNav() {
     <nav className="tabsbar webnav" aria-label="This server">
       <a className={tab(view.kind === "db")} href="/" onClick={open({ kind: "db" })} aria-current={view.kind === "db" ? "page" : undefined}>
         <Icon name="home" size={12} /><span>Home</span>
+      </a>
+      <a className={tab(view.kind === "boards")} href="/boards" onClick={open({ kind: "boards" })} aria-current={view.kind === "boards" ? "page" : undefined}>
+        <Icon name="chart" size={12} /><span>Dashboards</span>
+      </a>
+      <a className={tab(view.kind === "shares")} href="/shares" onClick={open({ kind: "shares" })} aria-current={view.kind === "shares" ? "page" : undefined}>
+        <Icon name="external" size={12} /><span>My shares</span>
       </a>
       {me?.isAdmin !== false && (
         <a className={tab(view.kind === "dbadmin")} href="/admin" onClick={open({ kind: "dbadmin" })} aria-current={view.kind === "dbadmin" ? "page" : undefined}>

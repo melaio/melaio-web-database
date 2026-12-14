@@ -13,9 +13,13 @@
  */
 
 import { connFolders, setConnFolder } from "./conn-folders";
+import { loginURL } from "./share";
 
 let csrf: string | null = null;
 let auth: Promise<void> | null = null;
+
+/** A share link's page (/share/<token>, US-P4.2.2): a public link opens signed out, so this page never sends a visitor to sign in by itself; ShareOpen does for a private link. */
+const onSharePage = () => location.pathname.startsWith("/share/");
 
 async function signedIn(): Promise<void> {
   if (csrf) return;
@@ -25,7 +29,7 @@ async function signedIn(): Promise<void> {
       if (res.ok) {
         const body = await res.json();
         csrf = typeof body?.csrfToken === "string" ? body.csrfToken : null;
-      } else if (res.status === 401) {
+      } else if (res.status === 401 && !onSharePage()) {
         // Not signed in: the app's login page, then back to the screen it was on.
         const next = encodeURIComponent(location.pathname + location.search + location.hash);
         location.replace(`/login.html?next=${next}`);
@@ -419,6 +423,29 @@ function dispatch(method: string, a: any[]): Promise<any> {
     case "DBSaveScript": return http("/api/db/scripts", a[0]);
     // API-DB-SCRIPT-DELETE
     case "DBDeleteScript": return http(`/api/db/scripts/${encodeURIComponent(a[0])}`, undefined, "DELETE");
+    // Dashboards (spec P3, FR-P3.3). API-DB-BOARD-LIST
+    case "DBBoards": return http("/api/db/boards", undefined, "GET");
+    // API-DB-BOARD-SAVE
+    case "DBSaveBoard": return http("/api/db/boards", a[0]);
+    // API-DB-BOARD-DELETE
+    case "DBDeleteBoard": return http(`/api/db/boards/${encodeURIComponent(a[0])}`, undefined, "DELETE");
+    // API-DB-BOARD-PEOPLE
+    case "DBBoardPeople": return http("/api/db/boards/people", undefined, "GET");
+    // API-DB-BOARD-RUN
+    case "DBRunBoard": return http(`/api/db/boards/${encodeURIComponent(a[0])}/run`, { tile: a[1], params: a[2], fresh: a[3] });
+    // Sharing rows (spec P4). API-PERM-ME: the switch and my grants decide the Share button.
+    case "ShareAccess": return http("/api/me/permissions", undefined, "GET");
+    // API-SHARE-CREATE
+    case "ShareCreate": return http("/api/shares", a[0]);
+    // API-SHARE-OPEN: a public link opens signed out; a private one sends a signed-out visitor to the login page and back (US-P4.2.2 AC1, AC2).
+    case "ShareOpen": return http(`/api/shares/${encodeURIComponent(a[0])}`, undefined, "GET").catch((e) => {
+      if (e?.status === 401) location.replace(loginURL(location.pathname));
+      throw e;
+    });
+    // API-SHARE-LIST: my share links (US-P4.2.3)
+    case "ShareList": return http("/api/shares", undefined, "GET");
+    // API-SHARE-DELETE: Remove (Stop for a ref link) one of my share links
+    case "ShareDelete": return http(`/api/shares/${encodeURIComponent(a[0])}`, undefined, "DELETE");
     case "DBPreviewDML": return http("/api/db/preview-dml", { connection: a[0], session: a[1], database: a[2], sql: a[3] }, "POST", a[4]);
     case "DBPlanEdits": return http("/api/db/plan-edits", { connection: a[0], ...a[1] });
     case "DBApply": return http("/api/db/apply", { connection: a[0], ...a[1] });
@@ -491,6 +518,7 @@ function dispatch(method: string, a: any[]): Promise<any> {
     case "DBTopTables": return http("/api/db/top-tables", { connection: a[0], database: a[1] });
     case "DBTerminate": return http("/api/db/terminate", { connection: a[0], database: a[1], pid: a[2], end: a[3] });
     case "CHMonitor": return http("/api/db/ch/monitor", { connection: a[0], database: a[1], view: a[2] });
+    case "CHQueryLog": return http("/api/db/ch/query-log", { ...a[3], connection: a[0], database: a[1], view: a[2] });
     case "CHKill": return http("/api/db/ch/kill", { connection: a[0], database: a[1], kind: a[2], id: a[3] });
     case "CHTableStats": return http("/api/db/ch/table-stats", { connection: a[0], database: a[1], schema: a[2], table: a[3] });
 

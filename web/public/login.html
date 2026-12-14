@@ -339,8 +339,9 @@
 <script>
   let setup = false;
   const $ = (id) => document.getElementById(id);
+  // Where to go after sign-in: ?next=, or #next= from a share link's page, whose token stays out of a query string (US-P4.2.2).
   const next = (() => {
-    const raw = new URLSearchParams(location.search).get("next") || "";
+    const raw = new URLSearchParams(location.search).get("next") || new URLSearchParams(location.hash.slice(1)).get("next") || "";
     return raw.startsWith("/") && !raw.startsWith("//") ? raw : "/";
   })();
 

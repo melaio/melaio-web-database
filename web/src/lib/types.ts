@@ -1435,7 +1435,9 @@ export interface DBTableInfo { schema: string; name: string; kind: "table" | "vi
 export type DBValue = string | number | boolean | null;
 export interface DBResultCol { name: string; type: string }
 /** One statement's result: rows (query), or rows changed (affected; -1 unknown). more: cut at the limit. */
-export interface DBResult { statement: string; columns: DBResultCol[]; rows: DBValue[][]; query?: boolean; affected: number; more?: boolean; ms: number; error?: string; /** where in the statement the engine says the error is: 1-based, in characters (PostgreSQL) */ errorPos?: number; /** MongoDB: the result as mongosh writes it — each document, or the value */ shell?: string[] | null; /** ClickHouse: what it read and wrote, under its query_id */ stats?: DBQueryStats }
+export interface DBResult { statement: string; columns: DBResultCol[]; rows: DBValue[][]; query?: boolean; affected: number; more?: boolean; ms: number; error?: string; /** where in the statement the engine says the error is: 1-based, in characters (PostgreSQL) */ errorPos?: number; /** MongoDB: the result as mongosh writes it — each document, or the value */ shell?: string[] | null; /** ClickHouse: what it read and wrote, under its query_id */ stats?: DBQueryStats; /** spec P5: the table's transform that shaped this result */ transform?: DBTransformNote }
+/** What a table's transform (spec P5) did to one result: applied, or skipped and why; rows before (total) and after its filter (kept). */
+export interface DBTransformNote { id: string; schema: string; table: string; version: number; applied: boolean; skipped?: string; total: number; kept: number; errors: number; error?: string }
 export interface DBQueryStats { queryId: string; readRows: number; readBytes: number; totalRows?: number; writtenRows?: number; writtenBytes?: number }
 /** A column the rows are sorted by, and its direction. */
 export interface DBSort { col: string; desc: boolean }
@@ -1452,7 +1454,23 @@ export interface DBEdit { op: "update" | "insert" | "delete"; key?: Record<strin
 /** A run of a query tab or a grid's save, kept in the app's database. rollback: the SQL that undoes a save; source: where it came from. */
 export interface DBHistoryEntry { id?: string; conn: string; database?: string; sql: string; at: number; ms?: number; error?: string; affected?: number; rollback?: string; source?: "editor" | "grid" | "ai" | "mcp" | "structure" | "sync" | "import" | "script" }
 /** A query the account saved on the server (API-DB-SCRIPT-*): where it runs, and when it last changed (Unix ms). */
-export interface DBSavedScript { id: string; name: string; sql: string; conn?: string; database?: string; updated: number }
+export interface DBSavedScript { id: string; name: string; sql: string; conn?: string; database?: string; updated: number; /** its chart (US-P3.2.1); saving: absent keeps the saved one, null clears it (it opens as the table) */ chart?: DBChart | null }
+/** A Script's chart as API-DB-SCRIPT-SAVE keeps it: the Chart view's type, X column ("": the row number), Y columns and series column; version: the format, 1. */
+export interface DBChart { version: 1; type: "line" | "bar" | "area" | "pie" | "number"; x: string; y: string[]; series?: string }
+/** A dashboard tile (spec P3, FR-P3.3): one of the owner's Scripts on the 12-column grid; name, chart, params: its Script's; gone: the Script was deleted. */
+export interface DBBoardTile { script: string; x: number; y: number; w: number; h: number; name?: string; chart?: DBChart | null; params?: string[]; gone?: boolean }
+/** Fills the :name parameter of every tile whose Script has it; value: the dashboard's own, until the viewer changes it. */
+export interface DBBoardFilter { name: string; label?: string; kind: "text" | "time"; value?: string }
+/** Who else sees a dashboard: account ids and role ids. */
+export interface DBBoardViewers { users: string[]; roles: string[] }
+/** A dashboard (API-DB-BOARD-LIST); viewers: its owner's only. */
+export interface DBBoard { id: string; name: string; owner: string; mine: boolean; tiles: DBBoardTile[]; filters: DBBoardFilter[]; viewers?: DBBoardViewers; updated: number }
+/** What API-DB-BOARD-SAVE takes: no id creates one. */
+export interface DBBoardSave { id?: string; name: string; tiles: { script: string; x: number; y: number; w: number; h: number }[]; filters: DBBoardFilter[]; viewers: DBBoardViewers }
+/** Who a dashboard can be shared with (API-DB-BOARD-PEOPLE). */
+export interface DBBoardPeople { users: { id: string; email: string }[]; roles: { id: string; name: string }[] }
+/** One tile's answer (API-DB-BOARD-RUN); at: when it was fetched (ms); cached: from the 5-minute cache. */
+export interface DBBoardRun { result: DBResult; at: number; cached: boolean }
 /** A column rule, kept in the app's database: columns named like pattern (* matches anything) go first or last in the Data grid, or are hidden or blurred until picked. */
 export interface DBColRule { pattern: string; place: "first" | "last" | "hide" | "blur" }
 export type DBImportFormat = "csv" | "tsv" | "json" | "jsonl" | "xlsx";
@@ -1484,6 +1502,13 @@ export interface CHMutation { table: string; id: string; command: string; create
 export interface CHMerge { table: string; ms: number; progress: number; parts: number; rows: number; bytes: number; memory: number; mutation: boolean; result: string }
 export interface CHTableStorage { name: string; engine: string; rows: number; bytes: number; compressed: number; uncompressed: number; parts: number; partitions: number; maxParts: number; changed?: string }
 export interface CHMonRows { queries: CHQuery; mutations: CHMutation; merges: CHMerge; storage: CHTableStorage }
+/** A query that ran, from system.query_log (API-DB-CH-QUERYLOG, view history): db the database it ran in, cut its text longer than kept, indexes the data skipping indexes it used, comment its log_comment. */
+export interface CHLogEntry { at: string; id: string; kind: string; db: string; ms: number; readRows: number; readBytes: number; resultRows: number; writtenRows: number; memory: number; error?: string; query: string; cut?: boolean; comment?: string; indexes?: string[]; hash: string }
+/** Queries alike but for their literals, summed up by normalized_query_hash (view top). */
+export interface CHTopQuery { hash: string; query: string; count: number; totalMs: number; avgMs: number; maxMs: number; peakMemory: number; readRows: number; errors: number; last: string }
+/** History's filters: hours back (7 days at most), only failed, only mine; top: what to rank by. */
+export interface CHLogReq { hours: number; errors?: boolean; mine?: boolean; sort?: "time" | "memory" | "errors" | "count" }
+export interface CHLogRows { history: CHLogEntry; top: CHTopQuery }
 /** A ClickHouse table's Info page: engine and keys, its active parts summed up (maxParts: the most in one partition), each column's size and codec, the latest 200 partitions. */
 export interface CHColumnStats { name: string; type: string; codec?: string; compressed: number; uncompressed: number }
 export interface CHPartition { partition: string; rows: number; bytes: number; parts: number }

@@ -32,9 +32,12 @@ type tab struct {
 	lastUsed time.Time
 }
 
-// Handle is one open database for a (user, connection, profile).
+// Handle is one open database for a (user, connection, profile). A handle
+// with Share set is the one a ref share link holds (US-P4.3.3): it is kept
+// apart from its sharer's own, so stopping the link closes it and nothing else.
 type Handle struct {
 	UserID, Connection, Profile string
+	Share                       string // the ref share link holding it; "" for a user's own
 	DB                          *dbc.DB
 	ReadOnly                    bool
 	Info                        Info
@@ -87,6 +90,16 @@ func key(userID, connection, profile string) string {
 	return userID + "\x00" + connection + "\x00" + profile
 }
 
+func shareKey(shareID string) string { return "share\x00" + shareID }
+
+// key is where the registry keeps h: its share's, or its user's.
+func (h *Handle) key() string {
+	if h.Share != "" {
+		return shareKey(h.Share)
+	}
+	return key(h.UserID, h.Connection, h.Profile)
+}
+
 // Owner reports which user a query-tab id belongs to (AC3).
 func (r *Registry) Owner(clientID string) (string, bool) {
 	r.mu.Lock()
@@ -116,7 +129,7 @@ func (r *Registry) Put(h *Handle) *Handle {
 		_ = h.close()
 		return h
 	}
-	k := key(h.UserID, h.Connection, h.Profile)
+	k := h.key()
 	if old := r.handles[k]; old != nil && !old.closed {
 		r.mu.Unlock()
 		_ = h.close()
@@ -125,6 +138,33 @@ func (r *Registry) Put(h *Handle) *Handle {
 	r.handles[k] = h
 	r.mu.Unlock()
 	return h
+}
+
+// Share returns the live handle a ref share link holds and marks it used.
+func (r *Registry) Share(shareID string) (*Handle, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := r.handles[shareKey(shareID)]
+	if h == nil || h.closed {
+		return nil, false
+	}
+	h.lastUsed = time.Now()
+	return h, true
+}
+
+// CloseShare closes the handle a ref share link holds and drops it from the
+// registry (US-P4.3.3); it reports whether there was one.
+func (r *Registry) CloseShare(shareID string) bool {
+	r.mu.Lock()
+	k := shareKey(shareID)
+	h := r.handles[k]
+	delete(r.handles, k)
+	r.mu.Unlock()
+	if h == nil || h.closed {
+		return false
+	}
+	_ = h.close()
+	return true
 }
 
 // Touch marks a handle used.
@@ -196,12 +236,13 @@ func (r *Registry) EndSession(userID, connection, clientID string) error {
 	return nil
 }
 
-// CloseConnection closes the user's handles on a connection.
+// CloseConnection closes the user's handles on a connection; the handles of
+// their ref share links stay open.
 func (r *Registry) CloseConnection(userID, connection string) int {
 	r.mu.Lock()
 	var closing []*Handle
 	for k, h := range r.handles {
-		if h.UserID == userID && h.Connection == connection && !h.closed {
+		if h.UserID == userID && h.Connection == connection && h.Share == "" && !h.closed {
 			delete(r.handles, k)
 			closing = append(closing, h)
 		}
@@ -218,12 +259,13 @@ func (r *Registry) CloseConnection(userID, connection string) int {
 	return len(closing)
 }
 
-// OpenIDs lists the connections userID has open, sorted.
+// OpenIDs lists the connections userID has open, sorted; their ref share
+// links' handles are not theirs to see open.
 func (r *Registry) OpenIDs(userID string) []string {
 	r.mu.Lock()
 	seen := map[string]bool{}
 	for _, h := range r.handles {
-		if h.UserID == userID && !h.closed {
+		if h.UserID == userID && h.Share == "" && !h.closed {
 			seen[h.Connection] = true
 		}
 	}

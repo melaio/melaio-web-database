@@ -63,6 +63,7 @@ type API struct {
 	files       *files.Store
 	mail        Mailer
 	ops         *ops.Service
+	refs        *refRuns
 	redisMu     sync.Mutex
 	redisSubs   map[string]*redisSub
 	stopSweep   chan struct{}
@@ -84,12 +85,15 @@ func New(cfg *config.Config, st *store.Store, srv *web.Server) *API {
 		events:     ws.NewHub(),
 		redisSubs:  make(map[string]*redisSub),
 		stopSweep:  make(chan struct{}),
+		refs:       newRefRuns(),
 	}
 	a.files = files.New(filepath.Join(cfg.DataDirOrDefault(), "tmp"), files.DefaultTTL, cfg.MaxUploadBytesOrDefault())
 	srv.SetAudit(st.WriteAudit)
 	for _, ep := range a.endpoints() {
 		srv.Handle(ep.route, ep.handler)
 	}
+	// SCR-DBW-SHARE: what a share link's page answers (US-P4.2.2).
+	srv.SetShareCheck(a.sharePageStatus)
 
 	var box *secret.Box
 	if len(cfg.MasterKey) > 0 {
@@ -241,6 +245,17 @@ func (a *API) endpoints() []endpoint {
 		{web.Route{ID: "API-DB-ES-REQUEST", Pattern: "POST /api/db/es/request", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.esRequest)},
 		// API-PERM-ME
 		{web.Route{ID: "API-PERM-ME", Pattern: "GET /api/me/permissions", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.myPermissions)},
+		// API-SHARE-SETTINGS: the server-wide share switch (US-P4.1.1)
+		{web.Route{ID: "API-SHARE-SETTINGS", Pattern: "GET /api/share/settings", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.shareSettings)},
+		{web.Route{ID: "API-SHARE-SETTINGS", Pattern: "PUT /api/share/settings", Access: web.AccessAdmin}, a.guarded(true, a.shareSettings)},
+		// API-SHARE-CREATE: a snapshot link of rows picked in a query result (US-P4.2.1)
+		{web.Route{ID: "API-SHARE-CREATE", Pattern: "POST /api/shares", Access: web.AccessUser}, a.guarded(true, a.shareCreate)},
+		// API-SHARE-OPEN: what a share link opens; a public link needs no session
+		{web.Route{ID: "API-SHARE-OPEN", Pattern: "GET /api/shares/{token}", Access: web.AccessPublic}, http.HandlerFunc(a.shareOpen)},
+		// API-SHARE-LIST: my share links (US-P4.2.3)
+		{web.Route{ID: "API-SHARE-LIST", Pattern: "GET /api/shares", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.shareList)},
+		// API-SHARE-DELETE: remove (stop) one of my share links (US-P4.2.3)
+		{web.Route{ID: "API-SHARE-DELETE", Pattern: "DELETE /api/shares/{id}", Access: web.AccessUser}, a.guarded(true, a.shareDelete)},
 		// API-AUDIT-LIST: reading the log must not grow it
 		{web.Route{ID: "API-AUDIT-LIST", Pattern: "GET /api/audit", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.listAudit)},
 		// API-AUDIT-EXPORT
@@ -303,6 +318,8 @@ func (a *API) endpoints() []endpoint {
 		{web.Route{ID: "API-DB-CH-MONITOR", Pattern: "POST /api/db/ch/monitor", Access: web.AccessFunction, Function: string(authz.Monitor), Quiet: true}, a.guarded(true, a.dbCHMonitor)},
 		// API-DB-CH-TABLE-STATS: a ClickHouse table's Info page
 		{web.Route{ID: "API-DB-CH-TABLE-STATS", Pattern: "POST /api/db/ch/table-stats", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.dbCHTableStats)},
+		// API-DB-CH-QUERYLOG: a ClickHouse database's History and Top queries (system.query_log)
+		{web.Route{ID: "API-DB-CH-QUERYLOG", Pattern: "POST /api/db/ch/query-log", Access: web.AccessFunction, Function: string(authz.Monitor)}, a.guarded(true, a.dbCHQueryLog)},
 		// API-DB-CH-KILL
 		{web.Route{ID: "API-DB-CH-KILL", Pattern: "POST /api/db/ch/kill", Access: web.AccessFunction, Function: string(authz.Terminate)}, a.guarded(true, a.dbCHKill)},
 		// API-DB-EXPORT
@@ -385,6 +402,22 @@ func (a *API) endpoints() []endpoint {
 		{web.Route{ID: "API-DB-SCRIPT-SAVE", Pattern: "POST /api/db/scripts", Access: web.AccessUser}, a.guarded(true, a.dbScriptSave)},
 		// API-DB-SCRIPT-DELETE
 		{web.Route{ID: "API-DB-SCRIPT-DELETE", Pattern: "DELETE /api/db/scripts/{id}", Access: web.AccessUser}, a.guarded(true, a.dbScriptDelete)},
+		// API-DB-BOARD-LIST: dashboards the account owns or views (spec P3)
+		{web.Route{ID: "API-DB-BOARD-LIST", Pattern: "GET /api/db/boards", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.dbBoardList)},
+		// API-DB-BOARD-PEOPLE: accounts and roles a dashboard can be shared with
+		{web.Route{ID: "API-DB-BOARD-PEOPLE", Pattern: "GET /api/db/boards/people", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.dbBoardPeople)},
+		// API-DB-BOARD-SAVE
+		{web.Route{ID: "API-DB-BOARD-SAVE", Pattern: "POST /api/db/boards", Access: web.AccessUser}, a.guarded(true, a.dbBoardSave)},
+		// API-DB-BOARD-DELETE
+		{web.Route{ID: "API-DB-BOARD-DELETE", Pattern: "DELETE /api/db/boards/{id}", Access: web.AccessUser}, a.guarded(true, a.dbBoardDelete)},
+		// API-DB-BOARD-RUN: one tile, for the viewer (their permissions, read only, cached)
+		{web.Route{ID: "API-DB-BOARD-RUN", Pattern: "POST /api/db/boards/{id}/run", Access: web.AccessUser}, a.guarded(true, a.dbBoardRun)},
+		// API-DB-TRANSFORM-LIST: a connection's per-table transforms (spec P5, admin only)
+		{web.Route{ID: "API-DB-TRANSFORM-LIST", Pattern: "GET /api/db/transforms", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.dbTransformList)},
+		// API-DB-TRANSFORM-SAVE
+		{web.Route{ID: "API-DB-TRANSFORM-SAVE", Pattern: "POST /api/db/transforms", Access: web.AccessAdmin}, a.guarded(true, a.dbTransformSave)},
+		// API-DB-TRANSFORM-DELETE
+		{web.Route{ID: "API-DB-TRANSFORM-DELETE", Pattern: "DELETE /api/db/transforms/{id}", Access: web.AccessAdmin}, a.guarded(true, a.dbTransformDelete)},
 		// API-DB-OPERATION-RETENTION
 		{web.Route{ID: "API-DB-OPERATION-RETENTION", Pattern: "GET /api/db/operation-retention", Access: web.AccessAdmin, Quiet: true}, a.guarded(false, a.dbOperationRetention)},
 		{web.Route{ID: "API-DB-OPERATION-RETENTION", Pattern: "PUT /api/db/operation-retention", Access: web.AccessAdmin}, a.guarded(true, a.dbOperationRetention)},

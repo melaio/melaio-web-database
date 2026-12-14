@@ -31,6 +31,9 @@ export type ConnectionTestResult = { profile: string; ok: boolean; version?: str
 export type AuditEntry = { ts: string; user: string; email: string; ip: string; apiId: string; connection: string; database: string; function: string; profile: string; statement: string; result: string; rows: number; durationMs: number };
 export type AuditFilter = { user?: string; connection?: string; function?: string; result?: string; from?: string; to?: string; limit?: number };
 export type RoleTarget = { userId: string };
+export type TransformColumn = { name: string; expr: string };
+export type AdminTransform = { id: string; connection: string; schema: string; table: string; columns?: TransformColumn[]; filter?: string; version: number; updatedBy: string; updatedAt: number };
+export type TransformInput = { connection: string; schema: string; table: string; columns?: TransformColumn[]; filter?: string };
 
 export class ApiError extends Error {
   readonly status: number;
@@ -130,6 +133,11 @@ export type AdminApi = {
   downloadAudit(filter: AuditFilter, name?: string): Promise<void>;
   retention(): Promise<number>;
   setRetention(days: number): Promise<number>;
+  shareEnabled(): Promise<boolean>;
+  setShareEnabled(enabled: boolean): Promise<boolean>;
+  transforms(connection: string): Promise<AdminTransform[]>;
+  saveTransform(input: TransformInput): Promise<AdminTransform>;
+  deleteTransform(id: string): Promise<void>;
 };
 
 export const adminApi: AdminApi = {
@@ -165,4 +173,13 @@ export const adminApi: AdminApi = {
   },
   retention: () => req<{ days: number }>("API-DB-OPERATION-RETENTION", "/api/db/operation-retention").then((r) => r.days),
   setRetention: (days) => req<{ days: number }>("API-DB-OPERATION-RETENTION", "/api/db/operation-retention", "PUT", { days }).then((r) => r.days),
+  // API-SHARE-SETTINGS
+  shareEnabled: () => req<{ enabled: boolean }>("API-SHARE-SETTINGS", "/api/share/settings").then((r) => r.enabled),
+  setShareEnabled: (enabled) => req<{ enabled: boolean }>("API-SHARE-SETTINGS", "/api/share/settings", "PUT", { enabled }).then((r) => r.enabled),
+  // API-DB-TRANSFORM-LIST
+  transforms: (connection) => req<AdminTransform[]>("API-DB-TRANSFORM-LIST", `/api/db/transforms?connection=${encodeURIComponent(connection)}`),
+  // API-DB-TRANSFORM-SAVE
+  saveTransform: (input) => req<AdminTransform>("API-DB-TRANSFORM-SAVE", "/api/db/transforms", "POST", input),
+  // API-DB-TRANSFORM-DELETE
+  deleteTransform: (id) => req<{ ok: boolean }>("API-DB-TRANSFORM-DELETE", `/api/db/transforms/${encodeURIComponent(id)}`, "DELETE").then(() => undefined),
 };

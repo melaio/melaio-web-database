@@ -9,14 +9,16 @@ import { Screen } from "./parts";
 import { AuditPanel } from "./AuditPanel";
 import { ConnectionsPanel } from "./ConnectionsPanel";
 import { RolesPanel } from "./RolesPanel";
+import { TransformsPanel } from "./TransformsPanel";
 import { UsersPanel } from "./UsersPanel";
 
-type Tab = "users" | "roles" | "connections" | "audit";
+type Tab = "users" | "roles" | "connections" | "transforms" | "audit";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "users", label: "Users" },
   { id: "roles", label: "Roles" },
   { id: "connections", label: "Connections" },
+  { id: "transforms", label: "Transforms" },
   { id: "audit", label: "Audit" },
 ];
 
@@ -57,6 +59,7 @@ export function DatabaseAdminScreen({ tab: initial = "users" }: { tab?: Tab } = 
             {tab === "users" ? <UsersPanel me={me} /> : null}
             {tab === "roles" ? <RolesPanel /> : null}
             {tab === "connections" ? <ConnectionsPanel /> : null}
+            {tab === "transforms" ? <TransformsPanel /> : null}
             {tab === "audit" ? <AuditPanel /> : null}
           </main>
         </>

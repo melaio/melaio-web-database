@@ -7,6 +7,7 @@ import { create } from "zustand";
 import { api, errMsg } from "../lib/ipc";
 import type { DBColRule, DBDriver, DBHistoryEntry, DBInfo, DBSavedScript, DBSchema, DBSort, VaultEntry } from "../lib/types";
 import { snippetsOf, type SqlSnippet, type SqlSuggest } from "../lib/sqltables";
+import { chartFromSaved, chartToSaved, type ChartConfig } from "../lib/chart";
 import { useApp, type View } from "./shell";
 import { useVault } from "./conns";
 import { brokerOf } from "./brokers";
@@ -145,10 +146,11 @@ export interface DBTab {
   /** a query tab's SQL */ sql?: string;
   /** a query tab's schema (PostgreSQL) or database, picked above the editor; none: where the connection starts */ db?: string;
   /** a diagram tab's tables (none: all of the schema's) */ tables?: string[];
-  /** a monitor tab's view (PostgreSQL: its sessions, locks, or a dashboard of its counters; ClickHouse: its queries, mutations, merges or storage) */ mon?: "sessions" | "locks" | "dashboard" | "queries" | "mutations" | "merges" | "storage";
+  /** a monitor tab's view (PostgreSQL: its sessions, locks, or a dashboard of its counters; ClickHouse: its queries, mutations, merges, storage, history or top queries) */ mon?: "sessions" | "locks" | "dashboard" | "queries" | "mutations" | "merges" | "storage" | "history" | "top";
   /** a table tab's columns hidden from the grid (none: what the column rules hide) */ hidden?: string[];
   /** a table tab's columns whose values are blurred until viewed (none: what the column rules blur) */ blurred?: string[];
   /** a query tab editing one of My scripts */ scriptId?: string;
+  /** a query tab's result shown as a chart, and how (none: the table); its Script saves it (US-P3.2.1) */ chart?: ChartConfig;
   /** a table tab shown in the table's own column order (the column rules off) */ raw?: boolean;
   /** a MongoDB table tab shown as the grid (else its documents whole, as Compass shows them) */ grid?: boolean;
   /** a table tab's filter (WHERE, or MongoDB's filter document), as applied */ where?: string;
@@ -172,7 +174,7 @@ export interface AggStage { op: string; body: string; off?: boolean }
 export type RedisPage = "browser" | "workbench" | "analysis" | "pubsub";
 
 /** An Elasticsearch tab's pages, as Kibana's tools have them. */
-export type ESPage = "cluster" | "indices" | "console";
+export type ESPage = "cluster" | "indices" | "shards" | "templates" | "snapshots" | "console";
 
 /** A column rule: columns named like pattern (* matches anything) go first or last in the Data grid, or are hidden until picked. */
 export type ColRule = DBColRule;
@@ -640,8 +642,8 @@ export const useDB = create<DBState>((set, get) => ({
     if (!t || t.kind !== "query" || !(t.sql ?? "").trim()) return undefined;
     const old = t.scriptId ? get().scripts.find((s) => s.id === t.scriptId) : undefined;
     const next: DBScript = old && (!name || name === old.name)
-      ? { ...old, sql: t.sql ?? "", conn: t.conn, database: t.database }
-      : { id: "s" + newId(), name: name || t.title, sql: t.sql ?? "", conn: t.conn, database: t.database, updated: 0 };
+      ? { ...old, sql: t.sql ?? "", conn: t.conn, database: t.database, chart: chartToSaved(t.chart) }
+      : { id: "s" + newId(), name: name || t.title, sql: t.sql ?? "", conn: t.conn, database: t.database, chart: chartToSaved(t.chart), updated: 0 };
     try {
       const s = await api.dbSaveScript(next);
       if (old) set({ scripts: get().scripts.map((x) => (x.id === s.id ? s : x)) });
@@ -658,7 +660,7 @@ export const useDB = create<DBState>((set, get) => ({
     const open = get().tabs.find((x) => x.scriptId === id);
     if (open) { set({ active: open.id }); return; }
     const tid = newId();
-    set({ tabs: [...get().tabs, { id: tid, conn, kind: "query", database: s.conn === conn ? s.database : undefined, sql: s.sql, title: s.name, scriptId: id }], active: tid });
+    set({ tabs: [...get().tabs, { id: tid, conn, kind: "query", database: s.conn === conn ? s.database : undefined, sql: s.sql, title: s.name, scriptId: id, chart: chartFromSaved(s.chart) }], active: tid });
   },
   renameScript(id, name) {
     const s = get().scripts.find((x) => x.id === id);

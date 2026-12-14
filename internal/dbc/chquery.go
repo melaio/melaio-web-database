@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,12 +38,53 @@ func (s *QueryStats) add(p *clickhouse.Progress) {
 	s.WrittenBytes += p.WroteBytes
 }
 
-// chQueryCtx tags a statement with its own query_id and gathers its progress.
-func chQueryCtx(ctx context.Context) (context.Context, *QueryStats) {
+// chQueryCtx tags a statement with its own query_id and gathers its progress;
+// settings go with it.
+func chQueryCtx(ctx context.Context, settings clickhouse.Settings) (context.Context, *QueryStats) {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)
 	s := &QueryStats{QueryID: "melaio-" + hex.EncodeToString(b)}
-	return clickhouse.Context(ctx, clickhouse.WithQueryID(s.QueryID), clickhouse.WithProgress(s.add)), s
+	return clickhouse.Context(ctx, clickhouse.WithQueryID(s.QueryID), clickhouse.WithProgress(s.add), clickhouse.WithSettings(settings)), s
+}
+
+type logCommentKey struct{}
+
+// LogComment is what a statement run for a Melaio account says in
+// system.query_log's log_comment, so History can show one account's own
+// (US-P2.3.3).
+func LogComment(userID string) string { return "melaio:" + userID }
+
+// WithLogComment: the ClickHouse statements Exec runs under ctx go to
+// system.query_log with comment as their log_comment.
+func WithLogComment(ctx context.Context, comment string) context.Context {
+	return context.WithValue(ctx, logCommentKey{}, comment)
+}
+
+// SetReadOnly holds a ClickHouse connection read only on the server: every
+// statement of a query tab (Exec) goes with readonly=1, so ClickHouse itself
+// refuses writes and DDL whatever the statement check made of them
+// (US-P2.1.1). Set once, before the handle is shared. Other engines: no effect.
+func (d *DB) SetReadOnly(on bool) { d.chRO = on }
+
+// chSettings is what goes with a query tab's statement on ClickHouse.
+func (d *DB) chSettings(ctx context.Context) clickhouse.Settings {
+	s := clickhouse.Settings{}
+	if d.chRO {
+		s["readonly"] = 1
+	}
+	if c, _ := ctx.Value(logCommentKey{}).(string); c != "" {
+		s["log_comment"] = c
+	}
+	return s
+}
+
+// chSettingsRefused: ClickHouse refused the settings sent with a statement
+// because its user is read only on the server already (readonly there allows
+// no setting change). That user can't write anyway: the statement runs again
+// without them. A constraint violation (another code) is not retried.
+func chSettingsRefused(err error) bool {
+	var ex *clickhouse.Exception
+	return errors.As(err, &ex) && ex.Code == 164 && strings.Contains(ex.Message, "Cannot modify")
 }
 
 // chKillQuery stops a statement its tab gave up on (Stop): without it ClickHouse

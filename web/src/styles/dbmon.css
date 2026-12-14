@@ -70,3 +70,6 @@
 .ch-keys dd { margin: 0; color: var(--fg); word-break: break-word; }
 .mon-box .dbx-grid-wrap { max-height: 420px; }
 .mon-bar .v { color: var(--fg-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mon-row { cursor: pointer; }
+.mon-detail td { background: var(--bg-2, transparent); padding: 10px 12px; }
+.mon-detail pre { margin: 8px 0 0; max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: var(--fs-sm); }

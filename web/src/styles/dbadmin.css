@@ -131,6 +131,14 @@
 .dbadmin-panel-head .dbadmin-actions { margin-left: auto; }
 .dbadmin-headtext { display: grid; gap: 2px; min-width: 0; }
 .dbadmin-note { margin: 0; color: var(--fg-3); font-size: var(--fs-xs); line-height: 1.4; }
+/* SCR-DBW-ADMIN-TRANSFORMS: the not-a-security-layer line, and the form's rows. */
+.dbadmin-notice { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--border-strong); border-left: 3px solid var(--warn, var(--brand)); border-radius: var(--radius); background: var(--bg-input); color: var(--fg-2); font-size: var(--fs-sm); line-height: 1.4; }
+.dbadmin-transform-cols { flex: 1 1 100%; display: grid; gap: 6px; margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); }
+.dbadmin-transform-cols legend { padding: 0 4px; font-size: var(--fs-xs); color: var(--fg-2); }
+.dbadmin-transform-col { display: grid; grid-template-columns: minmax(120px, 200px) 1fr auto; gap: 6px; }
+.dbadmin-transform-cols > .btn { justify-self: start; }
+.dbadmin-transform-filter { flex: 1 1 100%; }
+.dbadmin-transform-form .mono { font-family: var(--font-mono); }
 .dbadmin-table { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .dbadmin-table th { position: sticky; top: 0; z-index: 1; background: var(--bg-panel); }
 .dbadmin-table td { vertical-align: middle; }
