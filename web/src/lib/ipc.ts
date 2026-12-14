@@ -42,7 +42,7 @@ import type { ForgeNote } from "./types";
 import type { BenchPlan, BenchReq, BenchTask, EfficiencyReport, EfficiencyReq, Experiment, ExperimentDecision, ExperimentReq, IngestStatus, Insight, InsightsReq, SetupChange, SetupTimeline, SetupTimelineReq } from "./types";
 import type { DocAITemplates, DocAIStartReq, DocAIRun, DocAIActReq, DocAIPlan, DocAIPlanReq, DocAIStaleDoc, DocAIStyle } from "./docai-types";
 import type { CHLogReq, CHLogRows, CHMonRows, CHTableStats, DBDashStats, DBLockRow, DBScriptReq, DBScriptRes, DBSession, DBTableSize } from "./types";
-import type { DBAIReq, DBAIRes, DBAskEvent, DBBoard, DBBoardPeople, DBBoardRun, DBBoardSave, DBColRule, DBEditReq, DBExportReq, DBExportRes, DBHistoryEntry, DBInfo, DBPlan, DBResult, DBRowsReq, DBSavedScript, DBSchema, DBSchemaDiff, DBSchemaObject, DBSearchReq, DBSearchRes, DBStmt, DBSyncReq, DBTableDraft, DBTableInfo } from "./types";
+import type { DBAIReq, DBAIRes, DBAskEvent, DBColRule, DBEditReq, DBExportReq, DBExportRes, DBHistoryEntry, DBInfo, DBPlan, DBResult, DBRowsReq, DBSavedScript, DBSchema, DBSchemaDiff, DBSchemaObject, DBSearchReq, DBSearchRes, DBStmt, DBSyncReq, DBTableDraft, DBTableInfo } from "./types";
 import type { MyShare, ShareAccess, ShareCreateReq, ShareCreated, ShareOpened } from "./share";
 import type { DBAnalyzeMaskReq, DBAnalyzeMaskRes, DBAnalyzeSeedReq, DBAnalyzeSeedRes, DBAnalyzeSubsetReq, DBAnalyzeSubsetRes, DBAnalyzeTransferReq, DBAnalyzeTransferRes, DBCompareReq, DBCompareRes, DBDumpReq, DBDumpRes, DBExportMaskReq, DBExportMaskRes, DBImportOpts, DBImportPreview, DBImportReq, DBImportRes, DBMaskKeyReq, DBMaskKeyRes, DBMaskPreview, DBOperationRun, DBPreviewMaskReq, DBPreviewSubsetReq, DBRecipe, DBRecipeFile, DBRecipeImportReq, DBRecipeImportRes, DBSeedExportReq, DBSeedPreview, DBStartOperationReq, DBSubsetPreview, DBTransferReq, DBTransferRes } from "./types";
 import type { ESRequest, ESResponse, RedisCmdReq, RedisExecRes, RedisInfo, RedisKeyReq, RedisKeyValue, RedisScanReq, RedisScanRes, RedisSubState, RedisValue, S3Bucket, S3BucketList, S3CopyReq, S3DeleteReq, S3Drop, S3Event, S3ListReq, S3MetaReq, S3ObjectHead, S3ObjectList, S3Preview, S3PresignReq, S3RenameReq, S3TagsReq, S3TransferReq } from "./types";
@@ -1186,16 +1186,6 @@ export interface Api {
   dbSaveScript(s: DBSavedScript): Promise<DBSavedScript>;
   /** Removes one (API-DB-SCRIPT-DELETE). */
   dbDeleteScript(id: string): Promise<void>;
-  /** The dashboards I own or that are shared with me (API-DB-BOARD-LIST). */
-  dbBoards(): Promise<DBBoard[]>;
-  /** Creates or changes one of mine (API-DB-BOARD-SAVE). */
-  dbSaveBoard(b: DBBoardSave): Promise<DBBoard>;
-  /** Removes one of mine (API-DB-BOARD-DELETE). */
-  dbDeleteBoard(id: string): Promise<void>;
-  /** The accounts and roles a dashboard can be shared with (API-DB-BOARD-PEOPLE). */
-  dbBoardPeople(): Promise<DBBoardPeople>;
-  /** Runs one tile for me, with the filter values given (API-DB-BOARD-RUN); fresh: past the cache. */
-  dbRunBoard(id: string, tile: number, params: Record<string, string>, fresh: boolean): Promise<DBBoardRun>;
   /** What lets me share (API-PERM-ME: the server-wide switch and my grants); undefined where there is no sharing (the desktop app). */
   shareAccess(): Promise<ShareAccess | undefined>;
   /** A snapshot link of picked rows (API-SHARE-CREATE). */
@@ -2625,11 +2615,6 @@ const wailsApi: Api = {
   dbScripts: () => call<DBSavedScript[] | null>("DBScripts").then((x) => x ?? []).catch(dbErr),
   dbSaveScript: (s) => call<DBSavedScript>("DBSaveScript", s).catch(dbErr),
   dbDeleteScript: (id) => call<void>("DBDeleteScript", id).catch(dbErr),
-  dbBoards: () => list(call<DBBoard[] | null>("DBBoards")).catch(dbErr),
-  dbSaveBoard: (b) => call<DBBoard>("DBSaveBoard", b).catch(dbErr),
-  dbDeleteBoard: (id) => call<void>("DBDeleteBoard", id).catch(dbErr),
-  dbBoardPeople: () => call<DBBoardPeople>("DBBoardPeople").catch(dbErr),
-  dbRunBoard: (id, tile, params, fresh) => call<DBBoardRun>("DBRunBoard", id, tile, params, fresh).then((x) => ({ ...x, result: fixResult(x.result) })).catch(dbErr),
   shareAccess: () => call<ShareAccess>("ShareAccess").catch(() => undefined),
   shareCreate: (q) => call<ShareCreated>("ShareCreate", q),
   shareOpen: (token) => call<ShareOpened>("ShareOpen", token).then((s) => ({ ...s, columns: s.columns ?? [], rows: s.rows ?? [], masked: s.masked ?? [] })),

@@ -74,7 +74,7 @@ try {
     const nextOf = (loc) => new Function("location", "URLSearchParams", `return ${m[1]};`)(loc, URLSearchParams);
     ok(nextOf({ search: "", hash: "#next=%2Fshare%2Fabc_-9" }) === "/share/abc_-9", "login.html: back to the share link after sign-in");
     ok(nextOf({ search: "", hash: "#next=%2F%2Fevil.example" }) === "/", "login.html: an address off this server is refused");
-    ok(nextOf({ search: "?next=%2Fboards", hash: "" }) === "/boards", "login.html: ?next= still works");
+    ok(nextOf({ search: "?next=%2Fshares", hash: "" }) === "/shares", "login.html: ?next= still works");
   }
 
   // AC1, AC2 in the browser runtime: on a share page, signed out.

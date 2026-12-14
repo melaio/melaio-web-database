@@ -7,8 +7,7 @@ import { pathOf, routeOf } from "../lib/route";
 /** The screens this server has: the Database workspace and its administration. */
 export type View =
   | { kind: "db"; conn?: string; tab?: string }
-  | { kind: "dbadmin"; tab?: "users" | "roles" | "connections" | "transforms" | "audit" }
-  | { kind: "boards"; id?: string }
+  | { kind: "dbadmin"; tab?: "users" | "roles" | "connections" | "transforms" | "audit" | "settings" }
   | { kind: "share"; token: string }
   | { kind: "shares" }
   | { kind: "explain" }

@@ -1458,20 +1458,6 @@ export interface DBHistoryEntry { id?: string; conn: string; database?: string; 
 export interface DBSavedScript { id: string; name: string; sql: string; conn?: string; database?: string; updated: number; /** its chart (US-P3.2.1); saving: absent keeps the saved one, null clears it (it opens as the table) */ chart?: DBChart | null }
 /** A Script's chart as API-DB-SCRIPT-SAVE keeps it: the Chart view's type, X column ("": the row number), Y columns and series column; version: the format, 1. */
 export interface DBChart { version: 1; type: "line" | "bar" | "area" | "pie" | "number"; x: string; y: string[]; series?: string }
-/** A dashboard tile (spec P3, FR-P3.3): one of the owner's Scripts on the 12-column grid; name, chart, params: its Script's; gone: the Script was deleted. */
-export interface DBBoardTile { script: string; x: number; y: number; w: number; h: number; name?: string; chart?: DBChart | null; params?: string[]; gone?: boolean }
-/** Fills the :name parameter of every tile whose Script has it; value: the dashboard's own, until the viewer changes it. */
-export interface DBBoardFilter { name: string; label?: string; kind: "text" | "time"; value?: string }
-/** Who else sees a dashboard: account ids and role ids. */
-export interface DBBoardViewers { users: string[]; roles: string[] }
-/** A dashboard (API-DB-BOARD-LIST); viewers: its owner's only. */
-export interface DBBoard { id: string; name: string; owner: string; mine: boolean; tiles: DBBoardTile[]; filters: DBBoardFilter[]; viewers?: DBBoardViewers; updated: number }
-/** What API-DB-BOARD-SAVE takes: no id creates one. */
-export interface DBBoardSave { id?: string; name: string; tiles: { script: string; x: number; y: number; w: number; h: number }[]; filters: DBBoardFilter[]; viewers: DBBoardViewers }
-/** Who a dashboard can be shared with (API-DB-BOARD-PEOPLE). */
-export interface DBBoardPeople { users: { id: string; email: string }[]; roles: { id: string; name: string }[] }
-/** One tile's answer (API-DB-BOARD-RUN); at: when it was fetched (ms); cached: from the 5-minute cache. */
-export interface DBBoardRun { result: DBResult; at: number; cached: boolean }
 /** A column rule, kept in the app's database: columns named like pattern (* matches anything) go first or last in the Data grid, or are hidden or blurred until picked. */
 export interface DBColRule { pattern: string; place: "first" | "last" | "hide" | "blur" }
 export type DBImportFormat = "csv" | "tsv" | "json" | "jsonl" | "xlsx";

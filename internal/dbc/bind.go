@@ -16,8 +16,8 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 )
 
-// A dashboard tile (US-P3.3.2, US-P3.3.3) runs a saved Script with the
-// dashboard's filters as :name parameters. Their values never go into the SQL:
+// A statement's :name parameters are bound by the engine (a share ref link
+// runs its kept SQL this way). Their values never go into the SQL:
 // each :name becomes the engine's own placeholder — $1 (PostgreSQL), ?
 // (MySQL, SQLite), {name:String} (ClickHouse) — and the values travel apart.
 
@@ -166,20 +166,20 @@ func Bind(text, driver string, values map[string]string) (Bound, error) {
 		}
 	})
 	if missing != "" {
-		return Bound{}, fmt.Errorf("the dashboard gives no value for :%s", missing)
+		return Bound{}, fmt.Errorf("no value given for :%s", missing)
 	}
 	b.WriteString(text[last:])
 	out.SQL = b.String()
 	return out, nil
 }
 
-// RunBound runs one statement that only reads — a dashboard tile — with its
+// RunBound runs one statement that only reads — a share ref link's — with its
 // parameters bound by the engine, on a connection of its own that closes after
 // (schema: as Exec takes it). ClickHouse runs it with readonly=1. As in Exec, a
 // failure the engine reports comes back in the result.
 func (d *DB) RunBound(ctx context.Context, schema string, b Bound, limit int) (Result, error) {
 	if d.mongo != nil {
-		return Result{}, errors.New("dashboards run SQL only")
+		return Result{}, errors.New("bound statements run SQL only")
 	}
 	if limit <= 0 {
 		limit = 1000
