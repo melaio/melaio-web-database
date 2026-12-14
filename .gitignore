@@ -13,6 +13,9 @@ web/dist/
 test-results/
 playwright-report/
 
+# Specs are kept locally only (written in Vietnamese).
+/specs/
+
 # Binary built from ./cmd/melaio-web-db.
 /melaio-web-db
 # Left by a build before the rename.
