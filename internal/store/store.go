@@ -54,7 +54,9 @@ type Store struct {
 	migrated atomic.Bool
 }
 
-// Open connects to the backend and runs every pending migration.
+// Open connects to the backend, runs every pending migration and gives share
+// links from before they expired their date, so all of it is done before the
+// server takes a request.
 func Open(ctx context.Context, o Options) (*Store, error) {
 	var s *Store
 	if o.DatabaseURL != "" {
@@ -85,6 +87,10 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 	if err := s.Migrate(ctx); err != nil {
 		s.DB.Close()
 		return nil, err
+	}
+	if err := s.expireOldShares(ctx, time.Now()); err != nil {
+		s.DB.Close()
+		return nil, fmt.Errorf("store: give old share links an expiry: %w", err)
 	}
 	return s, nil
 }

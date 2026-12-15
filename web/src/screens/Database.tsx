@@ -16,7 +16,8 @@ import { Seg } from "../components/Seg";
 import { Select } from "../components/Select";
 import { SqlEditor } from "../components/SqlEditor";
 import { ResultChart } from "../components/ResultChart";
-import { JsonPlayground } from "../components/JsonPlayground";
+import { JsonPlayground, type JsonSource } from "../components/JsonPlayground";
+import { applyWhyNot, QUERY_NO_APPLY } from "../lib/jsonApply";
 import { autoChart, chartWhyNot, colKinds, fitsChart, type ChartConfig } from "../lib/chart";
 import { transformLine } from "../lib/transform";
 import { tableReader, type TableCache } from "../lib/sqltables";
@@ -40,12 +41,14 @@ import { setConnFolder } from "../lib/conn-folders";
 import type { DBColumn, DBColumnDraft, DBDriver, DBEdit, DBExportFormat, DBExportReq, DBResult, DBSchemaDiff, DBSchemaObject, DBSearchRes, DBSort, DBSyncReq, DBSyncSide, DBTableDiff, DBTableDraft, DBRowsReq, DBSchema, DBStmt, DBTableInfo, DBValue, VaultEntry } from "../lib/types";
 import { PaneCtx, useApp, usePanes } from "../store/shell";
 import { byKind, copyText, hostLabel, useVault } from "../store/conns";
-import { canShare, granted, shareMenuItems, shareRef, shareURL, snapshotOf, type ShareAccess, type ShareKind, type Snapshot } from "../lib/share";
+import { canShare, granted, snapshotOf, type ShareAccess, type ShareSource } from "../lib/share";
 import { DB_GRID_DEFAULT, browses, connLabel, connURI, dbConns, dbGridConfig, defaultDatabase, driverOf, parseConnString, sideOf, treeKey, useDB, type Side, type AggStage, type ColRule, type ConnState, type DBGridConfig, type DBDraft, type DBRun, type DBScript, type DBTab, type DBView, type ESPage } from "../store/db";
 import { DRIVER_DBMS, dbmsLabel, detect, fmtPct, metricsOf, parsePlan, planOfResult, shares, type Dbms } from "../lib/explain";
 import { useExplain } from "../store/explain";
 import { DeleteButton, Dialog, ErrLine, SecretInput } from "./ssh/parts";
 import { DisplaySettingsDialog } from "../components/DisplaySettings";
+import { Checklist } from "../components/Checklist";
+import { ShareDialog } from "../components/ShareDialog";
 import { RedisNav, RedisWorkspace, redisViews } from "./Redis";
 import { ESNav, ESWorkspace } from "./Elastic";
 import { S3Nav, S3Workspace } from "./S3";
@@ -1643,29 +1646,6 @@ function PopButton({ label, icon, title, disabled, on, right, pop, children }: {
   );
 }
 
-/** Checkboxes over names, with a filter, All and None; picked undefined = all of them. */
-function Checklist({ names, picked, onChange, extra }: { names: string[]; picked?: string[]; onChange(next?: string[]): void; extra?: React.ReactNode }) {
-  const [q, setQ] = useState("");
-  const on = new Set(picked ?? names);
-  const shown = q ? names.filter((n) => n.toLowerCase().includes(q.trim().toLowerCase())) : names;
-  const put = (next: Set<string>) => onChange(next.size === names.length && names.every((n) => next.has(n)) ? undefined : names.filter((n) => next.has(n)));
-  const toggle = (n: string) => { const s = new Set(on); if (s.has(n)) s.delete(n); else s.add(n); put(s); };
-  return (
-    <>
-      <input className="input" autoFocus value={q} placeholder="Filter…" spellCheck={false} onChange={(e) => setQ(e.target.value)} />
-      <div className="dbx-pop-acts">
-        <button className="btn ghost xs" onClick={() => put(new Set([...on, ...shown]))}>{q ? "Check shown" : "All"}</button>
-        <button className="btn ghost xs" onClick={() => put(new Set([...on].filter((n) => !shown.includes(n))))}>{q ? "Uncheck shown" : "None"}</button>
-        {extra}
-      </div>
-      <div className="dbx-pop-list">
-        {shown.map((n) => <label key={n} className="dbx-pop-row"><input type="checkbox" checked={on.has(n)} onChange={() => toggle(n)} /><span className="ellipsis">{n}</span></label>)}
-        {!shown.length && <div className="faint">No match.</div>}
-      </div>
-    </>
-  );
-}
-
 // ---------------------------------------------------------------- a table
 
 /** Table tabs, for the app session (by tab id): coming back to the Database tool shows them as they were, without reading them again. */
@@ -1853,7 +1833,8 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   const [rulesOpen, setRulesOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [recOpen, setRecOpen] = useState(false); // the picked row's fields beside the grid (View)
-  const [json, setJson] = useState(false); // the page as JSON in the playground: read only, nothing goes back to the table
+  const [json, setJson] = useState<JsonSource & { page: DBResult }>(); // the page as it was when the JSON Playground opened over the grid
+  const grants = useMyGrants();
   const docs = conn.driver === "mongodb" && !tab.grid; // MongoDB: the documents whole (Compass' Documents), or the grid
   const rules = useDB((d) => d.colRules);
   const dbConfig = useDB((d) => d.config);
@@ -1914,28 +1895,41 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
     useDB.getState().patchTab(tab.id, { pinned: own.length ? own : undefined, unpinned: off.length ? off : undefined });
   };
   // JSON: the page's rows with the columns on screen, in their order; its query is kept per table (the statement is the table, not the page).
-  const jsonRes = useMemo(() => (json && res ? {
-    ...res,
-    statement: `-- table ${tab.database ?? ""}.${tab.schema}.${tab.table}`,
-    columns: shown.map((c) => res.columns[cols.indexOf(c)] ?? { name: c, type: typeOf(c) }),
-    rows: res.rows.map((row) => shown.map((c) => row[cols.indexOf(c)] ?? null)),
-    more: offset > 0 || !!res.more || (total ?? 0) > res.rows.length,
-  } : undefined), [json, res, shown.join("\u0000"), offset, total]); // eslint-disable-line react-hooks/exhaustive-deps
-  const jsonOrder = useMemo(() => (res ? res.rows.map((_, i) => i) : []), [res]);
-  // Blurred columns not shown with the eye go in as dots, never their values.
-  const jsonHidden = shown.map((c) => blurred.includes(c) && !seen.cols.includes(c));
+  const openJson = guard(() => {
+    if (!res) return;
+    setJson({
+      r: {
+        ...res,
+        statement: `-- table ${tab.database ?? ""}.${tab.schema}.${tab.table}`,
+        columns: shown.map((c) => res.columns[cols.indexOf(c)] ?? { name: c, type: typeOf(c) }),
+        rows: res.rows.map((row) => shown.map((c) => row[cols.indexOf(c)] ?? null)),
+        more: offset > 0 || !!res.more || (total ?? 0) > res.rows.length,
+      },
+      order: res.rows.map((_, i) => i),
+      // Blurred columns not shown with the eye go in as dots, never their values.
+      hidden: shown.map((c) => blurred.includes(c) && !seen.cols.includes(c)),
+      keys: keyCols,
+      locked: shown.filter((c) => !canEdit(c) || !info.columns.some((x) => x.name === c)),
+      page: res,
+    });
+  });
+  // Apply to grid (US-P7.1.2): edits go by row of the page, so never to rows read again since the JSON opened.
+  const noApply = applyWhyNot({
+    driver: conn.driver, kind: info.kind, keys: keyCols,
+    write: grants === null ? !conn.readOnly : granted(grants, "write", conn.id, tab.database || conn.database),
+  }) ?? (busy ? "Can't apply to the grid while it reads its rows." : json?.page !== res ? "Can't apply to the grid: its rows were read again. Close and open the JSON again." : undefined);
   // Share (spec P4): the picked saved rows as a snapshot (columns on screen, blurred ones as dots; unsaved edits and new rows aren't shared),
   // or this view (filter, sort, page) as a live ref link.
   const share = useShare(isWebRuntime() && conn.driver !== "mongodb" ? tab.conn : undefined, tab.database);
   const savedPicked = sel.filter((s) => s.startsWith("r")).map((s) => +s.slice(1)).sort((a, b) => a - b);
-  const shareMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+  const openShare = () => {
     if (!res) return;
     const colBlur = (c: string) => blurred.includes(c) && !seen.cols.includes(c);
     const q = quoter(conn.driver);
     const sql = `SELECT * FROM ${qualified(conn.driver, tab.schema!, tab.table!)}${where.trim() ? ` WHERE ${where}` : ""}`
       + (order.length ? ` ORDER BY ${order.map((o) => q(o.col) + (o.desc ? " DESC" : "")).join(", ")}` : "")
       + ` LIMIT ${limit}${offset ? ` OFFSET ${offset}` : ""}`;
-    share.menu(e, {
+    share.open({
       picked: savedPicked.length,
       columns: shown,
       snapshot: () => snapshotOf(shown.map((c) => ({ name: c, type: typeOf(c) })), res.rows.map((row) => shown.map((c) => row[cols.indexOf(c)] ?? null)), savedPicked, (j) => colBlur(shown[j])),
@@ -2315,15 +2309,15 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
         </PopButton>}
         {!docs && moved > 0 && <button className={"btn ghost sm" + (tab.raw ? "" : " on")} onClick={() => useDB.getState().patchTab(tab.id, { raw: !tab.raw || undefined })}
           title={tab.raw ? "The table's own column order — click to apply the column rules again" : `${moved} column${moved === 1 ? " is" : "s are"} placed by the column rules (pinned, ⇤ first, ⇥ last in the header) — click for the table's own order`}>{tab.raw ? "Table order" : `Rules · ${moved} moved`}</button>}
-        {!docs && <button className={"btn ghost sm" + (json ? " on" : "")} disabled={!res} title={json ? "Back to the grid" : "This page as JSON — a tree, text or table; Transform filters, sorts and picks the rows (in this browser only, never in the table)"}
-          onClick={json ? () => setJson(false) : guard(() => { setJson(true); setRecOpen(false); setSel([]); setSelecting(false); setColSel(undefined); })}><Icon name="code" size={12} />JSON</button>}
+        {!docs && <button className="btn ghost sm" disabled={!res} title="Open this page in the JSON Playground — a tree, text or table; Transform filters, sorts and picks the rows; Apply to grid puts your changes in the grid, and only Save writes them"
+          onClick={openJson}><Icon name="code" size={12} />JSON</button>}
         <button className="btn ghost sm" title="Open the filter, sort and columns as a query" onClick={asQuery}><Icon name="code" size={12} />Query</button>
         <button className="btn ghost sm icon" title="Refresh (⌘R)" onClick={guard(() => setVer((v) => v + 1))}><Icon name="refresh" size={12} /></button>
-        {editable && !docs && !json && <span className="dbx-splitbtn">
+        {editable && !docs && <span className="dbx-splitbtn">
           <button className="btn ghost sm" title="Add a row (saved with Save)" onClick={addRow}><Icon name="plus" size={12} />Row</button>
           <button className="btn ghost sm icon" title="Add several rows, or paste them from the clipboard" onClick={addMenu}><Icon name="chevD" size={10} /></button>
         </span>}
-        {editable && !docs && !json && sel.length > 0 && <button className="btn ghost sm" title={allGone ? "Keep the picked rows" : "Delete the picked rows (saved with Save)"} onClick={() => deleteRows(sel)}>
+        {editable && !docs && sel.length > 0 && <button className="btn ghost sm" title={allGone ? "Keep the picked rows" : "Delete the picked rows (saved with Save)"} onClick={() => deleteRows(sel)}>
           <Icon name="trash" size={12} />{allGone ? "Keep" : sel.length > 1 ? `Delete ${sel.length} rows` : "Delete row"}
         </button>}
         <button className="btn ghost sm" disabled={!res} title="Export this page or the whole table" onClick={exportMenu}><Icon name="download" size={12} />Export</button>
@@ -2366,6 +2360,8 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
       {builder && <FilterBuilder conn={conn} info={info} onApply={applyWhere} onClose={() => setBuilder(false)} />}
       {values && <ValuesDialog tab={tab} conn={conn} col={values} where={where} onClose={() => setValues(undefined)}
         onApply={(c) => { setValues(undefined); applyWhere(where ? `(${where}) AND ${c}` : c); }} />}
+      {json && <JsonPlayground {...json} source={`Table ${[tab.database, tab.schema, tab.table].filter(Boolean).join(".")}`} more="only this page: the grid's pager moves to the next"
+        noApply={noApply} onApply={setEdits} onShare={share.sharable ? (value) => share.open({ json: value }) : undefined} onClose={() => setJson(undefined)} />}
       {rulesOpen && <ColumnRules onClose={() => setRulesOpen(false)} />}
       {configOpen && <DisplaySettingsDialog onClose={() => setConfigOpen(false)} />}
       {!docs && cols.length > 0 && !shown.length && <div className="dbx-hint">Every column is hidden — pick some in Columns.</div>}
@@ -2374,8 +2370,6 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
       {err ? <div className="dbx-pad"><ErrLine err={err} /></div> : !res ? <Loading text={`Loading the ${docs ? "documents" : "rows"} of ${tab.schema}.${tab.table}…`} sub={where ? (conn.driver === "mongodb" ? "Filter " : "WHERE ") + oneLine(where, 70) : `The first ${limit} ${docs ? "documents" : "rows"}`} /> : docs ? (
         <DocList res={res} offset={offset} empty={where ? "No document matches the filter." : "The collection is empty."} onFilter={applyWhere}
           target={editable ? { conn: tab.conn, database: tab.schema!, coll: tab.table! } : undefined} onChanged={() => setVer((v) => v + 1)} />
-      ) : json && jsonRes ? (
-        <div className="dbx-rview"><JsonPlayground r={jsonRes} order={jsonOrder} hidden={jsonHidden} more="only this page: the pager below moves to the next" /></div>
       ) : (
         <div className="dbx-rview">
         <div className={"dbx-grid-wrap" + (picking ? " picking" : "") + (multi ? " selecting" : "")} ref={wrap}
@@ -2464,7 +2458,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
           onCopy={() => void copyText(JSON.stringify(Object.fromEntries(recFields.filter((f) => f.v !== undefined).map((f) => [f.name, f.v])), null, 2), "the row")} onClose={() => setRecOpen(false)} />}
         </div>
       )}
-      {res && !err && !docs && !json && (
+      {res && !err && !docs && (
         <div className="dbx-selbar">
           {colSel ? <span className="dbx-picked">{colSel.rows.length} value{colSel.rows.length === 1 ? "" : "s"} of {colSel.c} — ⌘C copies them</span>
             : sel.length ? <span className="dbx-picked">{sel.length} picked</span>
@@ -2480,7 +2474,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
                 { driver: conn.driver, table: conn.driver === "mongodb" ? undefined : qualified(conn.driver, tab.schema!, tab.table!) });
             }}><Icon name="copy" size={12} />Copy</button>
           {share.sharable && (
-            <button className="btn ghost sm" title={savedPicked.length ? `Share the ${savedPicked.length} picked row${savedPicked.length === 1 ? "" : "s"}, or this view as a live ref, through a link` : "Share this view as a live ref through a link, or pick rows to share them as a snapshot"} onClick={shareMenu}>
+            <button className="btn ghost sm" title={savedPicked.length ? `Share the ${savedPicked.length} picked row${savedPicked.length === 1 ? "" : "s"}, or this view live, through a link` : "Share this view live through a link, or pick rows to share a copy of them"} onClick={openShare}>
               <Icon name="external" size={12} />Share</button>
           )}
           {share.dialog}
@@ -6309,69 +6303,17 @@ function RecordPanel({ title, fields, onCopy, onClose }: { title: string; fields
 }
 
 /** Share (spec P4) for a grid: whether its Share button shows — the server's switch and my roles allow it on conn; the server checks again —
- *  and its menu: the picked rows as a snapshot link (US-P4.2.1) or the query as a live ref link (US-P4.3.1). The link made is copied. */
+ *  and the Share modal it opens (US-P7.3.2): the picked rows as a copy, or the query run live; or what the JSON Playground holds (US-P7.3.3). */
 function useShare(conn: string | undefined, database?: string) {
   const [access, setAccess] = useState<ShareAccess>();
   useEffect(() => { if (conn) void api.shareAccess().then(setAccess); }, [conn]);
-  const sharable = !!conn && canShare(access, conn);
-  /** A share link was made: its address is copied, and the note opens or copies it. */
-  const linkMade = async (token: string, what: string) => {
-    const url = shareURL(location.origin, token);
-    const copied = await navigator.clipboard.writeText(url).then(() => true, () => false);
-    useApp.getState().notify(`${what}${copied ? " — link copied" : ""}`,
-      [{ label: "Open", run: () => window.open(url, "_blank", "noopener") }, { label: "Copy link", run: () => void copyText(url, "the link") }]);
-  };
-  /** The picked rows as a snapshot link (API-SHARE-CREATE): in the order on screen, a blurred column as dots. */
-  const shareRows = async (isPublic: boolean, snap: Snapshot) => {
-    if (!conn || !snap.rows.length) return;
-    try {
-      const made = await api.shareCreate({ connection: conn, kind: "snapshot", public: isPublic, ...snap });
-      await linkMade(made.token, `Shared ${made.rows} row${made.rows === 1 ? "" : "s"} as a ${isPublic ? "public" : "private"} snapshot`);
-    } catch (e) { useApp.getState().fail(e); }
-  };
-  /** The query as a live ref link (API-SHARE-CREATE kind "ref"): the warning first (AC1); the server refuses it, and says why,
-   *  without a read-only profile (AC2) or for SQL that writes (AC3). keep: the columns it shows, the server drops the others. */
-  const shareQuery = async (isPublic: boolean, sql: string, masked: string[], keep?: string[]) => {
-    if (!conn) return;
-    try {
-      const made = await shareRef({ connection: conn, public: isPublic, sql, database, masked, keep }, (q) => useApp.getState().confirm(q), (q) => api.shareCreate(q));
-      if (made) await linkMade(made.token, `Shared the query as a live ${isPublic ? "public" : "private"} ref link`);
-    } catch (e) { useApp.getState().fail(e); }
-  };
-  /** A snapshot of only the kept columns: the others never leave the browser. */
-  const keepOnly = (snap: Snapshot, keep?: string[]): Snapshot => {
-    if (!keep) return snap;
-    const js = snap.columns.map((c, j) => (keep.includes(c.name) ? j : -1)).filter((j) => j >= 0);
-    return { columns: js.map((j) => snap.columns[j]), rows: snap.rows.map((row) => js.map((j) => row[j] ?? null)), masked: snap.masked.filter((n) => keep.includes(n)) };
-  };
-  // The columns to share are picked first (unset keep: all of them), then the link is made.
-  const [ask, setAsk] = useState<{ isPublic: boolean; kind: ShareKind; s: ShareSource; keep?: string[] }>();
-  const go = () => {
-    if (!ask || ask.keep?.length === 0) return;
-    const { isPublic, kind, s, keep } = ask;
-    setAsk(undefined);
-    if (kind === "ref") void shareQuery(isPublic, s.sql, s.masked().filter((n) => !keep || keep.includes(n)), keep);
-    else void shareRows(isPublic, keepOnly(s.snapshot(), keep));
-  };
-  const menu = (e: React.MouseEvent<HTMLButtonElement>, s: ShareSource) => {
-    const b = e.currentTarget.getBoundingClientRect();
-    openMenu(b.left, b.top - 150, shareMenuItems(access, conn ?? "", (isPublic, kind) => setAsk({ isPublic, kind, s }), { picked: s.picked }));
-  };
-  const dialog = ask ? (
-    <Dialog plain title={`Share ${ask.kind === "ref" ? "the query as a live ref" : `${ask.s.picked} row${ask.s.picked === 1 ? "" : "s"} as a snapshot`} — ${ask.isPublic ? "public" : "private"} link`}
-      sub="Pick the columns the link shows. The others are left out of it." onClose={() => setAsk(undefined)} onSubmit={go}
-      foot={<>
-        <button type="button" className="btn" onClick={() => setAsk(undefined)}>Cancel</button>
-        <button type="submit" className="btn primary" disabled={ask.keep?.length === 0}>Share {ask.keep ? `${ask.keep.length} column${ask.keep.length === 1 ? "" : "s"}` : "all columns"}</button>
-      </>}>
-      <Checklist names={[...new Set(ask.s.columns)]} picked={ask.keep} onChange={(keep) => setAsk((a) => a && { ...a, keep })} />
-    </Dialog>
-  ) : null;
-  return { sharable, menu, dialog };
+  const [source, setSource] = useState<ShareSource>();
+  const from = useRef<HTMLElement | null>(null); // what had the focus: it gets it back, so Esc reaches the JSON Playground under the modal
+  const open = (s: ShareSource) => { from.current = document.activeElement as HTMLElement | null; setSource(s); };
+  const close = () => { setSource(undefined); from.current?.focus(); };
+  const dialog = conn && source ? <ShareDialog connection={conn} database={database} access={access} source={source} onClose={close} /> : null;
+  return { sharable: !!conn && canShare(access, conn), open, dialog };
 }
-
-/** What a grid shares: how many rows are picked, its columns (to pick from), its picked rows as a snapshot, its SQL and blurred columns. */
-type ShareSource = { picked: number; columns: string[]; snapshot(): Snapshot; sql: string; masked(): string[] };
 
 /** A query's rows: a grid (sort and resize columns) or text, picked in the bar on the right; a picked row also shows as fields and values. */
 function ResultGrid({ r, driver, onPlan, onPick, saved, onChart, shareConn, shareDatabase }: { r: DBResult; driver?: DBDriver; onPlan?(dbms: Dbms, text: string): void; onPick?(i?: number): void; /** the tab's chart (US-P3.2.1): shown when it fits the result */ saved?: ChartConfig; /** the view picked by hand: the chart, or none (the table) */ onChart?(c: ChartConfig | undefined): void; /** the connection whose rows can be shared through a link (spec P4); unset: no Share */ shareConn?: string; /** the database a live ref link of the query runs in (US-P4.3.1) */ shareDatabase?: string }) {
@@ -6397,10 +6339,11 @@ function ResultGrid({ r, driver, onPlan, onPick, saved, onChart, shareConn, shar
   const kinds = useMemo(() => colKinds(r), [r]);
   const auto = useMemo(() => (plan ? undefined : autoChart(r, kinds)), [r, kinds, plan]);
   const fitsSaved = !!saved && !!auto && fitsChart(saved, r, kinds);
-  const [mode, setMode] = useState<"grid" | "text" | "chart" | "json">(plan ? "text" : fitsSaved ? "chart" : "grid");
+  const [mode, setMode] = useState<"grid" | "text" | "chart">(plan ? "text" : fitsSaved ? "chart" : "grid");
   const [chart, setChart] = useState<ChartConfig | undefined>(fitsSaved ? saved : undefined);
   /** A view picked by hand: the tab keeps it, and its Script saves it. */
-  const pickMode = (m: "grid" | "text" | "chart" | "json") => { setMode(m); onChart?.(m === "chart" ? chart ?? auto : undefined); };
+  const pickMode = (m: "grid" | "text" | "chart") => { setMode(m); onChart?.(m === "chart" ? chart ?? auto : undefined); };
+  const [json, setJson] = useState<JsonSource>(); // the rows as they were when the JSON Playground opened over the result
   const [sort, setSort] = useState<{ j: number; desc: boolean }[]>([]);
   const [sel, setSel] = useState<number[]>([]); // the picked rows (their indexes in r.rows), in the order picked
   const [colSel, setColSel] = useState<{ j: number; rows: number[] }>(); // cells dragged down one column: ⌘C copies that column's values
@@ -6424,7 +6367,7 @@ function ResultGrid({ r, driver, onPlan, onPick, saved, onChart, shareConn, shar
     const n = r.columns[j].name;
     setSeen((s) => (s.cols.includes(n) ? { cols: s.cols.filter((x) => x !== n), cells: s.cells.filter((k) => !k.endsWith("\u0000" + j)) } : { ...s, cols: [...s.cols, n] }));
   };
-  useEffect(() => { setSort([]); setSel([]); setColSel(undefined); setMode((m) => (isPlan(r) ? "text" : m === "json" ? "json" : (m === "chart" || fitsSaved) && auto ? "chart" : "grid")); setChart((c) => (c && fitsChart(c, r, kinds) ? c : fitsSaved ? saved : undefined)); setSeen((s) => (s.cells.length ? { ...s, cells: [] } : s)); onPick?.(undefined); }, [r, onPick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setSort([]); setSel([]); setColSel(undefined); setMode((m) => (isPlan(r) ? "text" : (m === "chart" || fitsSaved) && auto ? "chart" : "grid")); setChart((c) => (c && fitsChart(c, r, kinds) ? c : fitsSaved ? saved : undefined)); setSeen((s) => (s.cells.length ? { ...s, cells: [] } : s)); onPick?.(undefined); }, [r, onPick]); // eslint-disable-line react-hooks/exhaustive-deps
   // Sorted here, on the rows loaded (Load all fetches the rest): each sort column in turn until one differs.
   const order = useMemo(() => {
     const idx = r.rows.map((_, i) => i);
@@ -6528,7 +6471,7 @@ function ResultGrid({ r, driver, onPlan, onPick, saved, onChart, shareConn, shar
       { label: "Copy the column's name", icon: "copy", run: () => void copyText(r.columns[j].name, "the name") },
     ]);
   };
-  const shareMenu = (e: React.MouseEvent<HTMLButtonElement>) => share.menu(e, {
+  const openShare = () => share.open({
     picked: pickedRows.length,
     columns: r.columns.map((c) => c.name),
     snapshot: () => snapshotOf(r.columns, r.rows, pickedRows, colBlurred),
@@ -6572,7 +6515,7 @@ function ResultGrid({ r, driver, onPlan, onPick, saved, onChart, shareConn, shar
             <button className="btn primary xs" onClick={() => onPlan?.(hint.dbms, hint.text)} title="See the plan as a map in the Explain tool"><Icon name="chart" size={11} />Open as map</button>
           </div>
         )}
-        {mode === "chart" && auto ? <ResultChart r={r} kinds={kinds} cfg={chart ?? auto} onChange={(c) => { setChart(c); onChart?.(c); }} /> : mode === "text" ? <pre className="dbx-text" role="textbox" aria-readonly="true" aria-multiline="true" tabIndex={0} onKeyDown={selectAllIn}>{text}</pre> : mode === "json" ? <JsonPlayground r={r} order={order} hidden={dotted} /> : (
+        {mode === "chart" && auto ? <ResultChart r={r} kinds={kinds} cfg={chart ?? auto} onChange={(c) => { setChart(c); onChart?.(c); }} /> : mode === "text" ? <pre className="dbx-text" role="textbox" aria-readonly="true" aria-multiline="true" tabIndex={0} onKeyDown={selectAllIn}>{text}</pre> : (
           <div className={"dbx-grid-wrap" + (picking ? " picking" : "")} ref={gwrap} tabIndex={-1} style={{ outline: "none" }}
             onKeyDown={(e) => {
               if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "c" || window.getSelection()?.toString()) return;
@@ -6628,13 +6571,14 @@ function ResultGrid({ r, driver, onPlan, onPick, saved, onChart, shareConn, shar
         <button className={mode === "grid" ? "on" : ""} title="Grid" onClick={() => pickMode("grid")}><Icon name="rows" size={13} /></button>
         {!plan && <button className={mode === "chart" ? "on" : ""} aria-disabled={!auto} title={auto ? "Chart — the rows as a line, bar, area or pie chart, or one number" : chartWhyNot(r, kinds)} onClick={() => { if (auto) pickMode("chart"); }}><Icon name="chart" size={13} /></button>}
         <button className={mode === "text" ? "on" : ""} title="Text — a plan line by line, rows as an aligned table" onClick={() => pickMode("text")}><Icon name="file" size={13} /></button>
-        {!plan && <button className={mode === "json" ? "on" : ""} title="JSON — the rows as a tree, text or table; Transform filters, sorts and picks them (in this browser only, never in the database)" onClick={() => pickMode("json")}><Icon name="code" size={13} /></button>}
+        {!plan && <button title="JSON Playground — the rows as a tree, text or table; Transform filters, sorts and picks them (in this browser only, never in the database)" onClick={() => setJson({ r, order, hidden: dotted })}><Icon name="code" size={13} /></button>}
         {hint && <button title="Open in Explain — the plan as a map" onClick={() => onPlan?.(hint.dbms, hint.text)}><Icon name="chart" size={13} /></button>}
         {picked && mode === "grid" && <button className={record ? "on" : ""} title="The picked row as fields and values" onClick={() => setRecord(!record)}><Icon name="columns" size={13} /></button>}
         {mode === "grid" && <button title="Display settings" onClick={() => setConfigOpen(true)}><Icon name="settings" size={13} /></button>}
       </div>
     </div>
     {configOpen && <DisplaySettingsDialog onClose={() => setConfigOpen(false)} />}
+    {json && <JsonPlayground {...json} source={`Query result: ${oneLine(json.r.statement, 200)}`} noApply={QUERY_NO_APPLY} onShare={sharable ? (value) => share.open({ json: value }) : undefined} onClose={() => setJson(undefined)} />}
     <div className="dbx-selbar">
       {mode === "grid" && (colSel ? <span className="dbx-picked">{colSel.rows.length} value{colSel.rows.length === 1 ? "" : "s"} of {r.columns[colSel.j]?.name} — ⌘C copies them</span>
         : sel.length > 1 ? <span className="dbx-picked">{sel.length} rows picked — ⌘C copies them</span>
@@ -6649,7 +6593,7 @@ function ResultGrid({ r, driver, onPlan, onPick, saved, onChart, shareConn, shar
         onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); copyMenu(b.left, b.top - 300, pickedRows.length === 1 ? "the row" : "the rows", r.columns.map((c) => c.name), () => (pickedRows.length ? pickedRows : order).map((i) => r.rows[i]), { driver }); }}>
         <Icon name="copy" size={12} />{pickedRows.length > 1 ? `Copy ${pickedRows.length} rows` : pickedRows.length ? "Copy row" : "Copy all"}</button>
       {sharable && mode === "grid" && (
-        <button className="btn ghost sm" title={pickedRows.length ? `Share the ${pickedRows.length} picked row${pickedRows.length === 1 ? "" : "s"}, or the query as a live ref, through a link` : "Share the query as a live ref through a link, or pick rows to share them as a snapshot"} onClick={shareMenu}>
+        <button className="btn ghost sm" title={pickedRows.length ? `Share the ${pickedRows.length} picked row${pickedRows.length === 1 ? "" : "s"}, or the query live, through a link` : "Share the query live through a link, or pick rows to share a copy of them"} onClick={openShare}>
           <Icon name="external" size={12} />Share</button>
       )}
       {share.dialog}

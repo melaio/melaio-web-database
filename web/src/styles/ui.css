@@ -5010,7 +5010,7 @@ body.resizing-y { cursor: row-resize; user-select: none; }
 .si-done { display: flex; gap: 10px; align-items: flex-start; color: var(--ok); padding: 6px 0; }
 .si-done b { color: var(--fg); }
 /* App-wide tooltip (lib/tooltip.ts) */
-.gm-tip { position: fixed; z-index: 9999; max-width: 320px; padding: 5px 8px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 92%, transparent); color: var(--bg-main); font: 500 var(--fs-xs)/1.4 var(--font-ui); white-space: pre-line; pointer-events: none; opacity: 0; transform: translateY(-2px); transition: opacity .1s, transform .1s; box-shadow: 0 6px 18px rgba(0,0,0,.18); left: -9999px; top: -9999px; }
+.gm-tip { position: fixed; z-index: 9999; width: max-content; max-width: min(320px, calc(100vw - 12px)); max-height: 60vh; overflow: hidden; overflow-wrap: anywhere; padding: 5px 8px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 92%, transparent); color: var(--bg-main); font: 500 var(--fs-xs)/1.4 var(--font-ui); white-space: pre-line; pointer-events: none; opacity: 0; transform: translateY(-2px); transition: opacity .1s, transform .1s; box-shadow: 0 6px 18px rgba(0,0,0,.18); left: -9999px; top: -9999px; }
 .gm-tip.on { opacity: 1; transform: none; }
 
 /* ---- Top bar: one baseline for the tool strip and the brand; no toolbar row where a screen doesn't need one. */

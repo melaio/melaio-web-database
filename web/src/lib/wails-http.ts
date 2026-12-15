@@ -56,13 +56,16 @@ async function http<T>(path: string, body?: unknown, method: "POST" | "GET" | "P
   const res = await fetch(path, init);
   if (!res.ok) {
     let message = `The server answered ${res.status}.`;
+    let reason: string | undefined, emails: string[] | undefined; // ShareRefused
     try {
       const err = await res.json();
       if (typeof err?.error === "string") message = err.error;
+      if (typeof err?.reason === "string") reason = err.reason;
+      if (Array.isArray(err?.emails)) emails = err.emails;
     } catch {
       /* not JSON */
     }
-    throw Object.assign(new Error(message), { status: res.status });
+    throw Object.assign(new Error(message), { status: res.status, reason, emails });
   }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
@@ -437,6 +440,8 @@ function dispatch(method: string, a: any[]): Promise<any> {
     });
     // API-SHARE-LIST: my share links (US-P4.2.3)
     case "ShareList": return http("/api/shares", undefined, "GET");
+    // API-SHARE-RENEW: a new expiry for one of my share links (US-P7.2.2)
+    case "ShareRenew": return http(`/api/shares/${encodeURIComponent(a[0])}/expiry`, { expiresInDays: a[1] }, "PUT");
     // API-SHARE-DELETE: Remove (Stop for a ref link) one of my share links
     case "ShareDelete": return http(`/api/shares/${encodeURIComponent(a[0])}`, undefined, "DELETE");
     case "DBPreviewDML": return http("/api/db/preview-dml", { connection: a[0], session: a[1], database: a[2], sql: a[3] }, "POST", a[4]);

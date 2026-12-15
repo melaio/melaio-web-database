@@ -1,13 +1,15 @@
 // SCR-DBW-SHARES (spec P4, US-P4.2.3): my share links (/shares), each with its kind, visibility, connection and when it
 // was last opened (API-SHARE-LIST), and Remove — Stop for a ref link — to end one (API-SHARE-DELETE): a removed
-// snapshot's rows leave the server and its link answers 404. The list has no link to copy: the server keeps only a
-// token's hash.
+// snapshot's rows leave the server and its link answers 404. Each line has its expiry, marked when under 3 days are left,
+// and Renew gives the link a new one (API-SHARE-RENEW, US-P7.2.2). The list has no link to copy: the server keeps only
+// a token's hash.
 import "../styles/db.css";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/ipc";
 import { Icon } from "../components/Icon";
 import { useApp } from "../store/shell";
-import { myShareRow, type MyShare } from "../lib/share";
+import { openMenu } from "../lib/menu";
+import { myShareRow, SHARE_DAYS, type MyShare, type ShareDays } from "../lib/share";
 
 const SCREEN_ID = "SCR-DBW-SHARES";
 const when = (ms: number) => new Date(ms).toLocaleString();
@@ -47,6 +49,26 @@ export function MySharesScreen() {
     }
   };
 
+  /** Gives one link a new expiry, days from now (US-P7.2.2 AC2); its address stays the same. */
+  const renew = async (s: MyShare, days: ShareDays) => {
+    const app = useApp.getState();
+    setBusy(s.id);
+    try {
+      const { expiresAt } = await api.shareRenew(s.id, days);
+      setList((l) => l?.map((x) => (x.id === s.id ? { ...x, expiresAt } : x)));
+      app.notify(`Share renewed: expires ${when(expiresAt)}`);
+    } catch (e) {
+      const status = (e as { status?: number } | undefined)?.status;
+      app.fail(status === 403 ? `Sharing is off, or your roles no longer let you share this way on this connection. You can still ${myShareRow(s, when).action} the link.`
+        : status === 404 ? "This link has expired or was removed: share the rows again to make a new one." : e);
+    } finally {
+      setBusy("");
+    }
+  };
+  const renewMenu = (s: MyShare, at: DOMRect) => openMenu(at.left, at.bottom + 4, SHARE_DAYS.map((d) => ({
+    label: `${d} day${d === 1 ? "" : "s"} from now`, icon: "clock", run: () => void renew(s, d),
+  })));
+
   const n = list?.length ?? 0;
   return (
     <div className="screen" style={{ position: "relative", display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }} {...(dev ? { "data-screen-id": SCREEN_ID } : {})}>
@@ -62,7 +84,7 @@ export function MySharesScreen() {
           : !n ? <div className="dbx-empty">You have no share links. Pick rows in a query result and press Share to make one.</div>
           : (
             <table className="dbx-grid">
-              <thead><tr><th>Kind</th><th>Visibility</th><th>Connection</th><th>Rows</th><th>Created</th><th>Last opened</th><th /></tr></thead>
+              <thead><tr><th>Kind</th><th>Visibility</th><th>Connection</th><th>Rows</th><th>Created</th><th>Expires</th><th>Last opened</th><th /></tr></thead>
               <tbody>{list.map((s) => {
                 const row = myShareRow(s, when);
                 return (
@@ -72,8 +94,16 @@ export function MySharesScreen() {
                     <td title={s.connection}>{row.connection}</td>
                     <td className="num">{s.rows.toLocaleString()}</td>
                     <td>{when(s.createdAt)}</td>
+                    <td>
+                      {row.expires}
+                      {row.expired ? <> <span className="chip sm danger">Expired</span></>
+                        : row.soon ? <> <span className="chip sm warn" title="Less than 3 days left">Expires soon</span></> : null}
+                    </td>
                     <td>{row.opened}</td>
                     <td>
+                      <button className="btn xs" disabled={busy === s.id || row.expired} title={row.expired ? "An expired link can't be renewed" : "Give this link a new expiry"} onClick={(e) => renewMenu(s, e.currentTarget.getBoundingClientRect())}>
+                        <Icon name="clock" size={11} />Renew
+                      </button>{" "}
                       <button className="btn danger xs" disabled={busy === s.id} title={s.kind === "ref" ? "Stop this link" : "Delete the copied rows and end this link"} onClick={() => void end(s)}>
                         <Icon name={s.kind === "ref" ? "stop" : "trash"} size={11} />{row.action}
                       </button>

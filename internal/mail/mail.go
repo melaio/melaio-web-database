@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package mail sends this server's email through an SMTP server: the invite
-// link. With no SMTP server configured the inviter copies the link instead.
+// link, and a share link to its recipients. With no SMTP server configured the
+// inviter or sharer copies the link instead.
 package mail
 
 import (

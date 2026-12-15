@@ -15,6 +15,7 @@ import { App } from "./DatabaseApp";
 import { useApp } from "./store/shell";
 import { applyTheme } from "./lib/theme";
 import { applyTextSize, applyTreeSpacing } from "./lib/textsize";
+import { installTooltips } from "./lib/tooltip";
 
 // The web build runs in a browser, not the app's window: no traffic lights.
 document.documentElement.dataset.runtime = "web";
@@ -22,6 +23,7 @@ document.documentElement.dataset.runtime = "web";
 applyTheme();
 applyTextSize();
 applyTreeSpacing();
+installTooltips();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
