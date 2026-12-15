@@ -7,11 +7,13 @@
 // A viewer may edit cells (double-click) to try values out: the edits stay on this page, JSON and Copy JSON show
 // them, and nothing is sent to the server — a reload shows the shared rows again.
 import "../styles/db.css";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/ipc";
+import { useHotkey } from "../lib/hotkeys";
 import { Icon } from "../components/Icon";
 import { Seg } from "../components/Seg";
 import { JsonView } from "../components/JsonView";
+import { FindBar, type FindQ } from "../components/FindBar";
 import { copyText } from "../store/conns";
 import { refNote, snapshotJSON, type ShareOpened } from "../lib/share";
 import type { DBValue } from "../lib/types";
@@ -19,6 +21,9 @@ import type { DBValue } from "../lib/types";
 const SCREEN_ID = "SCR-DBW-SHARE";
 const NUMERIC = /int|numeric|decimal|float|double|real|serial|money/i;
 const cellText = (v: DBValue) => (v === null ? "" : typeof v === "string" ? v : String(v));
+/** Where ⌘F looks: the grid's rows (not their numbers) or the JSON. */
+const FIND_IN = ".dbx-grid tbody, .dbx-text";
+const FIND_SKIP = ".rn";
 
 export function ShareScreen({ token }: { token: string }) {
   const dev = import.meta.env.DEV;
@@ -27,6 +32,15 @@ export function ShareScreen({ token }: { token: string }) {
   const [view, setView] = useState<"grid" | "json">("grid");
   const [edits, setEdits] = useState<Record<string, DBValue>>({}); // "row:col" → the value typed; never saved
   const [editing, setEditing] = useState<string>();
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [find, setFind] = useState<FindQ>(); // ⌘F over the rows or the JSON; undefined: closed
+  const [findTick, setFindTick] = useState(0); // ⌘F again: back to its box
+  useHotkey((k, ev) => {
+    if (k !== "find" || !snap) return;
+    ev.preventDefault();
+    setFind((f) => f ?? { q: "", cs: false });
+    setFindTick((t) => t + 1);
+  });
   useEffect(() => {
     setSnap(undefined);
     setErr("");
@@ -78,7 +92,8 @@ export function ShareScreen({ token }: { token: string }) {
         </>}
       </div>
       {note && <div className="dbx-selbar" data-ref-note>{note}</div>}
-      <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+      {find && snap && <FindBar root={() => bodyRef.current} scope={view} within={FIND_IN} skip={FIND_SKIP} placeholder={view === "json" ? "Find in the JSON" : "Find in the rows"} f={find} set={setFind} focus={findTick} />}
+      <div ref={bodyRef} style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         {err ? <div className="dbx-empty">{err}</div>
           : !snap ? null
           : view === "json" ? <JsonView text={json} />

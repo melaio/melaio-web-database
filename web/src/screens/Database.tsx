@@ -34,7 +34,7 @@ import { DB_CATEGORIES, DB_PRODUCTS, productOf, productOfHost, type DBCategory, 
 import { dbIconUrl } from "../lib/dbicons";
 import type { DBCompareRes, DBScriptReq, DBDumpReq, DBEditReq, DBImportFormat, DBImportOpts, DBImportPreview, DBImportReq, DBAnalyzeMaskRes, DBAnalyzeSeedRes, DBAnalyzeSubsetRes, DBAnalyzeTransferRes, DBOperationRun, DBOperationState, DBMaskKind, DBMaskPreview, DBMaskRequest, DBMaskRule, DBRecipe, DBRecipeFile, DBSeedColumnGenerator, DBSeedKind, DBSeedPreview, DBSeedRequest, DBSubsetPreview, DBSubsetRelation, DBSubsetRelationMode, DBSubsetRequest, DBTransferSchemaPolicy, DBTransferWritePolicy, DBWriteOutcome } from "../lib/types";
 import { useHotkey, useShown } from "../lib/hotkeys";
-import { findRanges, highlights, Highlight } from "../lib/search";
+import { FindBar, type FindQ } from "../components/FindBar";
 import { IDENTITY_COLORS, isWebRuntime, timeAgo } from "../lib/util";
 import { setConnFolder } from "../lib/conn-folders";
 import type { DBColumn, DBColumnDraft, DBDriver, DBEdit, DBExportFormat, DBExportReq, DBResult, DBSchemaDiff, DBSchemaObject, DBSearchRes, DBSort, DBSyncReq, DBSyncSide, DBTableDiff, DBTableDraft, DBRowsReq, DBSchema, DBStmt, DBTableInfo, DBValue, VaultEntry } from "../lib/types";
@@ -308,77 +308,17 @@ export function DatabaseScreen({ view }: { view: DBView }) {
 
 // ---------------------------------------------------------------- ⌘F: find in the result on screen
 
-type FindQ = { q: string; cs: boolean };
 /** What ⌘F looks for (none: closed): MongoDB's documents open the fields that hold it. */
 const FindHit = createContext<((s: string) => boolean) | undefined>(undefined);
 /** Where it looks: grids' rows, text results, documents, and the Structure / DDL / Schema / Indexes pages. */
 const FIND_IN = ".dbx-grid tbody, .dbx-text, .mdoc-list, .dbx-scroll";
 const FIND_SKIP = ".rn, button, .mdoc-acts";
-const MAX_HITS = 5000;
 
-/** The ⌘F bar: matches highlighted in place (the CSS Custom Highlight API), ↵ / ⌘G the next, ⇧↵ / ⇧⌘G the one before; searched again as the result changes. */
+/** The ⌘F bar over the tab on screen (the pane shown, or the one active in a split view). */
 function ResultFind({ main, f, set, focus }: { main: React.RefObject<HTMLDivElement | null>; f: FindQ; set(f?: FindQ): void; focus: number }) {
   const active = useDB((d) => d.active);
-  const input = useRef<HTMLInputElement>(null);
-  const [hits, setHits] = useState<Range[]>([]);
-  const [at, setAt] = useState(0);
-  const [tick, setTick] = useState(0); // the result on screen changed
-  const [nav, setNav] = useState(0);
-  const jump = useRef(false); // scroll to the current match once found
   const pane = () => main.current?.querySelector(":scope > .dbx-body > .dbx-pane.on, :scope > .dbx-pane:not(.off)") ?? null;
-  useEffect(() => { input.current?.focus(); input.current?.select(); }, [focus]);
-  // Results load, pages turn, documents open: search again.
-  useEffect(() => {
-    const p = pane();
-    if (!p) return;
-    let raf = 0;
-    const mo = new MutationObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => setTick((t) => t + 1)); });
-    mo.observe(p, { childList: true, subtree: true, characterData: true });
-    return () => { mo.disconnect(); cancelAnimationFrame(raf); };
-  }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setAt(0); jump.current = true; }, [f.q, f.cs, active]);
-  useEffect(() => {
-    const p = pane();
-    const list = p && f.q ? findRanges(p, f.q, { cs: f.cs, within: FIND_IN, skip: FIND_SKIP, max: MAX_HITS }) : [];
-    setHits(list);
-    setAt((a) => Math.min(a, Math.max(0, list.length - 1)));
-  }, [f.q, f.cs, active, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const reg = highlights(), H = Highlight(), cur = hits[at];
-    if (reg && H) {
-      reg.set("dbx-find", new H(...hits));
-      if (cur) { const c = new H(cur); c.priority = 1; reg.set("dbx-find-cur", c); } else reg.delete("dbx-find-cur");
-    }
-    if (cur && jump.current) { jump.current = false; cur.startContainer.parentElement?.scrollIntoView({ block: "center", inline: "nearest" }); }
-  }, [hits, at, nav]);
-  useEffect(() => () => { highlights()?.delete("dbx-find"); highlights()?.delete("dbx-find-cur"); }, []);
-  const step = (d: 1 | -1) => {
-    if (!hits.length) return;
-    jump.current = true;
-    setAt((a) => (a + d + hits.length) % hits.length);
-    setNav((n) => n + 1);
-  };
-  useHotkey((k, ev) => {
-    if (k !== "find-next" && k !== "find-prev") return;
-    ev.preventDefault();
-    step(k === "find-next" ? 1 : -1);
-  });
-  return (
-    <div className="dbx-find">
-      <Icon name="search" size={12} />
-      <input ref={input} className="input" placeholder="Find in the result" value={f.q} spellCheck={false}
-        onChange={(e) => set({ ...f, q: e.target.value })}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
-          if (e.key === "Escape") { e.stopPropagation(); set(undefined); }
-        }} />
-      <span className="dbx-find-n">{!f.q ? "" : hits.length ? `${at + 1} of ${hits.length >= MAX_HITS ? MAX_HITS.toLocaleString() + "+" : hits.length.toLocaleString()}` : "No results"}</span>
-      <button className={"btn ghost xs" + (f.cs ? " on" : "")} title="Match case" onClick={() => set({ ...f, cs: !f.cs })}>Aa</button>
-      <button className="btn ghost xs icon" title="Previous match (⇧↵)" disabled={!hits.length} onClick={() => step(-1)}><Icon name="chevU" size={12} /></button>
-      <button className="btn ghost xs icon" title="Next match (↵)" disabled={!hits.length} onClick={() => step(1)}><Icon name="chevD" size={12} /></button>
-      <button className="btn ghost xs icon" title="Close (Esc)" onClick={() => set(undefined)}><Icon name="x" size={12} /></button>
-    </div>
-  );
+  return <FindBar root={pane} scope={active} within={FIND_IN} skip={FIND_SKIP} placeholder="Find in the result" f={f} set={set} focus={focus} />;
 }
 
 /** Folders nest as paths ("Production/EU"): the folder it's in ("" = top level), its own name, and whether g is f or inside it. */
@@ -1951,8 +1891,8 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   // The column rules (Columns › Column rules): where columns go and which are hidden until picked; tab.raw: the table's own order.
   const colKey = allCols.join("\u0000");
   const ruleSet = useMemo(() => applyColRules(allCols, rules), [colKey, rules]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ruled = tab.raw ? { order: allCols, hide: [] as string[], blur: [] as string[], why: {} as Record<string, ColRule> } : ruleSet;
-  const moved = Object.values(ruleSet.why).filter((r) => r.place === "first" || r.place === "last").length;
+  const ruled = tab.raw ? { order: allCols, hide: [] as string[], blur: [] as string[], pin: [] as string[], why: {} as Record<string, ColRule> } : ruleSet;
+  const moved = Object.values(ruleSet.why).filter((r) => r.place === "pin" || r.place === "first" || r.place === "last").length;
   const hidden = tab.hidden ?? ruled.hide;
   // Blurred columns (for screenshots and presenting) stay blurred in the table's own order too; seen: the columns (eye in the header) and cells (a click) shown anyway.
   const blurred = tab.blurred ?? ruleSet.blur;
@@ -1961,10 +1901,18 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
   const masked = (r: string, c: string) => blurred.includes(c) && !seen.cols.includes(c) && !seen.cells.includes(r + "\u0000" + c);
   const toggleBlur = (c: string) => useDB.getState().patchTab(tab.id, { blurred: blurred.includes(c) ? blurred.filter((x) => x !== c) : [...blurred, c] });
   const toggleSeen = (c: string) => setSeen((s) => (s.cols.includes(c) ? { cols: s.cols.filter((x) => x !== c), cells: s.cells.filter((k) => !k.endsWith("\u0000" + c)) } : { ...s, cols: [...s.cols, c] }));
-  const pinnedAll = tab.pinned ?? [];
+  // Pinned: what the column rules pin (unless unpinned in this tab), then the columns pinned by hand.
+  const rulePins = ruled.pin.filter((c) => !tab.unpinned?.includes(c));
+  const pinnedAll = [...rulePins, ...(tab.pinned ?? []).filter((c) => !rulePins.includes(c))];
   const pinCols = pinnedAll.filter((c) => ruled.order.includes(c) && !hidden.includes(c)); // pinned columns on screen: first, in the order pinned
   const shown = [...pinCols, ...ruled.order.filter((c) => !hidden.includes(c) && !pinCols.includes(c))]; // the columns on screen, in order
-  const togglePin = (c: string) => useDB.getState().patchTab(tab.id, { pinned: pinnedAll.includes(c) ? (pinnedAll.length > 1 ? pinnedAll.filter((x) => x !== c) : undefined) : [...pinnedAll, c] });
+  const togglePin = (c: string) => {
+    const on = pinnedAll.includes(c), byRule = ruled.pin.includes(c);
+    const own = (tab.pinned ?? []).filter((x) => x !== c), off = (tab.unpinned ?? []).filter((x) => x !== c);
+    if (!on && !byRule) own.push(c);
+    if (on && byRule) off.push(c);
+    useDB.getState().patchTab(tab.id, { pinned: own.length ? own : undefined, unpinned: off.length ? off : undefined });
+  };
   // JSON: the page's rows with the columns on screen, in their order; its query is kept per table (the statement is the table, not the page).
   const jsonRes = useMemo(() => (json && res ? {
     ...res,
@@ -2366,7 +2314,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
             </>} />}
         </PopButton>}
         {!docs && moved > 0 && <button className={"btn ghost sm" + (tab.raw ? "" : " on")} onClick={() => useDB.getState().patchTab(tab.id, { raw: !tab.raw || undefined })}
-          title={tab.raw ? "The table's own column order — click to apply the column rules again" : `${moved} column${moved === 1 ? " is" : "s are"} placed by the column rules (⇤ first, ⇥ last in the header) — click for the table's own order`}>{tab.raw ? "Table order" : `Rules · ${moved} moved`}</button>}
+          title={tab.raw ? "The table's own column order — click to apply the column rules again" : `${moved} column${moved === 1 ? " is" : "s are"} placed by the column rules (pinned, ⇤ first, ⇥ last in the header) — click for the table's own order`}>{tab.raw ? "Table order" : `Rules · ${moved} moved`}</button>}
         {!docs && <button className={"btn ghost sm" + (json ? " on" : "")} disabled={!res} title={json ? "Back to the grid" : "This page as JSON — a tree, text or table; Transform filters, sorts and picks the rows (in this browser only, never in the table)"}
           onClick={json ? () => setJson(false) : guard(() => { setJson(true); setRecOpen(false); setSel([]); setSelecting(false); setColSel(undefined); })}><Icon name="code" size={12} />JSON</button>}
         <button className="btn ghost sm" title="Open the filter, sort and columns as a query" onClick={asQuery}><Icon name="code" size={12} />Query</button>
@@ -2448,7 +2396,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
             </span></th>{shown.map((name) => {
               const type = typeOf(name) || res.columns.find((x) => x.name === name)?.type || "", rule = ruled.why[name], at = order.findIndex((t) => t.col === name);
               return (
-                <th key={name} className={[at >= 0 && "sorted", pinLeft.has(name) && "pin", name === lastPin && "pin-end"].filter(Boolean).join(" ") || undefined} style={pinLeft.has(name) ? { left: pinLeft.get(name) } : undefined} onClick={(e) => sortBy(name, undefined, e.shiftKey)} onContextMenu={(e) => headMenu(e, name)} title={`${name} — ${type} · click adds it to the sort, ⇧-click sorts by it alone, right-click for more${rule && (rule.place === "first" || rule.place === "last") ? `\nPlaced ${rule.place} by the column rule “${rule.pattern}”` : ""}`}>
+                <th key={name} className={[at >= 0 && "sorted", pinLeft.has(name) && "pin", name === lastPin && "pin-end"].filter(Boolean).join(" ") || undefined} style={pinLeft.has(name) ? { left: pinLeft.get(name) } : undefined} onClick={(e) => sortBy(name, undefined, e.shiftKey)} onContextMenu={(e) => headMenu(e, name)} title={`${name} — ${type} · click adds it to the sort, ⇧-click sorts by it alone, right-click for more${rule && (rule.place === "first" || rule.place === "last") ? `\nPlaced ${rule.place} by the column rule “${rule.pattern}”` : ""}${rule?.place === "pin" && pinLeft.has(name) ? `\nPinned by the column rule “${rule.pattern}”` : ""}`}>
                   <span className="dbx-th">{pinLeft.has(name) && <span className="dbx-ruled" title="Pinned"><Icon name="pin" size={10} /></span>}{rule && (rule.place === "first" || rule.place === "last") && <span className="dbx-ruled">{rule.place === "first" ? "⇤" : "⇥"}</span>}{keyCols.includes(name) && <span className="dbx-key"><Icon name="key" size={10} /></span>}{name}<span className="dbx-type">{type}</span>{at >= 0 && <span className="dbx-sortb">{order.length > 1 ? `${at + 1} ` : ""}{order[at].desc ? "DESC" : "ASC"}</span>}
                     {blurred.includes(name) && <BlurEye seen={seen.cols.includes(name)} onClick={() => toggleSeen(name)} />}</span>
                   <span className="dbx-colrs" role="presentation" title="Drag to resize — double-click to fit" onPointerDown={cw.startResize(name)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); cw.fit(name); }} />
@@ -3084,8 +3032,8 @@ function FilterBuilder({ conn, info, onApply, onClose }: { conn: VaultEntry; inf
 const globRe = (p: string) => new RegExp("^" + p.trim().replace(/[.+^${}()|[\]\\?]/g, "\\$&").replace(/\*/g, ".*") + "$", "i");
 
 /** Columns after the column rules: the first ones (in rule order), the others as the table has them, the last ones;
- *  the hidden ones; the blurred ones; and the rule behind each column a rule matched. */
-function applyColRules(cols: string[], rules: ColRule[]): { order: string[]; hide: string[]; blur: string[]; why: Record<string, ColRule> } {
+ *  the hidden ones; the blurred ones; the pinned ones (in rule order); and the rule behind each column a rule matched. */
+function applyColRules(cols: string[], rules: ColRule[]): { order: string[]; hide: string[]; blur: string[]; pin: string[]; why: Record<string, ColRule> } {
   const res = rules.filter((r) => r.pattern.trim()).map((r) => ({ r, re: globRe(r.pattern) }));
   const why: Record<string, ColRule> = {};
   for (const c of cols) { const hit = res.find((x) => x.re.test(c)); if (hit) why[c] = hit.r; }
@@ -3093,13 +3041,14 @@ function applyColRules(cols: string[], rules: ColRule[]): { order: string[]; hid
   const first = cols.filter((c) => why[c]?.place === "first").sort((a, b) => at(a) - at(b));
   const last = cols.filter((c) => why[c]?.place === "last").sort((a, b) => at(a) - at(b));
   const moves = (c: string) => why[c]?.place === "first" || why[c]?.place === "last";
-  return { order: [...first, ...cols.filter((c) => !moves(c)), ...last], hide: cols.filter((c) => why[c]?.place === "hide"), blur: cols.filter((c) => why[c]?.place === "blur"), why };
+  return { order: [...first, ...cols.filter((c) => !moves(c)), ...last], hide: cols.filter((c) => why[c]?.place === "hide"), blur: cols.filter((c) => why[c]?.place === "blur"),
+    pin: cols.filter((c) => why[c]?.place === "pin").sort((a, b) => at(a) - at(b)), why };
 }
 
 const TIMESTAMPS: ColRule[] = [{ pattern: "created_at", place: "last" }, { pattern: "updated_at", place: "last" }, { pattern: "deleted_at", place: "last" }];
 const SECRETS: ColRule[] = [{ pattern: "*email*", place: "blur" }, { pattern: "*phone*", place: "blur" }, { pattern: "*password*", place: "blur" }];
 
-/** The column rules of every table's Data grid: a column name (* matches anything) placed first or last, hidden until picked,
+/** The column rules of every table's Data grid: a column name (* matches anything) pinned, placed first or last, hidden until picked,
  *  or blurred until viewed (also in query results). */
 function ColumnRules({ onClose }: { onClose(): void }) {
   const [list, setList] = useState<ColRule[]>(() => useDB.getState().colRules.map((r) => ({ ...r })));
@@ -3115,7 +3064,7 @@ function ColumnRules({ onClose }: { onClose(): void }) {
           <div key={i} className="dbx-rule">
             <input className="input mono" value={r.pattern} placeholder="created_at, *_at, deleted_*" spellCheck={false} autoFocus={i === list.length - 1 && !r.pattern} onChange={(e) => put(i, { pattern: e.target.value })} />
             <Select value={r.place} onChange={(v) => put(i, { place: v as ColRule["place"] })}
-              options={[{ value: "first", label: "first" }, { value: "last", label: "last" }, { value: "hide", label: "hidden" }, { value: "blur", label: "blurred" }]} />
+              options={[{ value: "pin", label: "pinned" }, { value: "first", label: "first" }, { value: "last", label: "last" }, { value: "hide", label: "hidden" }, { value: "blur", label: "blurred" }]} />
             <button type="button" className="btn ghost xs icon" title="Earlier (wins over the ones below)" disabled={!i} onClick={() => move(i, -1)}><Icon name="chevU" size={11} /></button>
             <button type="button" className="btn ghost xs icon" title="Later" disabled={i === list.length - 1} onClick={() => move(i, 1)}><Icon name="chevD" size={11} /></button>
             <button type="button" className="btn ghost xs icon" title="Remove the rule" onClick={() => setList((l) => l.filter((_, k) => k !== i))}><Icon name="x" size={11} /></button>
@@ -3126,9 +3075,11 @@ function ColumnRules({ onClose }: { onClose(): void }) {
           <button type="button" className="btn ghost sm" onClick={() => setList((l) => [...l, { pattern: "", place: "last" }])}><Icon name="plus" size={12} />Rule</button>
           <button type="button" className="btn ghost sm" onClick={() => add(TIMESTAMPS)}>created_at, updated_at, deleted_at last</button>
           <button type="button" className="btn ghost sm" onClick={() => add([{ pattern: "id", place: "first" }])}>id first</button>
+          <button type="button" className="btn ghost sm" title="Keep id first and in view in every table" onClick={() => setList((l) => [{ pattern: "id", place: "pin" }, ...l.filter((r) => r.pattern.trim().toLowerCase() !== "id")])}>id pinned</button>
           <button type="button" className="btn ghost sm" onClick={() => add(SECRETS)}>email, phone, password blurred</button>
         </div>
         <div className="hint">A moved column shows ⇤ (first) or ⇥ (last) in its header, and the bar says “Rules · n moved” — click it to see a table in its own order. Hidden columns come back in Columns.
+          A pinned column comes first and stays in view when the grid scrolls sideways — right-click its header to unpin it in one tab.
           A blurred column's values stay blurred (for screenshots and presenting) — the eye in its header shows them, a click shows one cell.</div>
       </div>
     </Dialog>
