@@ -43,7 +43,7 @@ import type { BenchPlan, BenchReq, BenchTask, EfficiencyReport, EfficiencyReq, E
 import type { DocAITemplates, DocAIStartReq, DocAIRun, DocAIActReq, DocAIPlan, DocAIPlanReq, DocAIStaleDoc, DocAIStyle } from "./docai-types";
 import type { CHLogReq, CHLogRows, CHMonRows, CHTableStats, DBDashStats, DBLockRow, DBScriptReq, DBScriptRes, DBSession, DBTableSize } from "./types";
 import type { DBAIReq, DBAIRes, DBAskEvent, DBColRule, DBEditReq, DBExportReq, DBExportRes, DBHistoryEntry, DBInfo, DBPlan, DBResult, DBRowsReq, DBSavedScript, DBSchema, DBSchemaDiff, DBSchemaObject, DBSearchReq, DBSearchRes, DBStmt, DBSyncReq, DBTableDraft, DBTableInfo } from "./types";
-import type { MyShare, ShareAccess, ShareCreateReq, ShareCreated, ShareOpened } from "./share";
+import type { MyShare, ShareAccess, ShareCreateReq, ShareCreated, ShareDays, ShareOpened } from "./share";
 import type { DBAnalyzeMaskReq, DBAnalyzeMaskRes, DBAnalyzeSeedReq, DBAnalyzeSeedRes, DBAnalyzeSubsetReq, DBAnalyzeSubsetRes, DBAnalyzeTransferReq, DBAnalyzeTransferRes, DBCompareReq, DBCompareRes, DBDumpReq, DBDumpRes, DBExportMaskReq, DBExportMaskRes, DBImportOpts, DBImportPreview, DBImportReq, DBImportRes, DBMaskKeyReq, DBMaskKeyRes, DBMaskPreview, DBOperationRun, DBPreviewMaskReq, DBPreviewSubsetReq, DBRecipe, DBRecipeFile, DBRecipeImportReq, DBRecipeImportRes, DBSeedExportReq, DBSeedPreview, DBStartOperationReq, DBSubsetPreview, DBTransferReq, DBTransferRes } from "./types";
 import type { ESRequest, ESResponse, RedisCmdReq, RedisExecRes, RedisInfo, RedisKeyReq, RedisKeyValue, RedisScanReq, RedisScanRes, RedisSubState, RedisValue, S3Bucket, S3BucketList, S3CopyReq, S3DeleteReq, S3Drop, S3Event, S3ListReq, S3MetaReq, S3ObjectHead, S3ObjectList, S3Preview, S3PresignReq, S3RenameReq, S3TagsReq, S3TransferReq } from "./types";
 import type { NetReport, NetReq, NetRoute } from "./types";
@@ -1188,12 +1188,14 @@ export interface Api {
   dbDeleteScript(id: string): Promise<void>;
   /** What lets me share (API-PERM-ME: the server-wide switch and my grants); undefined where there is no sharing (the desktop app). */
   shareAccess(): Promise<ShareAccess | undefined>;
-  /** A snapshot link of picked rows (API-SHARE-CREATE). */
+  /** A snapshot link of picked rows, or a ref link of a query, for its audience (API-SHARE-CREATE); a refusal is a ShareRefused. */
   shareCreate(req: ShareCreateReq): Promise<ShareCreated>;
   /** The rows a share link opens (API-SHARE-OPEN). */
   shareOpen(token: string): Promise<ShareOpened>;
   /** My share links (API-SHARE-LIST, US-P4.2.3). */
   shareList(): Promise<MyShare[]>;
+  /** Gives one of my share links a new expiry, days from now (API-SHARE-RENEW, US-P7.2.2). */
+  shareRenew(id: string, days: ShareDays): Promise<{ expiresAt: number }>;
   /** Removes one of my share links — Stop for a ref link (API-SHARE-DELETE). */
   shareDelete(id: string): Promise<void>;
   /** How many days a finished run's report is kept. */
@@ -2619,6 +2621,7 @@ const wailsApi: Api = {
   shareCreate: (q) => call<ShareCreated>("ShareCreate", q),
   shareOpen: (token) => call<ShareOpened>("ShareOpen", token).then((s) => ({ ...s, columns: s.columns ?? [], rows: s.rows ?? [], masked: s.masked ?? [] })),
   shareList: () => list(call<MyShare[] | null>("ShareList")),
+  shareRenew: (id, days) => call<{ expiresAt: number }>("ShareRenew", id, days),
   shareDelete: (id) => call<void>("ShareDelete", id),
   dbOperationRetention: () => call<number>("DBOperationRetention"),
   dbSetOperationRetention: (d) => call<number>("DBSetOperationRetention", d),

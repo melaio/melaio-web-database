@@ -1,21 +1,19 @@
-// The JSON playground of a query result: its rows as JSON in vanilla-jsoneditor (tree, text, table), where Transform
-// filters, sorts and picks them with JSONQuery, JMESPath, JSONPath, Lodash or JavaScript.
-// It works on the rows loaded, in this browser only: nothing goes back to the database.
+// The JSON Playground of SCR-DBW-DB (US-P7.1.1): a modal with a query result's or a table page's rows as JSON in
+// vanilla-jsoneditor (tree, text, table), where Transform filters, sorts and picks them with JSONQuery, JMESPath,
+// JSONPath, Lodash or JavaScript. It is a draft of the rows loaded, in this browser only: nothing goes back to the database.
+// Over a table's page, Apply to grid (US-P7.1.2) puts what changed in the grid as pending edits; the grid's Save writes them.
+// Share (US-P7.3.3) gives what the editor holds to the Share modal, which makes a link of it.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { applyDraft, cellJSON, isJSONCol, jsonApply, shareDraft, type ApplyCheck, type ApplyTable, type Draft, type GridEdits } from "../lib/jsonApply";
 import { MASKED } from "../lib/share";
-import type { DBResult, DBValue } from "../lib/types";
+import type { DBResult } from "../lib/types";
+import { Dialog } from "../screens/ssh/parts";
+import { useApp, type ConfirmOptions } from "../store/shell";
+import { Icon } from "./Icon";
 
 type Editor = ReturnType<typeof import("vanilla-jsoneditor")["createJSONEditor"]>;
 
 const LANG_KEY = "melaio.db.jsonQueryLang";
-
-/** A cell as JSON: a json column's text (or text that is a JSON object or array) parsed, else the value as it is. */
-function cellJSON(v: DBValue, jsonCol: boolean): unknown {
-  if (typeof v !== "string") return v;
-  const t = v.trim();
-  if (!jsonCol && !/^[[{]/.test(t)) return v;
-  try { return JSON.parse(t); } catch { return v; }
-}
 
 /** The rows (in the order given) as objects; a repeated column name gets _2, _3…; a blurred column shows MASKED, never its values. */
 export function resultJSON(r: DBResult, order: number[], hidden: boolean[]) {
@@ -25,7 +23,7 @@ export function resultJSON(r: DBResult, order: number[], hidden: boolean[]) {
     count.set(c.name, n);
     return n > 1 ? `${c.name}_${n}` : c.name;
   });
-  const jsonCol = r.columns.map((c) => /json/i.test(c.type));
+  const jsonCol = r.columns.map((c) => isJSONCol(c.type));
   const parsed = new Set<string>();
   const rows = order.map((i) => {
     const o: Record<string, unknown> = {};
@@ -90,12 +88,71 @@ function savedLang(ids: string[]) {
   return ids[0];
 }
 
-/** more: what to say when r has more rows than those loaded (a table's page says the pager moves on, a query's result says Load all). */
-export function JsonPlayground({ r, order, hidden, more }: { r: DBResult; order: number[]; hidden: boolean[]; more?: string }) {
+export const DRAFT_NOTE = "Draft: nothing is saved to the database from here";
+
+/** What the playground opens on: the rows in the order on screen, and the blurred columns. Taken once, when it opens: the draft doesn't follow the grid.
+ *  keys, locked: a table's primary key, and the columns its grid doesn't edit (for Apply to grid). */
+export interface JsonSource { r: DBResult; order: number[]; hidden: boolean[]; keys?: string[]; locked?: string[] }
+
+/** Why the draft can't go to the grid, reason by reason (AC5, AC6, AC8, AC9). */
+export function ApplyErrors({ check }: { check?: ApplyCheck }) {
+  if (!check?.errors.length) return null;
+  const more = check.errors.length - 8;
+  return <div className="dbx-jse-err" role="alert">{["Apply to grid is locked:", ...check.errors.slice(0, 8), ...(more > 0 ? [`… and ${more} more`] : [])].join("\n")}</div>;
+}
+
+/** Apply to grid, and how many rows it changes; locked while there is nothing to apply, or a reason not to. */
+export function ApplyButton({ check, onClick }: { check?: ApplyCheck; onClick(): void }) {
+  const n = check?.changed ?? 0;
+  return <>
+    {check && !check.errors.length && <span className="hint">{n ? `${n.toLocaleString()} row${n === 1 ? "" : "s"} changed` : "No changes to apply"}</span>}
+    <button type="button" className="btn primary" disabled={!n} title="Put the changes in the grid as pending changes: review them there, then Save" onClick={onClick}>Apply to grid</button>
+  </>;
+}
+
+/** Share, locked while what the editor holds can't be shared, with why (US-P7.3.3 AC6). */
+export function ShareButton({ why, onClick }: { why?: string; onClick(): void }) {
+  return <>
+    {why && <span className="hint" role="status">{why}</span>}
+    <button type="button" className="btn" disabled={!!why} title={why ?? "Share the JSON as it is in the editor now, through a link"} onClick={onClick}>Share</button>
+  </>;
+}
+
+/** Closes the playground: at once when nothing was edited, else only after a yes to dropping the edits (AC3). */
+export async function closeDraft(changed: boolean, confirm: (o: ConfirmOptions) => Promise<boolean>, close: () => void) {
+  if (changed && !(await confirm({
+    title: "Discard your changes to the JSON?",
+    body: "What you edited in the JSON Playground is lost. The database isn't touched.",
+    ok: "Discard", cancel: "Keep editing", danger: true,
+  }))) return;
+  close();
+}
+
+/** Esc in the query box: with text in it, it only clears the query and never reaches the modal (AC4). True: handled. */
+export function queryEsc(e: Pick<React.KeyboardEvent, "key" | "preventDefault" | "stopPropagation">, q: string, clear: () => void) {
+  if (e.key !== "Escape" || !q) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  clear();
+  return true;
+}
+
+/** Whether the editor used this Esc itself (its search box, its path field…), so it must not close the modal.
+ *  From the tree or the text themselves it only drops a selection: there Esc closes. */
+export const editorEsc = (e: Pick<React.KeyboardEvent, "key" | "defaultPrevented" | "target">) =>
+  e.key === "Escape" && e.defaultPrevented && !(e.target as HTMLElement).closest(".jse-hidden-input, .cm-content");
+
+/** source: where the rows come from, as the header says it. more: what to say when r has more rows than those loaded
+ *  (a table's page says the pager moves on, a query's result says Load all). noApply: why there is no Apply to grid;
+ *  onApply: takes the changes, by row of r. onShare: takes the editor's JSON to share it; unset: no Share. */
+export function JsonPlayground({ r, order, hidden, keys, locked, more, source, noApply, onApply, onShare, onClose }: JsonSource & { more?: string; source: string; noApply?: string; onApply?(edits: GridEdits): void; onShare?(json: unknown): void; onClose(): void }) {
   const host = useRef<HTMLDivElement>(null);
   const ed = useRef<Editor>(undefined);
   const [err, setErr] = useState<string>();
   const [changed, setChanged] = useState(false);
+  const edited = useRef(false); // changed, as closing reads it: before the next render too
+  const [draft, setDraft] = useState<Draft>(); // what the editor holds, as Apply to grid and Share read it
+  const mark = (v: boolean) => { edited.current = v; setChanged(v); setDraft(ed.current?.get()); };
   // The query bar: a query in one of the editor's languages, run on the rows; kept per statement (in this browser's storage), so Load all or a re-run keeps it.
   const langs = useRef<QL[]>([]);
   const [langList, setLangList] = useState<{ id: string; name: string }[]>([]);
@@ -105,9 +162,13 @@ export function JsonPlayground({ r, order, hidden, more }: { r: DBResult; order:
   const [q, setQ] = useState(first.q);
   const [qErr, setQErr] = useState<string>();
   const [applied, setApplied] = useState<string>();
-  const data = useMemo(() => resultJSON(r, order, hidden), [r, order, hidden.join()]); // eslint-disable-line react-hooks/exhaustive-deps
-  const latest = useRef(data);
-  latest.current = data;
+  const data = useMemo(() => resultJSON(r, order, hidden), [r, order, hidden]);
+  const table = useMemo<ApplyTable>(() => ({ columns: r.columns, rows: r.rows, keys: keys ?? [], hidden: data.hidden, locked: locked ?? [] }), [r, keys, locked, data]);
+  const canApply = !noApply && !!onApply;
+  const check = useMemo(() => (canApply && draft ? jsonApply(table, draft) : undefined), [canApply, table, draft]);
+
+  const canShare = !!onShare;
+  const noShare = useMemo(() => (canShare ? shareDraft(draft).why : undefined), [canShare, draft]);
 
   // The editor is loaded the first time a result is shown as JSON: it doesn't weigh on the page's first load.
   useEffect(() => {
@@ -123,54 +184,39 @@ export function JsonPlayground({ r, order, hidden, more }: { r: DBResult; order:
       ed.current = m.createJSONEditor({
         target: host.current,
         props: {
-          content: { json: latest.current.rows },
+          content: { json: data.rows },
           mode: m.Mode.tree,
           queryLanguages: list,
           queryLanguageId: id,
           onChangeQueryLanguage: (x: string) => { rememberLang(x); setLang(x); },
-          onChange: () => setChanged(true),
+          onChange: () => mark(true),
         },
       });
-      show(latest.current.rows, active.current);
+      show(data.rows, active.current);
     }, (e: unknown) => { if (!gone) setErr(e instanceof Error ? e.message : String(e)); });
     return () => {
       gone = true;
       void ed.current?.destroy();
       ed.current = undefined;
     };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A new result (or another sort, or a column shown or blurred): the editor starts again from it.
   /** The rows, or what the query gives from them, in the editor; a query that fails leaves the editor as it is and says why. */
   const show = (rows: unknown[], a: Active) => {
     const e = ed.current;
     if (!e) return;
-    setChanged(false);
-    if (!a.q.trim()) { e.set({ json: rows }); setApplied(undefined); setQErr(undefined); return; }
+    if (!a.q.trim()) { e.set({ json: rows }); mark(false); setApplied(undefined); setQErr(undefined); return; }
     const L = langs.current.find((l) => l.id === a.lang) ?? langs.current[0];
     try {
       const out = L.executeQuery(rows, a.q, JSON);
       e.set({ json: out });
+      mark(false);
       setApplied(Array.isArray(out) ? `${out.length.toLocaleString()} of ${rows.length.toLocaleString()}` : "applied");
       setQErr(undefined);
     } catch (x) {
       setQErr(x instanceof Error ? x.message : String(x));
     }
   };
-
-  // Another statement: its own query, if one was kept for it.
-  const stmt = useRef(r.statement);
-  useEffect(() => {
-    if (stmt.current === r.statement) return;
-    stmt.current = r.statement;
-    const s = savedQuery(r.statement);
-    active.current = s ?? { lang: active.current.lang, q: "" };
-    setQ(active.current.q);
-    if (s) setLang(s.lang);
-  }, [r.statement]);
-
-  // A new result (or another sort, or a column shown or blurred): the editor starts again from it, with the query applied.
-  useEffect(() => { show(data.rows, active.current); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = () => {
     active.current = { lang, q };
@@ -189,18 +235,50 @@ export function JsonPlayground({ r, order, hidden, more }: { r: DBResult; order:
     ed.current?.updateProps({ queryLanguageId: id });
   };
   const reset = () => show(data.rows, active.current);
+  // Esc with edits in the editor empties the box only: showing the rows again would drop them.
+  const escClear = () => { if (edited.current) { setQ(""); setQErr(undefined); } else clear(); };
+  /** Cancel, Esc, the close button, a click outside. */
+  const requestClose = () => {
+    ed.current?.validate(); // the text view reports an edit 300 ms late: this makes it report now
+    void closeDraft(edited.current, async (o) => {
+      const at = document.activeElement as HTMLElement | null;
+      const yes = await useApp.getState().confirm(o);
+      if (!yes) at?.focus(); // back where it was, so the next Esc reaches the modal
+      return yes;
+    }, onClose);
+  };
+  const apply = () => {
+    const e = ed.current;
+    if (!e || !onApply) return;
+    e.validate(); // as in requestClose: the last edit in the text view counts
+    applyDraft(table, e.get(), onApply, onClose);
+  };
+  const share = () => {
+    const e = ed.current;
+    if (!e || !onShare) return;
+    e.validate(); // as in apply
+    const d = shareDraft(e.get());
+    if (!d.why) onShare(d.json);
+  };
   const n = data.rows.length;
   return (
+    <Dialog wide plain className="dbx-jpg-dlg" onClose={requestClose}
+      title={<span className="dbx-jpg-h">JSON Playground<button type="button" className="btn ghost sm icon" aria-label="Close" title="Close (Esc)" onClick={requestClose}><Icon name="x" size={12} /></button></span>}
+      sub={<span className="dbx-jpg-sub"><span className="dbx-jpg-src" title={source}>{source}</span><span>{`${n.toLocaleString()} row${n === 1 ? "" : "s"} loaded`}</span><span>{DRAFT_NOTE}</span></span>}
+      foot={<>
+        {noApply && <span className="hint">{noApply}</span>}
+        <button type="button" className="btn" onClick={requestClose}>Cancel</button>
+        {canShare && <ShareButton why={noShare} onClick={share} />}
+        {canApply && <ApplyButton check={check} onClick={apply} />}
+      </>}>
     <div className="dbx-jse-wrap">
       <div className="dbx-jse-note">
-        <span>{n.toLocaleString()} row{n === 1 ? "" : "s"} as JSON</span>
         {r.more && <span className="warn">{more ?? "only the rows loaded: Load all fetches the rest"}</span>}
         {data.parsed.length > 0 && <span title="Their text is parsed, so Transform reaches inside them">JSON parsed: {data.parsed.join(", ")}</span>}
         {data.renamed.length > 0 && <span title="Columns with the same name">renamed: {data.renamed.join(", ")}</span>}
         {data.hidden.length > 0 && <span title="Blurred columns: their values are not put in the editor">blurred: {data.hidden.join(", ")}</span>}
         <span className="spacer" />
-        <span className="faint">Changes stay here, never in the database</span>
-        <button className="btn ghost xs" disabled={!changed} title="Undo the edits made in the editor: back to the rows (with the query, if one is applied)" onClick={reset}>Reset</button>
+        <button type="button" className="btn ghost xs" disabled={!changed} title="Undo the edits made in the editor: back to the rows (with the query, if one is applied)" onClick={reset}>Reset</button>
       </div>
       <div className="dbx-jse-q">
         <select value={lang} disabled={!langList.length} title="The query's language" onChange={(e) => pickLang(e.target.value)}>
@@ -209,13 +287,15 @@ export function JsonPlayground({ r, order, hidden, more }: { r: DBResult; order:
         <input value={q} spellCheck={false} disabled={!langList.length} aria-label="Query on the rows"
           placeholder={EXAMPLE[lang] ?? "A query on the rows"} title="Enter runs it on the rows, Esc clears it — kept for this statement"
           onChange={(e) => { setQ(e.target.value); setQErr(undefined); }}
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); run(); } else if (e.key === "Escape" && q) { e.preventDefault(); clear(); } }} />
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); run(); } else queryEsc(e, q, escClear); }} />
         {applied && <span className="dbx-jse-applied" title="What the query gives, of the rows loaded">{applied}</span>}
-        <button className="btn xs" disabled={!langList.length} onClick={run}>Run</button>
-        {active.current.q && <button className="btn ghost xs" title="Show the rows as they came" onClick={clear}>Clear</button>}
+        <button type="button" className="btn xs" disabled={!langList.length} onClick={run}>Run</button>
+        {active.current.q && <button type="button" className="btn ghost xs" title="Show the rows as they came" onClick={clear}>Clear</button>}
       </div>
       {qErr && <div className="dbx-jse-err" role="alert">{qErr}</div>}
-      {err ? <div className="dbx-empty">The JSON editor didn't load: {err}</div> : <div className="dbx-jse" ref={host} />}
+      {err ? <div className="dbx-empty">The JSON editor didn't load: {err}</div> : <div className="dbx-jse" role="presentation" ref={host} onKeyDown={(e) => { if (editorEsc(e)) e.stopPropagation(); }} />}
+      <ApplyErrors check={check} />
     </div>
+    </Dialog>
   );
 }

@@ -1,6 +1,12 @@
 package dbc
 
-import "testing"
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 // A save's undo: an update set back (found by its new key), a delete inserted again, an insert deleted by its key.
 func TestUndo(t *testing.T) {
@@ -36,6 +42,44 @@ func TestUndo(t *testing.T) {
 	}
 	if _, ok := undo(Edit{Op: "update", Key: map[string]any{"id": float64(1)}, Values: map[string]any{"name": "Bo"}}, pk); ok {
 		t.Error("an update without the old values has no undo")
+	}
+}
+
+// A save of 12 rows with one column changed each (US-P7.1.2 AC2: what Apply to
+// grid leaves pending) shows 12 UPDATEs of that column only, and writes nothing.
+func TestPlanEditsOneUpdatePerRow(t *testing.T) {
+	ctx := context.Background()
+	file := filepath.Join(t.TempDir(), "p.db")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(ctx, Spec{Driver: SQLite, Database: file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	run(t, db, "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT, note TEXT)")
+	req := EditReq{Schema: "main", Table: "orders"}
+	for i := 1; i <= 12; i++ {
+		run(t, db, fmt.Sprintf("INSERT INTO orders VALUES (%d, 'new', 'n')", i))
+		req.Edits = append(req.Edits, Edit{Op: "update", Key: map[string]any{"id": float64(i)},
+			Values: map[string]any{"status": "paid"}, Old: map[string]any{"id": float64(i), "status": "new", "note": "n"}})
+	}
+	p, err := db.PlanEdits(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Statements) != 12 {
+		t.Fatalf("%d statements, want 12", len(p.Statements))
+	}
+	for i, st := range p.Statements {
+		if want := fmt.Sprintf(`UPDATE "orders" SET "status" = 'paid' WHERE "id" = '%d'`, i+1); st.Text != want {
+			t.Errorf("statement %d:\n got %s\nwant %s", i+1, st.Text, want)
+		}
+	}
+	n, err := db.Count(ctx, RowsReq{Schema: "main", Table: "orders", Where: "status = 'new'"})
+	if err != nil || n != 12 {
+		t.Errorf("after the plan %d rows are as they were, want 12 (%v)", n, err)
 	}
 }
 

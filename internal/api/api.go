@@ -127,6 +127,7 @@ func New(cfg *config.Config, st *store.Store, srv *web.Server) *API {
 	})
 	go a.sweepDB()
 	go a.sweepFiles()
+	go a.sweepShares()
 	return a
 }
 
@@ -256,6 +257,8 @@ func (a *API) endpoints() []endpoint {
 		{web.Route{ID: "API-SHARE-OPEN", Pattern: "GET /api/shares/{token}", Access: web.AccessPublic}, http.HandlerFunc(a.shareOpen)},
 		// API-SHARE-LIST: my share links (US-P4.2.3)
 		{web.Route{ID: "API-SHARE-LIST", Pattern: "GET /api/shares", Access: web.AccessUser, Quiet: true}, a.guarded(false, a.shareList)},
+		// API-SHARE-RENEW: a new expiry for one of my share links (US-P7.2.2)
+		{web.Route{ID: "API-SHARE-RENEW", Pattern: "PUT /api/shares/{id}/expiry", Access: web.AccessUser}, a.guarded(true, a.shareRenew)},
 		// API-SHARE-DELETE: remove (stop) one of my share links (US-P4.2.3)
 		{web.Route{ID: "API-SHARE-DELETE", Pattern: "DELETE /api/shares/{id}", Access: web.AccessUser}, a.guarded(true, a.shareDelete)},
 		// API-AUDIT-LIST: reading the log must not grow it

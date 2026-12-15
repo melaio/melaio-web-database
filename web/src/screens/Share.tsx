@@ -4,6 +4,8 @@
 // it with Referrer-Policy: no-referrer, and with a 404 when the token opens nothing. A live ref link (US-P4.3.1) shows
 // the rows its locked query gives now: the page has no box to change the query or its values. It says when those
 // rows were fetched (a result is reused for a minute) and when they were cut at the row cap (US-P4.3.2).
+// A json link (US-P7.3.3) shows what its sharer had in the JSON Playground, and says they may have edited it: as a grid too
+// when it is an array of flat objects, else as JSON only.
 // A viewer may edit cells (double-click) to try values out: the edits stay on this page, JSON and Copy JSON show
 // them, and nothing is sent to the server — a reload shows the shared rows again.
 import "../styles/db.css";
@@ -15,7 +17,7 @@ import { Seg } from "../components/Seg";
 import { JsonView } from "../components/JsonView";
 import { FindBar, type FindQ } from "../components/FindBar";
 import { copyText } from "../store/conns";
-import { refNote, snapshotJSON, type ShareOpened } from "../lib/share";
+import { JSON_NOTE, jsonEdited, jsonGrid, refNote, snapshotJSON, type ShareOpened } from "../lib/share";
 import type { DBValue } from "../lib/types";
 
 const SCREEN_ID = "SCR-DBW-SHARE";
@@ -51,20 +53,27 @@ export function ShareScreen({ token }: { token: string }) {
       setErr(status === 404 ? "This link doesn't exist, or its share was stopped." : e instanceof Error ? e.message : String(e));
     });
   }, [token]);
+  /** What the grid shows; undefined: JSON only. */
+  const grid = useMemo(() => (snap?.kind === "json" ? jsonGrid(snap.json) : snap), [snap]);
+  const shown = grid ? view : "json";
   // The rows as on screen: the shared values with this page's edits over them.
-  const rows = useMemo(() => (snap ? snap.rows.map((row, i) => snap.columns.map((_, j) => {
+  const rows = useMemo(() => (grid ? grid.rows.map((row, i) => grid.columns.map((_, j) => {
     const k = i + ":" + j;
     return k in edits ? edits[k] : row[j] ?? null;
-  })) : []), [snap, edits]);
-  const json = useMemo(() => (snap ? JSON.stringify(snapshotJSON({ columns: snap.columns, rows }), null, 2) : ""), [snap, rows]);
-  const n = snap?.rows.length ?? 0;
+  })) : []), [grid, edits]);
+  const json = useMemo(() => {
+    if (!snap) return "";
+    const v = snap.kind !== "json" ? snapshotJSON({ columns: snap.columns, rows }) : grid ? jsonEdited(snap.json, grid.columns, edits) : snap.json;
+    return JSON.stringify(v, null, 2);
+  }, [snap, grid, rows, edits]);
+  const n = grid?.rows.length ?? 0;
   const edited = Object.keys(edits).length;
   /** A cell typed in: a number in a numeric column stays a number; back to the shared value drops the edit. */
   const commit = (i: number, j: number, text: string) => {
     setEditing(undefined);
-    if (!snap) return;
-    const orig = snap.rows[i]?.[j] ?? null;
-    const v: DBValue = NUMERIC.test(snap.columns[j].type) && text.trim() !== "" && Number.isFinite(Number(text)) ? Number(text) : text;
+    if (!grid) return;
+    const orig = grid.rows[i]?.[j] ?? null;
+    const v: DBValue = NUMERIC.test(grid.columns[j].type) && text.trim() !== "" && Number.isFinite(Number(text)) ? Number(text) : text;
     setEdits((e) => {
       const next = { ...e };
       const k = i + ":" + j;
@@ -72,38 +81,38 @@ export function ShareScreen({ token }: { token: string }) {
       return next;
     });
   };
-  const note = snap ? refNote(snap, (ms) => new Date(ms).toLocaleString()) : undefined;
+  const note = !snap ? undefined : snap.kind === "json" ? JSON_NOTE : refNote(snap, (ms) => new Date(ms).toLocaleString());
   return (
     <div className="screen" style={{ position: "relative", display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }} {...(dev ? { "data-screen-id": SCREEN_ID } : {})}>
       <div className="dbx-selbar">
         <Icon name="rows" size={13} />
-        <span>{snap ? `${n.toLocaleString()} shared row${n === 1 ? "" : "s"} · ${snap.kind === "ref" ? "live ref" : "snapshot"} · ${snap.public ? "public" : "private"} link · ${new Date(snap.createdAt).toLocaleString()}` : err ? "Shared rows" : "Loading…"}</span>
+        <span>{snap ? `${snap.kind === "json" ? "Shared JSON" : `${n.toLocaleString()} shared row${n === 1 ? "" : "s"} · ${snap.kind === "ref" ? "live ref" : "snapshot"}`} · ${snap.public ? "public" : "private"} link · ${new Date(snap.createdAt).toLocaleString()}` : err ? "Shared rows" : "Loading…"}</span>
         <span className="spacer" />
         {snap && <>
           {edited > 0 && <>
             <span className="dbx-pending" title="Your edits stay on this page only: nothing is sent to the server, a reload shows the shared rows again">{edited} edit{edited === 1 ? "" : "s"} · only on this page, nothing is saved</span>
             <button className="btn ghost sm" title="Back to the shared values" onClick={() => setEdits({})}><Icon name="refresh" size={12} />Reset</button>
           </>}
-          <Seg value={view} onChange={setView} options={[
+          {grid && <Seg value={view} onChange={setView} options={[
             { v: "grid", label: "Grid", title: "The rows as a table" },
             { v: "json", label: "JSON", title: "The rows as an array of objects keyed by the column names" },
-          ]} />
-          <button className="btn ghost sm" title="Copy the rows as JSON" onClick={() => void copyText(json, n === 1 ? "the row" : "the rows")}><Icon name="copy" size={12} />Copy JSON</button>
+          ]} />}
+          <button className="btn ghost sm" title={snap.kind === "json" ? "Copy the JSON" : "Copy the rows as JSON"} onClick={() => void copyText(json, snap.kind === "json" ? "the JSON" : n === 1 ? "the row" : "the rows")}><Icon name="copy" size={12} />Copy JSON</button>
         </>}
       </div>
       {note && <div className="dbx-selbar" data-ref-note>{note}</div>}
-      {find && snap && <FindBar root={() => bodyRef.current} scope={view} within={FIND_IN} skip={FIND_SKIP} placeholder={view === "json" ? "Find in the JSON" : "Find in the rows"} f={find} set={setFind} focus={findTick} />}
+      {find && snap && <FindBar root={() => bodyRef.current} scope={shown} within={FIND_IN} skip={FIND_SKIP} placeholder={shown === "json" ? "Find in the JSON" : "Find in the rows"} f={find} set={setFind} focus={findTick} />}
       <div ref={bodyRef} style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         {err ? <div className="dbx-empty">{err}</div>
           : !snap ? null
-          : view === "json" ? <JsonView text={json} />
+          : shown === "json" || !grid ? <JsonView text={json} />
           : (
             <table className="dbx-grid">
-              <thead><tr><th className="rn">#</th>{snap.columns.map((c, j) => (
-                <th key={j} title={`${c.name} — ${c.type}${snap.masked.includes(c.name) ? " · blurred by the sharer" : ""}`}><span className="dbx-th">{c.name}<span className="dbx-type">{c.type}</span></span></th>
+              <thead><tr><th className="rn">#</th>{grid.columns.map((c, j) => (
+                <th key={j} title={`${c.name} — ${c.type}${grid.masked.includes(c.name) ? " · blurred by the sharer" : ""}`}><span className="dbx-th">{c.name}<span className="dbx-type">{c.type}</span></span></th>
               ))}</tr></thead>
               <tbody>{rows.map((row, i) => (
-                <tr key={i}><td className="rn">{i + 1}</td>{snap.columns.map((c, j) => {
+                <tr key={i}><td className="rn">{i + 1}</td>{grid.columns.map((c, j) => {
                   const v = row[j] ?? null;
                   const k = i + ":" + j;
                   const cls = [NUMERIC.test(c.type) ? "num" : "", k in edits ? "changed" : "", editing === k ? "editing" : ""].filter(Boolean).join(" ");
