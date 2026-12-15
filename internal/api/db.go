@@ -40,7 +40,7 @@ func resultOf(r dbc.Result) resultJSON { return resultJSON{Result: r, Truncated:
 // connection.
 type dbColRule struct {
 	Pattern string `json:"pattern"`
-	Place   string `json:"place"` // first | last | hide | blur
+	Place   string `json:"place"` // pin | first | last | hide | blur
 }
 
 // sweepDB closes idle database sessions (AC3) until the server stops.
@@ -1118,7 +1118,7 @@ func normalizeColRules(in []dbColRule) ([]dbColRule, error) {
 		switch {
 		case rule.Pattern == "":
 			continue
-		case rule.Place != "first" && rule.Place != "last" && rule.Place != "hide" && rule.Place != "blur":
+		case rule.Place != "pin" && rule.Place != "first" && rule.Place != "last" && rule.Place != "hide" && rule.Place != "blur":
 			return nil, fmt.Errorf("column rule %q: unknown place %q", rule.Pattern, rule.Place)
 		}
 		out = append(out, rule)

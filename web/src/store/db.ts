@@ -150,6 +150,7 @@ export interface DBTab {
   /** a table tab's columns hidden from the grid (none: what the column rules hide) */ hidden?: string[];
   /** a table tab's columns whose values are blurred until viewed (none: what the column rules blur) */ blurred?: string[];
   /** a table tab's columns pinned first, kept in view when the grid scrolls sideways */ pinned?: string[];
+  /** columns a column rule pins, unpinned by hand in this tab */ unpinned?: string[];
   /** a query tab editing one of My scripts */ scriptId?: string;
   /** a query tab's result shown as a chart, and how (none: the table); its Script saves it (US-P3.2.1) */ chart?: ChartConfig;
   /** a table tab shown in the table's own column order (the column rules off) */ raw?: boolean;

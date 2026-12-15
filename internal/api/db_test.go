@@ -257,6 +257,9 @@ func TestDBColRules(t *testing.T) {
 	if w := f.call(t, f.member, "col-rules", map[string]any{"rules": []map[string]any{{"pattern": "x", "place": "middle"}}}); w.Code != http.StatusBadRequest {
 		t.Fatalf("bad place: %d %s", w.Code, w.Body)
 	}
+	if w := f.call(t, f.member, "col-rules", map[string]any{"rules": []map[string]any{{"pattern": "id", "place": "pin"}}}); w.Code != http.StatusOK {
+		t.Fatalf("pin: %d %s", w.Code, w.Body)
+	}
 	other := f.invite(t, "other@example.com")
 	w = f.call(t, other, "col-rules", map[string]any{})
 	if got := strings.TrimSpace(w.Body.String()); got != "null" {

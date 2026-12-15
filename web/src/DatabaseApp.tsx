@@ -78,8 +78,29 @@ function screenOf(view: View) {
   return null;
 }
 
+/** ⌘F / ⌘G / ⇧⌘G (Ctrl on other systems) offered to the screen on show (useHotkey "find", "find-next", "find-prev");
+ *  the browser's own find runs when no screen takes them. */
+function useFindKeys() {
+  useEffect(() => {
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    const h = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return; // the focused widget took it (the JSON editor has its own find)
+      if (!(mac ? e.metaKey : e.ctrlKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      const id = k === "f" && !e.shiftKey ? "find" : k === "g" ? (e.shiftKey ? "find-prev" : "find-next") : undefined;
+      if (!id) return;
+      const ev = new CustomEvent("gm:key", { detail: id, cancelable: true });
+      window.dispatchEvent(ev);
+      if (ev.defaultPrevented) e.preventDefault();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+}
+
 export function App() {
   const view = useApp((s) => s.view);
+  useFindKeys();
   // The address follows the screen: a link, a reload and Back land on it.
   useEffect(() => followAddress((v) => useApp.setState({ view: v })), []);
   const me = useServerMe();

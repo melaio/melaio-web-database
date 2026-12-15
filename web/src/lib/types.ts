@@ -1458,8 +1458,8 @@ export interface DBHistoryEntry { id?: string; conn: string; database?: string; 
 export interface DBSavedScript { id: string; name: string; sql: string; conn?: string; database?: string; updated: number; /** its chart (US-P3.2.1); saving: absent keeps the saved one, null clears it (it opens as the table) */ chart?: DBChart | null }
 /** A Script's chart as API-DB-SCRIPT-SAVE keeps it: the Chart view's type, X column ("": the row number), Y columns and series column; version: the format, 1. */
 export interface DBChart { version: 1; type: "line" | "bar" | "area" | "pie" | "number"; x: string; y: string[]; series?: string }
-/** A column rule, kept in the app's database: columns named like pattern (* matches anything) go first or last in the Data grid, or are hidden or blurred until picked. */
-export interface DBColRule { pattern: string; place: "first" | "last" | "hide" | "blur" }
+/** A column rule, kept in the app's database: columns named like pattern (* matches anything) are pinned, go first or last in the Data grid, or are hidden or blurred until picked. */
+export interface DBColRule { pattern: string; place: "pin" | "first" | "last" | "hide" | "blur" }
 export type DBImportFormat = "csv" | "tsv" | "json" | "jsonl" | "xlsx";
 /** How to read a file to import (none: detected). noHeader: the first row is data (columns col1, col2…); sheet: XLSX's (none: the first). */
 export interface DBImportOpts { path: string; format?: DBImportFormat; delimiter?: string; encoding?: string; noHeader?: boolean; sheet?: string }
