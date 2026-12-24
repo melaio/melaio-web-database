@@ -96,12 +96,14 @@ type Schema struct {
 	Name    string   `json:"name"`
 	Current bool     `json:"current,omitempty"`
 	Objects []Object `json:"objects"`
+	System  bool     `json:"system,omitempty"` // the server's own, read only (SystemTree)
 }
 
 // Object is a table or a view.
 type Object struct {
 	Name   string `json:"name"`
 	Kind   string `json:"kind"`             // table | view
+	Type   string `json:"type,omitempty"`   // PostgreSQL: matview | foreign | partitioned ("": a plain table or view)
 	Engine string `json:"engine,omitempty"` // ClickHouse: MergeTree, MaterializedView, Dictionary, Distributed…
 }
 
@@ -138,6 +140,7 @@ type TableInfo struct {
 	Schema      string       `json:"schema"`
 	Name        string       `json:"name"`
 	Kind        string       `json:"kind"` // table | view
+	Type        string       `json:"type,omitempty"` // an Object's
 	Columns     []Column     `json:"columns"`
 	Indexes     []Index      `json:"indexes"`
 	ForeignKeys []ForeignKey `json:"foreignKeys"`
@@ -621,34 +624,54 @@ func splitTab(s string) []string {
 	return strings.Split(s, "\t")
 }
 
+// pgTypes: the relkinds Object.Type tells apart from a plain table or view.
+var pgTypes = map[string]string{"m": "matview", "f": "foreign", "p": "partitioned"}
+
 const mysqlSystem = "'information_schema', 'performance_schema', 'mysql', 'sys'"
 
 // Tree lists the schemas (MySQL: the databases the user can see; SQLite: the
 // attached files) with their tables and views.
-func (d *DB) Tree(ctx context.Context) ([]Schema, error) {
+func (d *DB) Tree(ctx context.Context) ([]Schema, error) { return d.tree(ctx, false) }
+
+// SystemTree is Tree with the server's own schemas after the others, marked
+// System (US-P6.2.2): never PostgreSQL's pg_toast*, pg_temp_* and pg_toast_temp_*.
+func (d *DB) SystemTree(ctx context.Context) ([]Schema, error) { return d.tree(ctx, true) }
+
+func (d *DB) tree(ctx context.Context, system bool) ([]Schema, error) {
 	if d.mongo != nil {
 		return d.mgTree(ctx)
+	}
+	// The conditions that leave the server's own schemas out, unless they are asked for.
+	notIn := func(own string) string {
+		if system {
+			return " <> ''"
+		}
+		return " NOT IN (" + own + ")"
+	}
+	pgShown := "left(nspname, 3) <> 'pg_' AND nspname <> 'information_schema'"
+	if system {
+		pgShown = "nspname !~ '^pg_(toast|temp_)'"
 	}
 	var names, objs []map[string]any
 	var err error
 	switch d.driver {
 	case ClickHouse:
-		if names, err = d.maps(ctx, "SELECT name, name = currentDatabase() AS cur FROM system.databases WHERE name NOT IN ("+chSystem+") ORDER BY name"); err != nil {
+		if names, err = d.maps(ctx, "SELECT name, name = currentDatabase() AS cur, name IN ("+chSystem+") AS is_sys FROM system.databases WHERE name"+notIn(chSystem)+" ORDER BY is_sys, name"); err != nil {
 			return nil, err
 		}
-		objs, err = d.maps(ctx, "SELECT database AS s, name, engine AS k FROM system.tables WHERE database NOT IN ("+chSystem+") AND NOT is_temporary ORDER BY 1, 2")
+		objs, err = d.maps(ctx, "SELECT database AS s, name, engine AS k FROM system.tables WHERE database"+notIn(chSystem)+" AND NOT is_temporary ORDER BY 1, 2")
 	case Postgres:
-		if names, err = d.maps(ctx, `SELECT nspname AS name, nspname = current_schema() AS cur FROM pg_namespace
-			WHERE left(nspname, 3) <> 'pg_' AND nspname <> 'information_schema' ORDER BY nspname`); err != nil {
+		if names, err = d.maps(ctx, `SELECT nspname AS name, nspname = current_schema() AS cur, (left(nspname, 3) = 'pg_' OR nspname = 'information_schema') AS is_sys
+			FROM pg_namespace WHERE `+pgShown+` ORDER BY is_sys, nspname`); err != nil {
 			return nil, err
 		}
 		objs, err = d.maps(ctx, `SELECT n.nspname AS s, c.relname AS name, c.relkind::text AS k FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-			WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition AND left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema' ORDER BY 1, 2`)
+			WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition AND `+pgShown+` ORDER BY 1, 2`)
 	case MySQL:
-		if names, err = d.maps(ctx, "SELECT SCHEMA_NAME AS name, SCHEMA_NAME = DATABASE() AS cur FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ("+mysqlSystem+") ORDER BY SCHEMA_NAME"); err != nil {
+		if names, err = d.maps(ctx, "SELECT SCHEMA_NAME AS name, SCHEMA_NAME = DATABASE() AS cur, SCHEMA_NAME IN ("+mysqlSystem+") AS is_sys FROM information_schema.SCHEMATA WHERE SCHEMA_NAME"+notIn(mysqlSystem)+" ORDER BY is_sys, SCHEMA_NAME"); err != nil {
 			return nil, err
 		}
-		objs, err = d.maps(ctx, "SELECT TABLE_SCHEMA AS s, TABLE_NAME AS name, TABLE_TYPE AS k FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ("+mysqlSystem+") ORDER BY 1, 2")
+		objs, err = d.maps(ctx, "SELECT TABLE_SCHEMA AS s, TABLE_NAME AS name, TABLE_TYPE AS k FROM information_schema.TABLES WHERE TABLE_SCHEMA"+notIn(mysqlSystem)+" ORDER BY 1, 2")
 	default:
 		dbs, lerr := d.maps(ctx, "PRAGMA database_list")
 		if lerr != nil {
@@ -675,7 +698,7 @@ func (d *DB) Tree(ctx context.Context) ([]Schema, error) {
 	for _, n := range names {
 		name := str(n["name"])
 		at[name] = len(out)
-		out = append(out, Schema{Name: name, Current: truthy(n["cur"]), Objects: []Object{}})
+		out = append(out, Schema{Name: name, Current: truthy(n["cur"]), Objects: []Object{}, System: truthy(n["is_sys"])})
 	}
 	for _, o := range objs {
 		i, ok := at[str(o["s"])]
@@ -687,8 +710,11 @@ func (d *DB) Tree(ctx context.Context) ([]Schema, error) {
 			kind = "view"
 		}
 		obj := Object{Name: str(o["name"]), Kind: kind}
-		if d.driver == ClickHouse {
+		switch d.driver {
+		case ClickHouse:
 			obj.Engine = str(o["k"])
+		case Postgres:
+			obj.Type = pgTypes[str(o["k"])]
 		}
 		out[i].Objects = append(out[i].Objects, obj)
 	}
@@ -754,6 +780,7 @@ func (d *DB) pgTable(ctx context.Context, schema, name string) (TableInfo, error
 		return t, fmt.Errorf("%s isn't there anymore", rel)
 	}
 	kind := str(k[0]["k"])
+	t.Type = pgTypes[kind]
 	if kind == "v" || kind == "m" {
 		t.Kind = "view"
 	}

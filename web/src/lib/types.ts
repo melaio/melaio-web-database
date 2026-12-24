@@ -1344,6 +1344,7 @@ export interface VaultEntry {
   /** db: production — every change asks first, each time; ssh: an AI's asks on it say production. */ prod?: boolean;
   /** ssh: what an AI may do on it — unset asks before changes, read: only commands that read, none: hidden from AI. */ aiAccess?: "read" | "none";
   /** db: read only — only what reads runs (a write, DDL or grid save is refused). */ readOnly?: boolean;
+  /** db on the web server: the tree shows the server's system schemas to everyone who uses it (US-P6.2.1; PostgreSQL, MySQL, ClickHouse). */ showSystem?: boolean;
   /** db: the most seconds a statement may run (unset: no limit). */ timeoutSec?: number;
   /** db: the product it was set up as on top of its engine (supabase, neon, planetscale…; lib/dbcatalog). */ flavor?: string;
   /** Where it lives: unset/local = this Mac, personal = the account, team = a team's vault. */
@@ -1425,13 +1426,13 @@ export interface SFTPFile { path: string; content?: string; hash: string; size: 
 export type DBDriver = "postgres" | "mysql" | "sqlite" | "mongodb" | "clickhouse" | "redis" | "elasticsearch" | "s3";
 /** What a connection reached; via: the SSH host it went through. */
 export interface DBInfo { driver: DBDriver; version: string; database?: string; via?: string; /** every database on the server the user can connect to */ databases?: string[] }
-export interface DBObject { name: string; kind: "table" | "view"; /** ClickHouse: its engine (MergeTree, MaterializedView, Dictionary, Distributed…) */ engine?: string }
+export interface DBObject { name: string; kind: "table" | "view"; /** PostgreSQL: what it is when not a plain table or view */ type?: "matview" | "foreign" | "partitioned"; /** ClickHouse: its engine (MergeTree, MaterializedView, Dictionary, Distributed…) */ engine?: string }
 /** A schema (PostgreSQL), a database (MySQL) or an attached file (SQLite "main"); current: the connection is in it. */
-export interface DBSchema { name: string; current?: boolean; objects: DBObject[] }
+export interface DBSchema { name: string; current?: boolean; objects: DBObject[]; /** the server's own (pg_catalog, mysql…), listed last and read only: the connection has showSystem */ system?: boolean }
 export interface DBColumn { name: string; type: string; nullable?: boolean; default?: string; key?: boolean; autoInc?: boolean; comment?: string }
 export interface DBIndex { name: string; columns: string[]; unique?: boolean; primary?: boolean }
 export interface DBForeignKey { name: string; columns: string[]; refSchema?: string; refTable: string; refColumns: string[]; onUpdate?: string; onDelete?: string }
-export interface DBTableInfo { schema: string; name: string; kind: "table" | "view"; columns: DBColumn[]; indexes: DBIndex[]; foreignKeys: DBForeignKey[]; ddl: string }
+export interface DBTableInfo { schema: string; name: string; kind: "table" | "view"; type?: DBObject["type"]; columns: DBColumn[]; indexes: DBIndex[]; foreignKeys: DBForeignKey[]; ddl: string }
 /** A cell: big integers and binary data (\x…) come as text. */
 export type DBValue = string | number | boolean | null;
 export interface DBResultCol { name: string; type: string }
@@ -1688,8 +1689,10 @@ export interface DBSearchReq { database?: string; schema: string; term: string; 
 export interface DBSearchHit { table: string; looked: string[]; query: string; found: DBResult }
 /** hits: the tables it's in; searched: how many were looked in; failed: those that couldn't be, and why. */
 export interface DBSearchRes { hits: DBSearchHit[]; searched: number; failed?: string[] | null }
-/** A schema's function, procedure, trigger or sequence: of — a trigger's table; key — what finds it again (PostgreSQL: its oid). */
-export interface DBSchemaObject { name: string; kind: "function" | "procedure" | "trigger" | "sequence"; of?: string; key?: string }
+/** A schema's function, procedure, trigger, sequence or index: of — a trigger's or an index's table; key — what finds it again (PostgreSQL: its oid). */
+export interface DBSchemaObject { name: string; kind: "function" | "procedure" | "trigger" | "sequence" | "index"; of?: string; key?: string }
+/** A direct partition of a PostgreSQL partitioned table; schema — its own (it may not be the table's); type "partitioned": it has partitions too; bound — FOR VALUES … or DEFAULT. */
+export interface DBPartition extends Omit<DBObject, "kind"> { kind: "partition"; schema: string; bound: string }
 /** A column as the structure editor left it: orig — its name in the table (none: new); drop — take it out; default — an SQL expression. */
 export interface DBColumnDraft { name: string; type: string; nullable?: boolean; default?: string | null; comment?: string; key?: boolean; orig?: string; drop?: boolean }
 /** An index as the structure editor left it (not the primary key): columns by their names in the draft; orig — its name in the table (none: new). */

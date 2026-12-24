@@ -61,6 +61,17 @@ The Dashboards screen was removed (migration `0014_drop_db_board.sql` drops its 
 - `API-DB-TRANSFORM-DELETE`: DELETE /api/db/transforms/{id} (admin only).
 - `SCR-DBW-ADMIN-TRANSFORMS`: the Transforms tab of Administration (`/admin/transforms`, `web/src/screens/DatabaseAdmin/TransformsPanel.tsx`); calls the three above and says a transform is not a security layer (US-P5.3.4).
 
+## IDs in use: system schemas (spec P6, FR-P6.2)
+
+- `API-CONN-SAVE` (POST /api/connections, PUT /api/connections/{id}; admin only) takes `showSystem`: the connection's tree shows the server's system schemas to everyone who uses it. Off when not sent, on PUT too; kept only for PostgreSQL, MySQL and ClickHouse (column `connection.show_system`). `API-CONN-LIST` gives it back to an admin.
+- `SCR-DBW-ADMIN-CONNECTIONS`: the Connections tab of Administration (`web/src/screens/DatabaseAdmin/ConnectionsPanel.tsx`); its form (`ConnEditor` in `web/src/screens/Database.tsx`) has the "Show system schemas" switch. Calls `API-CONN-LIST`, `API-CONN-SAVE`, `API-CONN-DELETE`, `API-ROLE-LIST`.
+
+- `API-DB-TREE` (POST /api/db/tree; browse grant) on such a connection also lists the server's own schemas, last, each with `system: true`: PostgreSQL's information_schema and `pg_*` (never `pg_toast*`, `pg_temp_*`, `pg_toast_temp_*`), MySQL's information_schema, mysql, performance_schema, sys and ClickHouse's INFORMATION_SCHEMA, information_schema, system, for MySQL and ClickHouse only the databases the account is granted. `SCR-DBW-DB` shows them muted, labelled "system" and read only: no writes in their menus, grid or Structure page (US-P6.2.2).
+
+## IDs in use: S3 download
+
+- `API-DB-S3-DOWNLOAD`: POST /api/db/s3/download — `{connection, bucket, keys}`: one object as it is; several keys, or a prefix ending in `/`, as a zip that keeps the folders. Streamed from the bucket, nothing kept on the server; `X-Download-Total` and `X-Download-Files` give the bytes and the count. Browse grant, as for a GET link of `API-DB-S3-PRESIGN`. A failure midway aborts the connection and its audit row is an error. From the S3 tab of `SCR-DBW-DB` (`web/src/screens/S3.tsx`).
+
 ## IDs in use: connection colors
 
 - `API-CONN-COLOR`: PUT /api/connections/{id}/color — `{color: "#rrggbb"}` sets the account's own color for a connection it may use (an admin: any; anyone else: one a role grants, else 404); `""` removes it. Other accounts keep theirs; deleting the account or the connection removes it (table `connection_color`). `API-CONN-LIST` gives it to that account as `color`. From `SCR-DBW-DB`: a connection's menu › Color; its tree row shows a dot and its tabs a tint and bar in that color.

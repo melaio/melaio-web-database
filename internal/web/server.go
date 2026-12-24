@@ -148,7 +148,8 @@ func (s *Server) withRoute(rt Route, h http.Handler) http.Handler {
 // withAudit writes one audit row for every request to /api or /auth, after the
 // route declared its ID and the handler filled in what it did (AC1). A quiet
 // route keeps only the calls that were denied or failed. The response is
-// already sent, so a failed write only logs.
+// already sent, so a failed write only logs. A handler that panics (a download
+// aborted midway: http.ErrAbortHandler) still gets its row, as an error.
 func (s *Server) withAudit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.audit == nil || !auditedPath(r.URL.Path) {
@@ -157,14 +158,21 @@ func (s *Server) withAudit(next http.Handler) http.Handler {
 		}
 		rec := audit.NewRecorder()
 		sw := &statusWriter{ResponseWriter: w}
+		finished := false
+		defer func() {
+			if !finished {
+				rec.SetResult(audit.Error)
+			}
+			e := rec.Finish(sw.status, ClientIP(r).String())
+			if !rec.Keep(e) {
+				return
+			}
+			if err := s.audit(context.WithoutCancel(r.Context()), e); err != nil {
+				slog.Error("audit: cannot write a row", "err", err)
+			}
+		}()
 		next.ServeHTTP(sw, r.WithContext(audit.WithRecorder(r.Context(), rec)))
-		e := rec.Finish(sw.status, ClientIP(r).String())
-		if !rec.Keep(e) {
-			return
-		}
-		if err := s.audit(context.WithoutCancel(r.Context()), e); err != nil {
-			slog.Error("audit: cannot write a row", "err", err)
-		}
+		finished = true
 	})
 }
 

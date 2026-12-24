@@ -8,10 +8,14 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/melaio/melaio-web-db/internal/audit"
 	"github.com/melaio/melaio-web-db/internal/authz"
 	"github.com/melaio/melaio-web-db/internal/s3c"
 )
@@ -183,6 +187,80 @@ func (a *API) s3Presign(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 		}
 		writeJSON(w, http.StatusOK, link)
 		return nil
+	})
+}
+
+// sentWriter counts what went out, to tell whether an error can still be answered.
+type sentWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (s *sentWriter) Write(p []byte) (int, error) {
+	n, err := s.w.Write(p)
+	s.n += int64(n)
+	return n, err
+}
+
+// API-DB-S3-DOWNLOAD: POST /api/db/s3/download
+//
+// One object is answered as it is; several keys, or a prefix (ending in "/"),
+// as a zip. Both are streamed from the bucket. X-Download-Total and
+// X-Download-Files give the objects' bytes and count for a progress bar. Browse
+// is enough, as for a presigned GET link. A failure once bytes went out aborts
+// the connection, so a cut file never passes for a whole one.
+func (a *API) s3Download(w http.ResponseWriter, r *http.Request, s sessionCtx) {
+	var in s3Req
+	if !readJSON(w, r, &in) {
+		return
+	}
+	d, ok := a.authorizeConnection(w, r, s, in.connection(), "", authz.Browse, "")
+	if !ok {
+		return
+	}
+	if len(in.Keys) == 0 {
+		writeError(w, http.StatusBadRequest, "pick what to download")
+		return
+	}
+	a.withS3(w, r, in.connection(), d.Profile, func(ctx context.Context, cl *s3c.Client) error {
+		plan, err := cl.PlanDownload(ctx, in.Bucket, in.Keys, "")
+		if err != nil {
+			return err
+		}
+		if len(plan) == 0 {
+			return errors.New("nothing to download: the folders hold no objects")
+		}
+		var total int64
+		for _, p := range plan {
+			total += p.Size
+		}
+		if rec, ok := audit.From(r.Context()); ok {
+			rec.SetDB(in.connection(), "", string(authz.Browse), d.Profile,
+				fmt.Sprintf("-- downloaded %s from %s (%d objects, %d bytes)", strings.Join(in.Keys, ", "), in.Bucket, len(plan), total))
+		}
+		single := len(in.Keys) == 1 && !strings.HasSuffix(in.Keys[0], "/")
+		h := w.Header()
+		h.Set("Content-Disposition", "attachment")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Download-Total", strconv.FormatInt(total, 10))
+		h.Set("X-Download-Files", strconv.Itoa(len(plan)))
+		out := &sentWriter{w: w}
+		if single {
+			h.Set("Content-Type", "application/octet-stream")
+			h.Set("Content-Length", strconv.FormatInt(total, 10))
+			err = cl.WriteObject(ctx, out, in.Bucket, plan[0].Key)
+		} else {
+			h.Set("Content-Type", "application/zip")
+			err = cl.WriteZip(ctx, out, in.Bucket, plan)
+		}
+		if err != nil && out.n > 0 {
+			panic(http.ErrAbortHandler)
+		}
+		if err != nil {
+			h.Del("Content-Disposition")
+			h.Del("Content-Length")
+		}
+		return err
 	})
 }
 

@@ -24,6 +24,7 @@ func TestClassify(t *testing.T) {
 		{Postgres, "EXPLAIN (ANALYZE, FORMAT JSON) UPDATE t SET a = 1 WHERE id = 1", RiskWrite, true},
 		{Postgres, "EXPLAIN ANALYZE SELECT 1", RiskRead, false},
 		{MySQL, "ANALYZE TABLE t", RiskRead, false},
+		{Postgres, "REFRESH MATERIALIZED VIEW sales", RiskWrite, false},
 		{Postgres, "DROP TABLE users", RiskDDL, true},
 		{Postgres, "CREATE TABLE a (id int)", RiskDDL, false},
 		{Postgres, "BEGIN", RiskTx, false},

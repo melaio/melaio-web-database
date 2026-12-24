@@ -29,6 +29,7 @@ function draftOf(c: ConnectionSummary): Partial<VaultEntry> {
     user: c.profiles?.[0]?.user,
     hasPassword: !!c.profiles?.[0]?.hasSecret,
     readOnly: !!c.profiles?.[0]?.readOnly,
+    showSystem: !!c.showSystem,
   };
 }
 
@@ -42,15 +43,21 @@ export function ConnectionsPanel({ api = adminApi }: { api?: AdminApi }) {
   const [busy, setBusy] = useState(false);
   const hideAddr = useDB((s) => !!s.config.hideAddr);
 
-  const load = useCallback(async () => {
+  // The last read of the list: Edit waits for it, so a connection just saved never opens with its old values.
+  const reading = useRef<Promise<ConnectionSummary[] | undefined>>(undefined);
+  const load = useCallback(() => {
     setLoadError("");
-    try {
-      const [conns, roleList] = await Promise.all([api.connections(), api.roles()]);
-      setConnections(conns);
-      setRoles(roleList.roles);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "The connections could not be loaded.");
-    }
+    const read = async () => {
+      try {
+        const [conns, roleList] = await Promise.all([api.connections(), api.roles()]);
+        setConnections(conns);
+        setRoles(roleList.roles);
+        return conns;
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "The connections could not be loaded.");
+      }
+    };
+    return (reading.current = read());
   }, [api]);
 
   useEffect(() => { void load(); }, [load]);
@@ -66,7 +73,9 @@ export function ConnectionsPanel({ api = adminApi }: { api?: AdminApi }) {
   /** The roles that grant this connection; a connection no role names is an admin's alone. */
   const rolesOf = (id: string): AdminRole[] => roles.filter((r) => r.grants.some((g) => g.connection === id));
 
-  function editConnection(c: ConnectionSummary) {
+  async function editConnection(id: string) {
+    const c = (await reading.current)?.find((x) => x.id === id);
+    if (!c) return; // gone, or the list couldn't be read: the panel says so
     const draft = draftOf(c);
     if (draft.kind === "broker") useBrokers.getState().edit(draft);
     else setEditing(draft);
@@ -138,7 +147,7 @@ export function ConnectionsPanel({ api = adminApi }: { api?: AdminApi }) {
                   </td>
                   <td>
                     <div className="dbadmin-actions">
-                      <button type="button" className="btn sm" onClick={() => editConnection(c)}>Edit</button>
+                      <button type="button" className="btn sm" onClick={() => void editConnection(c.id)}>Edit</button>
                       <button type="button" className="btn sm" onClick={() => setDeleting(c)}>Delete</button>
                     </div>
                   </td>

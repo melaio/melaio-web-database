@@ -63,8 +63,8 @@ func words(w ...string) map[string]bool {
 var (
 	readWords  = words("SELECT", "SHOW", "DESCRIBE", "DESC", "VALUES", "TABLE", "PRAGMA", "CHECK", "CHECKSUM", "HELP")
 	txWords    = words("BEGIN", "START", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "END", "SET", "USE", "RESET", "DISCARD", "LOCK", "UNLOCK", "LISTEN", "UNLISTEN")
-	writeWords = words("INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "UPSERT", "COPY", "LOAD")
-	ddlWords   = words("CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "COMMENT", "REINDEX", "VACUUM", "CLUSTER", "OPTIMIZE", "ATTACH", "DETACH", "REFRESH")
+	writeWords = words("INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "UPSERT", "COPY", "LOAD", "REFRESH") // REFRESH: a materialized view's rows, not its structure
+	ddlWords   = words("CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "COMMENT", "REINDEX", "VACUUM", "CLUSTER", "OPTIMIZE", "ATTACH", "DETACH")
 
 	analyzeRe  = regexp.MustCompile(`(?i)\bANALY[SZ]E\b`)
 	leadOptsRe = regexp.MustCompile(`(?is)^(\s*(EXPLAIN|ANALY[SZ]E|VERBOSE|EXTENDED|PARTITIONS|QUERY\s+PLAN|FORMAT\s*=\s*\w+|\([^)]*\)))+\s*`)

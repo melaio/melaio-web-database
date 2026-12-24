@@ -44,7 +44,10 @@ async function signedIn(): Promise<void> {
 // Every page load checks the session: an unauthenticated visitor goes to the login page.
 void signedIn();
 
-async function http<T>(path: string, body?: unknown, method: "POST" | "GET" | "PUT" | "DELETE" = "POST", signal?: AbortSignal): Promise<T> {
+type Method = "POST" | "GET" | "PUT" | "DELETE";
+
+/** Sends a request with the session and the CSRF token; an error answer is thrown with the server's message. */
+async function httpResponse(path: string, body?: unknown, method: Method = "POST", signal?: AbortSignal): Promise<Response> {
   await signedIn();
   const headers: Record<string, string> = { Accept: "application/json" };
   const init: RequestInit = { method, headers, credentials: "same-origin", signal };
@@ -67,6 +70,11 @@ async function http<T>(path: string, body?: unknown, method: "POST" | "GET" | "P
     }
     throw Object.assign(new Error(message), { status: res.status, reason, emails });
   }
+  return res;
+}
+
+async function http<T>(path: string, body?: unknown, method: Method = "POST", signal?: AbortSignal): Promise<T> {
+  const res = await httpResponse(path, body, method, signal);
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
@@ -95,6 +103,7 @@ const vaultEntry = (c: Record<string, any>) => {
     user: c.profiles?.[0]?.user ?? c.user,
     hasPassword: c.profiles ? !!c.profiles[0]?.hasSecret : !!c.hasPassword,
     readOnly: !!c.profiles?.[0]?.readOnly || undefined,
+    showSystem: !!c.showSystem || undefined,
     ...(folder ? { folder } : {}),
     ...(typeof c.color === "string" && c.color ? { color: c.color } : {}),
     created: 0, updated: 0,
@@ -217,7 +226,7 @@ function connInput(e: Record<string, any>, change: Record<string, any> = {}, exi
   let host = e.host ?? "", port = Number(e.port) || 0, params = e.params ?? "";
   if (e.driver === "s3") ({ host, port, params } = s3Parts(host, port, params));
   return {
-    name: e.name ?? "", driver: e.driver, host, port, database: e.database ?? "", params, profiles,
+    name: e.name ?? "", driver: e.driver, host, port, database: e.database ?? "", params, profiles, showSystem: !!e.showSystem,
     ...(existing?.ssh ? { ssh: { host: existing.ssh.host, port: existing.ssh.port, user: existing.ssh.user, auth: existing.ssh.auth, secret: "", knownHosts: existing.ssh.knownHosts ?? "" } } : {}),
   };
 }
@@ -328,6 +337,64 @@ function writeLooseFile(path: string, text: string): Promise<void> {
   return Promise.resolve();
 }
 
+/** The "s3" event's handlers: this page tells them its own downloads' progress, as the desktop core does. */
+const s3Handlers = new Set<(event: any) => void>();
+const s3Downloads = new Map<string, AbortController>();
+
+/** What a download is saved as: an object's own name; a zip named after the one folder picked, else the bucket. */
+function s3FileName(bucket: string, keys: string[]): string {
+  if (keys.length > 1) return `${bucket}.zip`;
+  const last = keys[0].replace(/\/$/, "").split("/").pop() || bucket;
+  return keys[0].endsWith("/") ? `${last}.zip` : last;
+}
+
+/** API-DB-S3-DOWNLOAD: starts a download the browser saves; resolves its id at once, the rest comes as "s3" events. */
+function s3Transfer(req: any): Promise<string> {
+  if (req?.kind !== "get") return Promise.reject(new Error("Uploading to S3 is not available on the web yet"));
+  const keys: string[] = req.keys ?? [];
+  if (!keys.length) return Promise.reject(new Error("Pick what to download."));
+  const id = "dl-" + Date.now().toString(36) + Math.random().toString(36).slice(2);
+  const ac = new AbortController();
+  s3Downloads.set(id, ac);
+  const job = { id, connId: req.id, kind: "get", bucket: req.bucket, name: s3FileName(req.bucket, keys), bytes: 0, total: 0, files: keys.length, filesDone: 0 };
+  const emit = (more: object = {}) => s3Handlers.forEach((h) => h({ data: { ...job, ...more } }));
+  emit();
+  void (async () => {
+    const began = Date.now();
+    try {
+      const res = await httpResponse("/api/db/s3/download", { connection: req.id, bucket: req.bucket, keys }, "POST", ac.signal);
+      job.total = Number(res.headers.get("X-Download-Total")) || 0;
+      job.files = Number(res.headers.get("X-Download-Files")) || keys.length;
+      emit();
+      let got = 0, tickAt = Date.now(), tickGot = 0;
+      const count = new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, out) {
+          got += chunk.byteLength;
+          out.enqueue(chunk);
+          const now = Date.now();
+          if (now - tickAt < 250) return;
+          job.bytes = Math.min(got, job.total); // a zip is a little more than its files
+          emit({ rate: Math.round(((got - tickGot) * 1000) / (now - tickAt)) });
+          tickAt = now;
+          tickGot = got;
+        },
+      });
+      // Read as a Blob, not into an array: the browser may keep a big one on disk.
+      const blob = res.body ? await new Response(res.body.pipeThrough(count)).blob() : await res.blob();
+      if (ac.signal.aborted) throw new Error("canceled");
+      saveBlob(job.name, blob);
+      job.bytes = job.total;
+      job.filesDone = job.files;
+      emit({ done: true, rate: Math.round((job.total * 1000) / Math.max(1, Date.now() - began)) });
+    } catch (e) {
+      emit({ done: true, rate: 0, error: ac.signal.aborted ? "canceled" : e instanceof Error ? e.message : String(e) });
+    } finally {
+      s3Downloads.delete(id);
+    }
+  })();
+  return Promise.resolve(id);
+}
+
 const recipes = "/api/db/recipes";
 const recipe = (id: string) => `${recipes}/${encodeURIComponent(id)}`;
 
@@ -415,7 +482,7 @@ function dispatch(method: string, a: any[]): Promise<any> {
     case "DBExec": return http("/api/db/exec", { connection: a[0], session: a[1], database: a[2], sql: a[3], limit: a[4] }, "POST", a[5]);
     case "DBEndSession": return http("/api/db/end-session", { connection: a[0], session: a[1] });
     case "DBClose": return http("/api/db/close", { connection: a[0] });
-    case "DBObjects": return http("/api/db/objects", { connection: a[0], database: a[1], schema: a[2] });
+    case "DBObjects": return http("/api/db/objects", { connection: a[0], database: a[1], schema: a[2], table: a[3] });
     case "DBObjectDDL": return http("/api/db/object-ddl", { connection: a[0], database: a[1], schema: a[2], object: a[3] });
     case "DBSearchData": return http("/api/db/search-data", { connection: a[0], ...a[1] }, "POST", a[2]);
     case "DBHistory": return http("/api/db/history", { connection: a[0], limit: a[1] });
@@ -486,6 +553,9 @@ function dispatch(method: string, a: any[]): Promise<any> {
     case "S3Preview": return http("/api/db/s3/preview", { connection: a[0], bucket: a[1], key: a[2] }, "POST", a[3]);
     // API-DB-S3-PRESIGN
     case "S3Presign": return http("/api/db/s3/presign", a[0], "POST", a[1]);
+    // API-DB-S3-DOWNLOAD (a transfer of kind "get")
+    case "S3Transfer": return s3Transfer(a[0]);
+    case "S3CancelTransfer": s3Downloads.get(a[0])?.abort(); return Promise.resolve();
     // API-DB-S3-SET-META
     case "S3SetMeta": return http("/api/db/s3/set-meta", a[0], "POST", a[1]);
     // API-DB-S3-SET-TAGS
@@ -558,9 +628,13 @@ export const Call = {
   },
 };
 
-/** Window-to-window events: there is one window, so none of them fire. */
+/** Window-to-window events: there is one window, so none of them fire but "s3", this page's own downloads. */
 export const Events = {
-  On: async (_name: string, _handler: (event: any) => void) => () => undefined,
+  On: async (name: string, handler: (event: any) => void) => {
+    if (name !== "s3") return () => undefined;
+    s3Handlers.add(handler);
+    return () => { s3Handlers.delete(handler); };
+  },
   Once: async (_name: string, _handler: (event: any) => void) => () => undefined,
   Emit: async (_name: string, _data?: any) => undefined,
   Off: () => undefined,

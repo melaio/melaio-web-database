@@ -224,6 +224,8 @@ func (a *API) endpoints() []endpoint {
 		{web.Route{ID: "API-DB-S3-HEAD", Pattern: "POST /api/db/s3/head", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.s3Head)},
 		// API-DB-S3-PREVIEW
 		{web.Route{ID: "API-DB-S3-PREVIEW", Pattern: "POST /api/db/s3/preview", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.s3Preview)},
+		// API-DB-S3-DOWNLOAD
+		{web.Route{ID: "API-DB-S3-DOWNLOAD", Pattern: "POST /api/db/s3/download", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.s3Download)},
 		// API-DB-S3-PRESIGN
 		{web.Route{ID: "API-DB-S3-PRESIGN", Pattern: "POST /api/db/s3/presign", Access: web.AccessFunction, Function: string(authz.Browse)}, a.guarded(true, a.s3Presign)},
 		// API-DB-S3-SET-META

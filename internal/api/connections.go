@@ -31,7 +31,7 @@ func connectionJSON(c conn.Connection) map[string]any {
 	m := map[string]any{
 		"id": c.ID, "name": c.Name, "driver": c.Driver,
 		"host": c.Host, "port": c.Port, "database": c.Database, "params": params,
-		"profiles": profiles,
+		"profiles": profiles, "showSystem": c.ShowSystem,
 	}
 	if c.SSH != nil {
 		m["ssh"] = map[string]any{

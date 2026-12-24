@@ -432,7 +432,9 @@ func (a *API) dbDatabases(w http.ResponseWriter, r *http.Request, s sessionCtx) 
 	a.publish(r, s, in.Connection, "", map[string]any{"databases": len(list)})
 }
 
-// API-DB-TREE: POST /api/db/tree
+// API-DB-TREE: POST /api/db/tree — kind is table or view; on PostgreSQL, type
+// tells a matview, a foreign and a partitioned table apart (a partition isn't listed).
+// A connection with showSystem also gets the server's own schemas, last, with system: true.
 func (a *API) dbTree(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 	var in struct {
 		Connection string `json:"connection"`
@@ -462,7 +464,11 @@ func (a *API) dbTree(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 		a.dbError(w, err)
 		return
 	}
-	tree, err := db.Tree(r.Context())
+	readTree := db.Tree
+	if row.ShowSystem {
+		readTree = db.SystemTree
+	}
+	tree, err := readTree(r.Context())
 	if err != nil {
 		a.dbError(w, err)
 		return
@@ -493,7 +499,7 @@ func (a *API) dbTree(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 	a.publish(r, s, in.Connection, "", map[string]any{"schemas": len(tree)})
 }
 
-// API-DB-TABLE: POST /api/db/table
+// API-DB-TABLE: POST /api/db/table — kind and type are API-DB-TREE's.
 func (a *API) dbTable(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 	var in struct {
 		Connection string `json:"connection"`
@@ -686,12 +692,15 @@ func (a *API) dbSearchData(w http.ResponseWriter, r *http.Request, s sessionCtx)
 	a.publish(r, s, in.Connection, "", map[string]any{"hits": len(res.Hits)})
 }
 
-// API-DB-OBJECTS: POST /api/db/objects
+// API-DB-OBJECTS: POST /api/db/objects — a schema's functions, procedures,
+// triggers, sequences and indexes; of is a trigger's or an index's table. With
+// table: that PostgreSQL table's direct partitions instead, each with its bound.
 func (a *API) dbObjects(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 	var in struct {
 		Connection string `json:"connection"`
 		Database   string `json:"database"`
 		Schema     string `json:"schema"`
+		Table      string `json:"table"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -711,6 +720,16 @@ func (a *API) dbObjects(w http.ResponseWriter, r *http.Request, s sessionCtx) {
 	db, err := h.DB.At(r.Context(), in.Database)
 	if err != nil {
 		a.dbError(w, err)
+		return
+	}
+	if in.Table != "" {
+		parts, err := db.Partitions(r.Context(), in.Schema, in.Table)
+		if err != nil {
+			a.dbError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, parts)
+		a.publish(r, s, in.Connection, "", map[string]any{"partitions": len(parts)})
 		return
 	}
 	list, err := db.Objects(r.Context(), in.Schema)

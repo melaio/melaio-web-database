@@ -22,7 +22,7 @@ import { autoChart, chartWhyNot, colKinds, fitsChart, type ChartConfig } from ".
 import { transformLine } from "../lib/transform";
 import { tableReader, type TableCache } from "../lib/sqltables";
 import { askText, closeItems, openMenu, submenu, type MenuEntry } from "../lib/menu";
-import { api, errMsg, isCancelled } from "../lib/ipc";
+import { api, errMsg, errRaw, isCancelled } from "../lib/ipc";
 import { keyClick } from "../lib/a11y";
 import { MonitorPage } from "./DatabaseMonitor";
 import { CHInfo } from "./ClickHouseInfo";
@@ -38,7 +38,7 @@ import { useHotkey, useShown } from "../lib/hotkeys";
 import { FindBar, type FindQ } from "../components/FindBar";
 import { IDENTITY_COLORS, isWebRuntime, timeAgo } from "../lib/util";
 import { setConnFolder } from "../lib/conn-folders";
-import type { DBColumn, DBColumnDraft, DBDriver, DBEdit, DBExportFormat, DBExportReq, DBResult, DBSchemaDiff, DBSchemaObject, DBSearchRes, DBSort, DBSyncReq, DBSyncSide, DBTableDiff, DBTableDraft, DBRowsReq, DBSchema, DBStmt, DBTableInfo, DBValue, VaultEntry } from "../lib/types";
+import type { DBColumn, DBColumnDraft, DBDriver, DBEdit, DBExportFormat, DBExportReq, DBObject, DBPartition, DBResult, DBSchemaDiff, DBSchemaObject, DBSearchRes, DBSort, DBSyncReq, DBSyncSide, DBTableDiff, DBTableDraft, DBRowsReq, DBSchema, DBStmt, DBTableInfo, DBValue, VaultEntry } from "../lib/types";
 import { PaneCtx, useApp, usePanes } from "../store/shell";
 import { byKind, copyText, hostLabel, useVault } from "../store/conns";
 import { canShare, granted, snapshotOf, type ShareAccess, type ShareSource } from "../lib/share";
@@ -65,6 +65,11 @@ const quoter = (d?: DBDriver) => (n: string) => (d === "mysql" ? "`" + n.replace
 /** MongoDB: a collection as mongosh writes it (its database is the query tab's, set with use). */
 const mongoColl = (name: string) => `db.getCollection(${JSON.stringify(name)})`;
 const qualified = (d: DBDriver | undefined, schema: string, name: string) => (d === "mongodb" ? mongoColl(name) : d === "sqlite" && schema === "main" ? quoter(d)(name) : quoter(d)(schema) + "." + quoter(d)(name));
+/** Whether a schema is the server's own (those API-DB-TREE marks system; internal/dbc has the same lists): its tables are read only here, also in a tab opened before the tree is read. */
+const isSystem = (d: DBDriver | undefined, schema: string) =>
+  d === "postgres" ? schema === "information_schema" || schema.startsWith("pg_")
+    : d === "mysql" ? ["information_schema", "performance_schema", "mysql", "sys"].includes(schema.toLowerCase())
+    : d === "clickhouse" && ["system", "information_schema", "INFORMATION_SCHEMA"].includes(schema);
 /** A cell already written as mongosh writes it (ObjectId("…"), { … }) goes into commands as it is; anything else as JSON. */
 const SHELL_VALUE = /^(ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|BinData|UUID|Timestamp)\(|^[[{]/;
 const mongoLit = (v: DBValue) => (typeof v === "string" && SHELL_VALUE.test(v) ? v : JSON.stringify(v));
@@ -715,7 +720,7 @@ function DatabaseList({ conn, dbs, needle }: { conn: VaultEntry; dbs: string[]; 
   const inSchema = (db: string, f: (schema: string) => void) => async () => {
     const at = () => useDB.getState().trees[treeKey(conn.id, db)];
     if (!at()) await D.loadTree(conn.id, db);
-    const tr = at(), name = tr?.find((s) => s.current)?.name ?? tr?.find((s) => s.name === "public")?.name ?? tr?.[0]?.name;
+    const tr = at()?.filter((s) => !s.system), name = tr?.find((s) => s.current)?.name ?? tr?.find((s) => s.name === "public")?.name ?? tr?.[0]?.name;
     if (name) f(name); else useApp.getState().fail(new Error(`${db} has no schema to work on`));
   };
   return (
@@ -783,6 +788,23 @@ function SchemaList({ conn, tree, needle, database }: { conn: VaultEntry; tree: 
   const mongo = conn.driver === "mongodb"; // its schemas are databases: a click lists their collections on the right
   const inDb = database ? " in-db" : "";
   const monitor = granted(useMyGrants(), "monitor", conn.id);
+  const foldered = FOLDERS.some((f) => f.on.includes(driverOf(conn.driver).v));
+  /** A table or view, or a partition; the arrow of a partitioned one opens its partitions under it. */
+  const row = (schema: string, o: DBObject | DBPartition, cls: string): React.ReactNode => {
+    const part = o.kind === "partition" ? o : undefined, parted = o.type === "partitioned";
+    const key = `${conn.id}/${database ?? ""}/${schema}\u0000partitions\u0000${o.name}`, exp = parted && !!D.expanded[key];
+    return (
+      <Fragment key={schema + "." + o.name}>
+        <div className={"dbx-node obj" + cls + inDb + (flat ? " flat" : "") + (cur?.kind === "table" && cur.conn === conn.id && (cur.database ?? "") === (database ?? "") && cur.schema === schema && cur.table === o.name ? " sel" : "")}
+          title={`${database ? database + "." : ""}${schema}.${o.name}${part ? ` (partition ${part.bound})` : o.engine ? ` (${o.engine})` : o.kind === "view" ? " (view)" : ""}`} role="button" tabIndex={0} onClick={() => D.openTable(conn.id, schema, o.name, "data", database)} onKeyDown={keyClick(() => D.openTable(conn.id, schema, o.name, "data", database))}
+          onContextMenu={(x) => { x.preventDefault(); objMenu(conn, schema, o.name, part ? "table" : o.kind, x.clientX, x.clientY, database, !!part, o.type); }}>
+          {parted && <Twist open={exp} onClick={() => D.toggle(key)} />}<Icon name={objIcon(o)} size={12} /><span className="grow ellipsis">{o.name}</span>
+          {part && <span className="dbx-n dbx-bound ellipsis">{part.bound.replace(/^FOR VALUES /, "")}</span>}
+        </div>
+        {exp && <Partitions conn={conn} schema={schema} of={o} database={database} cls={inDb} row={(p) => row(p.schema, p, cls)} />}
+      </Fragment>
+    );
+  };
   return (
     <>
       {tree.map((s) => {
@@ -791,12 +813,12 @@ function SchemaList({ conn, tree, needle, database }: { conn: VaultEntry; tree: 
         const key = conn.id + "/" + (database ? database + "/" : "") + s.name;
         const exp = flat || !!needle || !!D.expanded[key];
         return (
-          <div key={s.name}>
+          <div key={s.name} className={s.system ? "dbx-system" : undefined}>
             {!flat && (
-              <div className={"dbx-node schema" + inDb + (cur && cur.kind !== "query" && cur.conn === conn.id && (cur.database ?? "") === (database ?? "") && cur.schema === s.name ? " here" : "")} role="button" tabIndex={0} onClick={() => (mongo ? D.openOverview(conn.id, undefined, s.name) : D.toggle(key))} onKeyDown={keyClick(() => (mongo ? D.openOverview(conn.id, undefined, s.name) : D.toggle(key)))} title={s.current ? (mongo ? "The database the connection opens" : "The schema the connection is in") : undefined}
+              <div className={"dbx-node schema" + inDb + (cur && cur.kind !== "query" && cur.conn === conn.id && (cur.database ?? "") === (database ?? "") && cur.schema === s.name ? " here" : "")} role="button" tabIndex={0} onClick={() => (mongo ? D.openOverview(conn.id, undefined, s.name) : D.toggle(key))} onKeyDown={keyClick(() => (mongo ? D.openOverview(conn.id, undefined, s.name) : D.toggle(key)))} title={s.system ? "The server's own, read only here" : s.current ? (mongo ? "The database the connection opens" : "The schema the connection is in") : undefined}
                 onContextMenu={(x) => { x.preventDefault(); openMenu(x.clientX, x.clientY, [{ label: "New query here", icon: "code", run: () => D.openQuery(conn.id, conn.driver === "mysql" ? `USE ${quoter(conn.driver)(s.name)};\n` : conn.driver === "mongodb" ? `use ${s.name}\n` : "", undefined, database) },
-                  ...(mongo || conn.readOnly ? [] : [{ label: "New table…", icon: "plus", run: () => openNewTable({ conn, schema: s.name, database }) }]),
-                  ...(mongo ? [] : [submenu("Data", [
+                  ...(mongo || conn.readOnly || s.system ? [] : [{ label: "New table…", icon: "plus", run: () => openNewTable({ conn, schema: s.name, database }) }]),
+                  ...(mongo || s.system ? [] : [submenu("Data", [
                   ...(conn.readOnly || conn.driver === "clickhouse" ? [] : [{ label: "Import data…", icon: "upload", title: "CSV, TSV, JSON or Excel into a new table or one there", run: () => openImport({ conn, schema: s.name, database }) }]),
                   ...(mongo ? [] : [{ label: "Dump to SQL…", icon: "download", title: "Its tables' DDL and rows as a .sql file", run: () => openDump({ conn, schema: s.name, database }) }]),
                   ...(mongo || conn.readOnly ? [] : [{ label: "Run SQL file…", icon: "upload", title: "Restore a dump, or run any .sql / .sql.gz, in this schema", run: () => openScript({ conn, schema: s.name, database }) }]),
@@ -812,18 +834,11 @@ function SchemaList({ conn, tree, needle, database }: { conn: VaultEntry; tree: 
                   ], "rows")] : []),
                   { label: "Diagram", icon: "route", run: () => D.openDiagram(conn.id, s.name, database) }, { label: "Refresh", icon: "refresh", run: () => void (database ? D.loadTree(conn.id, database) : D.refresh(conn.id)) }]); }}>
                 {mongo ? <Twist open={exp} onClick={() => D.toggle(key)} /> : <Icon name={exp ? "chevD" : "chevR"} size={10} />}<Icon name={mongo ? "database" : "folder"} size={12} />
-                <span className="grow ellipsis">{s.name}</span><span className="dbx-n">{s.objects.length}</span>
+                <span className="grow ellipsis">{s.name}</span>{s.system && <span className="chip sm">system</span>}<span className="dbx-n">{s.objects.length}</span>
               </div>
             )}
-            {exp && objs.map((o) => (
-              <div key={o.name} className={"dbx-node obj" + inDb + (flat ? " flat" : "") + (cur?.kind === "table" && cur.conn === conn.id && (cur.database ?? "") === (database ?? "") && cur.schema === s.name && cur.table === o.name ? " sel" : "")}
-                title={`${database ? database + "." : ""}${s.name}.${o.name}${o.engine ? ` (${o.engine})` : o.kind === "view" ? " (view)" : ""}`} role="button" tabIndex={0} onClick={() => D.openTable(conn.id, s.name, o.name, "data", database)} onKeyDown={keyClick(() => D.openTable(conn.id, s.name, o.name, "data", database))}
-                onContextMenu={(x) => { x.preventDefault(); objMenu(conn, s.name, o.name, o.kind, x.clientX, x.clientY, database); }}>
-                <Icon name={objIcon(o)} size={12} /><span className="grow ellipsis">{o.name}</span>
-              </div>
-            ))}
-            {exp && !objs.length && <div className={"dbx-node empty" + inDb}>No tables</div>}
-            {exp && !needle && !mongo && conn.driver !== "clickhouse" && <OtherObjects conn={conn} schema={s.name} database={database} cls={inDb + (flat ? " flat" : "")} />}
+            {exp && (foldered ? <SchemaFolders conn={conn} schema={s} objs={objs} at={key} needle={needle} database={database} cls={inDb + (flat ? " flat" : "")} row={(o) => row(s.name, o, " sub")} />
+              : objs.length ? objs.map((o) => row(s.name, o, "")) : <div className={"dbx-node empty" + inDb}>No tables</div>)}
           </div>
         );
       })}
@@ -831,46 +846,103 @@ function SchemaList({ conn, tree, needle, database }: { conn: VaultEntry; tree: 
   );
 }
 
-const OBJ_ICON: Record<DBSchemaObject["kind"], string> = { function: "code", procedure: "code", trigger: "bolt", sequence: "rows" };
+const OBJ_ICON: Record<DBSchemaObject["kind"], string> = { function: "code", procedure: "code", trigger: "bolt", sequence: "rows", index: "bolt" };
 
-/** A schema's functions, procedures, triggers and sequences — read when opened; a click opens one's DDL in a query tab (nothing runs). */
-function OtherObjects({ conn, schema, database, cls }: { conn: VaultEntry; schema: string; database?: string; cls: string }) {
-  const [open, setOpen] = useState(false);
-  const [list, setList] = useState<DBSchemaObject[]>();
-  const [err, setErr] = useState<string>();
-  const toggle = () => {
-    if (!open && !list) { setErr(undefined); api.dbObjects(conn.id, database ?? "", schema).then(setList, (e) => setErr(errMsg(e))); }
-    setOpen(!open);
-  };
-  const ddl = (o: DBSchemaObject) => api.dbObjectDDL(conn.id, database ?? "", schema, o);
+/** A schema's folders in the tree, in order, and the engines that have each (the other engines keep a flat list).
+ *  of: what a folder takes of the tree's own objects; kind: what it takes of API-DB-OBJECTS, read when it opens. */
+const FOLDERS: ({ label: string; on: DBDriver[] } & ({ of(o: DBObject): boolean; kind?: undefined } | { kind: DBSchemaObject["kind"]; of?: undefined }))[] = [
+  { label: "Tables", on: ["postgres", "mysql", "sqlite"], of: (o) => o.kind === "table" && o.type !== "foreign" },
+  { label: "Views", on: ["postgres", "mysql", "sqlite"], of: (o) => o.kind === "view" && o.type !== "matview" },
+  { label: "Materialized Views", on: ["postgres"], of: (o) => o.type === "matview" },
+  { label: "Foreign Tables", on: ["postgres"], of: (o) => o.type === "foreign" },
+  { label: "Indexes", on: ["postgres", "mysql", "sqlite"], kind: "index" },
+  { label: "Triggers", on: ["postgres", "mysql", "sqlite"], kind: "trigger" },
+  { label: "Functions", on: ["postgres", "mysql"], kind: "function" },
+  { label: "Procedures", on: ["postgres", "mysql"], kind: "procedure" },
+  { label: "Sequences", on: ["postgres"], kind: "sequence" },
+];
+
+interface ObjectsRead<T> { list?: T[]; err?: string; done: Promise<void> }
+/** What API-DB-OBJECTS gave for a schema of a tree, and for a partitioned table in one. A refresh reads a new tree, with new schemas and tables: theirs are read again. */
+const schemaObjects = new WeakMap<object, ObjectsRead<DBSchemaObject>>();
+const tablePartitions = new WeakMap<object, ObjectsRead<DBPartition>>();
+/** What cache has for of, read once when open isn't empty or false; after a failure, again when open changes or of is drawn again. */
+function useObjects<T>(cache: WeakMap<object, ObjectsRead<T>>, of: object, open: string | boolean, read: () => Promise<T[]>): ObjectsRead<T> | undefined {
+  const [, settled] = useState(0); // draws again once they are read
+  useEffect(() => {
+    if (!open) return;
+    let gone = false, got = cache.get(of);
+    if (!got || got.err) {
+      const now: ObjectsRead<T> = { done: read().then((l) => { now.list = l; }, (e) => { now.err = errMsg(e); }) };
+      cache.set(of, got = now);
+    }
+    void got.done.then(() => { if (!gone) settled((n) => n + 1); });
+    return () => { gone = true; };
+  }, [cache, of, open]);
+  return cache.get(of);
+}
+
+/** A partitioned table's direct partitions, under its row; each is a row like a table's. */
+function Partitions({ conn, schema, of, database, cls, row }: { conn: VaultEntry; schema: string; of: DBObject | DBPartition; database?: string; cls: string; row(p: DBPartition): React.ReactNode }) {
+  const got = useObjects(tablePartitions, of, true, () => api.dbPartitions(conn.id, database ?? "", schema, of.name));
+  return (
+    <div className="dbx-parts">
+      {got?.list ? (got.list.length ? got.list.map(row) : <div className={"dbx-node empty sub" + cls}>No partitions</div>)
+        : got?.err ? <div className={"dbx-node empty sub" + cls} title={got.err}>Couldn't read them</div>
+        : <div className={"dbx-node empty sub" + cls}>Reading…</div>}
+    </div>
+  );
+}
+
+/** A schema's objects by type: tables and views from the tree; indexes, triggers, functions, procedures and sequences
+ *  read when the first of their folders opens — a click on one opens its DDL in a query tab (nothing runs). */
+function SchemaFolders({ conn, schema, objs, at, needle, database, cls, row }: { conn: VaultEntry; schema: DBSchema; /** its tables and views, filtered */ objs: DBObject[]; /** the schema's key in expanded */ at: string; needle: string; database?: string; cls: string; row(o: DBObject): React.ReactNode }) {
+  const expanded = useDB((d) => d.expanded);
+  // The filter looks in the tree's tables and views only.
+  const folders = FOLDERS.filter((f) => f.on.includes(driverOf(conn.driver).v) && !(needle && f.kind));
+  const keyOf = (label: string) => at + "\u0000" + label;
+  const reading = folders.filter((f) => f.kind && expanded[keyOf(f.label)]).map((f) => f.label).join();
+  const got = useObjects(schemaObjects, schema, reading, () => api.dbObjects(conn.id, database ?? "", schema.name));
+  const ddl = (o: DBSchemaObject) => api.dbObjectDDL(conn.id, database ?? "", schema.name, o);
   const show = (o: DBSchemaObject) => void ddl(o).then((d) => useDB.getState().openQuery(conn.id, d, `${o.name} (${o.kind})`, database), (e) => useApp.getState().fail(e));
+  const other = (o: DBSchemaObject) => (
+    <div key={(o.key || o.name) + "/" + (o.of ?? "")} className={"dbx-node obj sub" + cls} title={`${o.name} — ${o.kind}${o.of ? " on " + o.of : ""} · click: its DDL in a query tab`} role="button" tabIndex={0} onClick={() => show(o)} onKeyDown={keyClick(() => show(o))}
+      onContextMenu={(x) => { x.preventDefault(); openMenu(x.clientX, x.clientY, [{ label: "Open its DDL", icon: "code", run: () => show(o) }, { label: "Copy DDL", icon: "copy", run: () => void ddl(o).then((d) => copyText(d, "the DDL"), (e) => useApp.getState().fail(e)) }]); }}>
+      <Icon name={OBJ_ICON[o.kind] ?? "code"} size={12} /><span className="grow ellipsis">{o.name}</span>{o.of && <span className="dbx-n">{o.of}</span>}
+    </div>
+  );
   return (
     <>
-      <div className={"dbx-node obj" + cls} role="button" tabIndex={0} onClick={toggle} onKeyDown={keyClick(() => toggle())} title="Functions, procedures, triggers and sequences — a click on one opens its DDL in a query tab">
-        <Icon name={open ? "chevD" : "chevR"} size={10} /><Icon name="code" size={12} /><span className="grow ellipsis faint">Functions & more</span>{list && <span className="dbx-n">{list.length}</span>}
-      </div>
-      {open && (err ? <div className={"dbx-node empty" + cls} title={err}>Couldn't read them</div>
-        : !list ? <div className={"dbx-node empty" + cls}>Reading…</div>
-        : !list.length ? <div className={"dbx-node empty" + cls}>None</div>
-        : list.map((o) => (
-          <div key={o.kind + "/" + (o.key || o.name) + "/" + (o.of ?? "")} className={"dbx-node obj sub" + cls} title={`${o.name} — ${o.kind}${o.of ? " on " + o.of : ""} · click: its DDL in a query tab`} role="button" tabIndex={0} onClick={() => show(o)} onKeyDown={keyClick(() => show(o))}
-            onContextMenu={(x) => { x.preventDefault(); openMenu(x.clientX, x.clientY, [{ label: "Open its DDL", icon: "code", run: () => show(o) }, { label: "Copy DDL", icon: "copy", run: () => void ddl(o).then((d) => copyText(d, "the DDL"), (e) => useApp.getState().fail(e)) }]); }}>
-            <Icon name={OBJ_ICON[o.kind] ?? "code"} size={12} /><span className="grow ellipsis">{o.name}</span><span className="dbx-n">{o.of ?? o.kind}</span>
-          </div>
-        )))}
+      {folders.map((f) => {
+        const mine = f.of && objs.filter(f.of), others = f.kind && got?.list?.filter((o) => o.kind === f.kind);
+        if (mine && !mine.length) return null;
+        const n = (mine ?? others)?.length, key = keyOf(f.label), open = !!needle || !!expanded[key];
+        const toggle = () => useDB.getState().toggle(key);
+        return (
+          <Fragment key={f.label}>
+            <div className={"dbx-node obj" + cls} role="button" tabIndex={0} aria-expanded={open} onClick={toggle} onKeyDown={keyClick(toggle)}>
+              <Icon name={open ? "chevD" : "chevR"} size={10} /><Icon name={open ? "folderOpen" : "folder"} size={12} /><span className="grow ellipsis">{f.label}</span>{n !== undefined && <span className="dbx-n">{n}</span>}
+            </div>
+            {open && (mine ? mine.map(row)
+              : others ? (others.length ? others.map(other) : <div className={"dbx-node empty sub" + cls}>None</div>)
+              : got?.err ? <div className={"dbx-node empty sub" + cls} title={got.err}>Couldn't read them</div>
+              : <div className={"dbx-node empty sub" + cls}>Reading…</div>)}
+          </Fragment>
+        );
+      })}
     </>
   );
 }
 
 /** "Generate SQL" on a table: a second menu of statements written from its columns — each opens a query tab, nothing runs. */
-async function genSql(conn: VaultEntry, schema: string, name: string, kind: string, x: number, y: number, database?: string) {
+async function genSql(conn: VaultEntry, schema: string, name: string, editable: boolean, x: number, y: number, database?: string) {
   const t = await api.dbTable(conn.id, database ?? "", schema, name).catch((e) => { useApp.getState().fail(e); return undefined; });
   if (!t) return;
   const q = quoter(conn.driver), full = qualified(conn.driver, schema, name);
   const ph = (c: { name: string }) => ":" + c.name;
   const keys = t.columns.filter((c) => c.key), by = (keys.length ? keys : t.columns.slice(0, 1)).map((c) => `${q(c.name)} = ${ph(c)}`).join("\n  AND ");
   const open = (sql: string, what: string) => useDB.getState().openQuery(conn.id, sql, `${what} ${name}`, database);
-  const writes = kind === "table" && !conn.readOnly && conn.driver !== "clickhouse";
+  const writes = editable && !conn.readOnly && conn.driver !== "clickhouse";
   openMenu(x, y, [
     { label: "SELECT", icon: "code", run: () => open(`SELECT ${t.columns.map((c) => q(c.name)).join(", ")}\nFROM ${full}\nWHERE ${by};`, "SELECT") },
     ...(writes ? [
@@ -881,12 +953,30 @@ async function genSql(conn: VaultEntry, schema: string, name: string, kind: stri
   ]);
 }
 
-function objMenu(conn: VaultEntry, schema: string, name: string, kind: string, x: number, y: number, database?: string) {
+/** Runs REFRESH MATERIALIZED VIEW (API-DB-EXEC) once confirmed, on a session of its own. */
+async function refreshMatview(conn: VaultEntry, schema: string, name: string, database?: string) {
+  const app = useApp.getState(), sql = `REFRESH MATERIALIZED VIEW ${qualified(conn.driver, schema, name)};`;
+  if (!(await app.confirm({ title: `Refresh ${name}?`, body: "Its query runs again and replaces its rows. Nobody can read it until that ends.", code: [sql], ok: "Refresh" }))) return;
+  app.notify(`Refreshing ${name}…`);
+  const session = `mv-${Date.now().toString(36)}-${++ovSeq}`;
+  try {
+    const failed = (await api.dbExec(conn.id, session, database ?? "", sql, 1)).find((r) => r.error);
+    if (failed) throw new Error(failed.error);
+    app.notify(`Refreshed ${name}`);
+  } catch (e) {
+    app.fail(`Couldn't refresh ${name}: ${errRaw(e)}${(e as { status?: number }).status === 403 ? " — it needs the write permission, on a profile that isn't read only" : ""}`);
+  } finally { void api.dbEndSession(conn.id, session).catch(() => undefined); }
+}
+
+function objMenu(conn: VaultEntry, schema: string, name: string, kind: string, x: number, y: number, database?: string, /** the diagram draws the tree's tables: it has none of these */ partition = false, type?: DBObject["type"]) {
   const D = useDB.getState();
   const full = qualified(conn.driver, schema, name);
   const mongo = conn.driver === "mongodb";
   const use = mongo ? `use ${schema}\n` : "";
   const runs = "Opens a query tab with the statement — nothing runs until you run it";
+  const system = isSystem(conn.driver, schema);
+  const editable = kind === "table" && type !== "foreign" && !system; // a foreign table's server may refuse writes
+  const what = type === "matview" ? "materialized view" : type === "foreign" ? "foreign table" : kind === "view" ? "view" : "table";
   openMenu(x, y, [
     { label: "Open", icon: "rows", run: () => D.openTable(conn.id, schema, name, "data", database) },
     ...(mongo ? [
@@ -895,18 +985,19 @@ function objMenu(conn: VaultEntry, schema: string, name: string, kind: string, x
       { label: "Indexes", icon: "bolt", run: () => D.openTable(conn.id, schema, name, "indexes", database) },
     ] : [{ label: "Structure", icon: "columns", run: () => D.openTable(conn.id, schema, name, "structure", database) }]),
     { label: "DDL", icon: "code", run: () => D.openTable(conn.id, schema, name, "ddl", database) },
-    ...(mongo ? [] : [{ label: "Generate SQL", icon: "code", title: "SELECT, INSERT, UPDATE or DELETE written from its columns — " + runs, run: () => void genSql(conn, schema, name, kind, x, y, database) }]),
+    ...(mongo ? [] : [{ label: "Generate SQL", icon: "code", title: `${type === "foreign" || system ? "SELECT" : "SELECT, INSERT, UPDATE or DELETE"} written from its columns — ${runs}`, run: () => void genSql(conn, schema, name, editable, x, y, database) }]),
     { label: `Diagram of ${schema}`, icon: "route", run: () => D.openDiagram(conn.id, schema, database) },
-    { label: "Diagram of this table", icon: "route", title: "Add the tables it points at with + Referenced in Tables", run: () => D.openDiagram(conn.id, schema, database, [name]) },
+    ...(partition ? [] : [{ label: "Diagram of this table", icon: "route", title: "Add the tables it points at with + Referenced in Tables", run: () => D.openDiagram(conn.id, schema, database, [name]) }]),
     { label: mongo ? "New query (find)" : "New query (SELECT …)", icon: "code", run: () => D.openQuery(conn.id, mongo ? `${use}${full}.find({}).limit(100)` : `SELECT * FROM ${full} LIMIT 100;`, name, database) },
-    ...(mongo || conn.readOnly ? [] : [{ label: "New table…", icon: "plus", title: `A new table in ${schema}`, run: () => openNewTable({ conn, schema, database }) }]),
-    ...(mongo || kind !== "table" ? [] : [submenu("Data", [
-    ...(conn.readOnly || conn.driver === "clickhouse" ? [] : [{ label: `Import into ${name}…`, icon: "upload", title: "CSV, TSV, JSON or Excel rows into this table (or a new one)", run: () => openImport({ conn, schema, database, table: name }) }]),
-    ...(mongo || conn.readOnly || conn.driver === "clickhouse" || kind !== "table" ? [] : [{ label: `Generate data in ${name}…`, icon: "sparkle", title: "A seed recipe: rows and a generator per column, analyzed and previewed — nothing is written", run: () => openSeed({ conn, schema, database, table: name }) }]),
+    ...(type === "matview" ? [{ label: "Refresh materialized view", icon: "refresh", title: "Run its query again and replace its rows — asks first", run: () => void refreshMatview(conn, schema, name, database) }] : []),
+    ...(mongo || conn.readOnly || system ? [] : [{ label: "New table…", icon: "plus", title: `A new table in ${schema}`, run: () => openNewTable({ conn, schema, database }) }]),
+    ...(mongo || kind !== "table" || system ? [] : [submenu("Data", [
+    ...(!editable || conn.readOnly || conn.driver === "clickhouse" ? [] : [{ label: `Import into ${name}…`, icon: "upload", title: "CSV, TSV, JSON or Excel rows into this table (or a new one)", run: () => openImport({ conn, schema, database, table: name }) }]),
+    ...(mongo || conn.readOnly || conn.driver === "clickhouse" || !editable ? [] : [{ label: `Generate data in ${name}…`, icon: "sparkle", title: "A seed recipe: rows and a generator per column, analyzed and previewed — nothing is written", run: () => openSeed({ conn, schema, database, table: name }) }]),
     ...(mongo || conn.driver === "clickhouse" || kind !== "table" ? [] : [{ label: `Subset of ${name}…`, icon: "route", title: "The rows this table needs and the parents their keys point at — analyzed and previewed, nothing is written", run: () => openSubset({ conn, schema, database, table: name }) }]),
     ...(mongo || conn.driver === "clickhouse" || kind !== "table" ? [] : [{ label: `Mask columns of ${name}…`, icon: "shield", title: "A rule per column, analyzed against the catalog and previewed with a key from Vault/Keychain — nothing is written", run: () => openMask({ conn, schema, database, table: name }) }]),
     ], "database")]),
-    ...(mongo ? [] : [submenu("Schema", [
+    ...(mongo || system ? [] : [submenu("Schema", [
     ...[{ label: `Dump ${schema} to SQL…`, icon: "download", title: "Its tables' DDL and rows as a .sql file", run: () => openDump({ conn, schema, database, table: name }) }],
     ...(mongo || conn.driver === "clickhouse" ? [] : [{ label: `Transfer ${schema} to…`, icon: "route", title: "Its tables (structure, rows or both) into another schema or connection of the same engine", run: () => openTransfer({ conn, schema, database }) }]),
     ...(mongo || conn.driver === "clickhouse" || kind !== "table" ? [] : [{ label: "Compare data with…", icon: "columns", title: "Its rows against a table of another schema or connection, by key", run: () => openCompare({ conn, schema, database, table: name }) }]),
@@ -916,9 +1007,9 @@ function objMenu(conn: VaultEntry, schema: string, name: string, kind: string, x
     "-",
     { label: "Export…", icon: "download", title: "Every row, streamed into a file — no row limit", run: () => window.setTimeout(() => openMenu(x, y, exportItems((f) => `As ${f}…`, (fmt) => void exportRows(conn.id, name, fmt, { database, schema, table: name }), mongo)), 0) },
     { label: "Copy name", icon: "copy", run: () => void copyText(mongo ? name : full, "the name") },
-    "-",
-    ...(kind === "table" ? [{ label: mongo ? "Empty the collection…" : "Empty the table…", danger: true, title: runs, run: () => D.openQuery(conn.id, mongo ? `${use}${full}.deleteMany({})` : conn.driver === "sqlite" ? `DELETE FROM ${full};` : `TRUNCATE TABLE ${full};`, "Empty " + name, database) }] : []),
-    { label: kind === "view" ? "Drop view…" : mongo ? "Drop collection…" : "Drop table…", danger: true, title: runs, run: () => D.openQuery(conn.id, mongo ? `${use}${full}.drop()` : `DROP ${kind === "view" ? "VIEW" : "TABLE"} ${full};`, "Drop " + name, database) },
+    ...(system ? [] : ["-" as const]),
+    ...(editable ? [{ label: mongo ? "Empty the collection…" : "Empty the table…", danger: true, title: runs, run: () => D.openQuery(conn.id, mongo ? `${use}${full}.deleteMany({})` : conn.driver === "sqlite" ? `DELETE FROM ${full};` : `TRUNCATE TABLE ${full};`, "Empty " + name, database) }] : []),
+    ...(system ? [] : [{ label: mongo && kind !== "view" ? "Drop collection…" : `Drop ${what}…`, danger: true, title: runs, run: () => D.openQuery(conn.id, mongo ? `${use}${full}.drop()` : `DROP ${what.toUpperCase()} ${full};`, "Drop " + name, database) }]),
   ]);
 }
 
@@ -1224,7 +1315,7 @@ function PgTables({ conn, database, listed }: { conn: VaultEntry; database: stri
     return () => ac.abort();
   }, [conn.id, database, ver]);
   const D = useDB.getState();
-  const rows = tree?.flatMap((s) => s.objects.map((o): OvRow => {
+  const rows = tree?.filter((s) => !s.system).flatMap((s) => s.objects.map((o): OvRow => {
     const x = stats?.[`${s.name}.${o.name}`];
     const cell = (k: string): DBValue | undefined => (stats ? x?.[k] ?? null : undefined);
     const est = numOf(x?.rows);
@@ -1232,7 +1323,7 @@ function PgTables({ conn, database, listed }: { conn: VaultEntry; database: stri
       key: `${s.name}.${o.name}`, name: o.name, icon: o.kind === "view" ? "eye" : "rows", badge: o.kind === "view" ? "view" : undefined,
       cells: { schema: s.name, rows: est !== null && est < 0 ? null : cell("rows"), data: cell("data"), indexes: cell("indexes"), total: cell("total") },
       open: () => D.openTable(conn.id, s.name, o.name, "data", database),
-      menu: (mx, my) => objMenu(conn, s.name, o.name, o.kind, mx, my, database),
+      menu: (mx, my) => objMenu(conn, s.name, o.name, o.kind, mx, my, database, false, o.type),
     };
   }));
   return <Overview crumbs={[{ label: conn.name, go: listed ? () => D.openOverview(conn.id) : undefined }, ...(database ? [{ label: database }] : [])]} noun="table" rows={rows} busy={stats === undefined} cols={PG_TABLE_COLS}
@@ -1694,6 +1785,8 @@ function TablePage({ tab }: { tab: DBTab }) {
     <Seg value={page} onChange={(p) => useDB.getState().patchTab(tab.id, { page: p })} options={pages} />
     <span className="dbx-name mono ellipsis">{tab.database ? tab.database + " · " : ""}{tab.schema}.{tab.table}</span>
     {info?.kind === "view" && <span className="chip sm">view — read only</span>}
+    {info?.type === "foreign" && <span className="chip sm">foreign table — read only</span>}
+    {info?.kind === "table" && isSystem(conn.driver, info.schema) && <span className="chip sm">system table — read only</span>}
   </>;
   const own = (page === "data" || page === "aggregations" || page === "schema" || page === "indexes") && !err && !!info;
   return (
@@ -1790,7 +1883,8 @@ const sameSort = (a: DBSort[] | undefined, b: DBSort[]) => (a?.length ?? 0) === 
 
 /** head: the page switcher and the table's name, first in the bar. */
 function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; info: DBTableInfo; head?: React.ReactNode }) {
-  const editable = info.kind === "table";
+  const system = isSystem(conn.driver, info.schema);
+  const editable = info.kind === "table" && info.type !== "foreign" && !system;
   const keyCols = info.columns.filter((c) => c.key).map((c) => c.name);
   const typeOf = (c: string) => info.columns.find((x) => x.name === c)?.type ?? "";
   const saved = tableViews.get(tab.id); // as it was when the Database tool was left
@@ -1914,7 +2008,7 @@ function TableData({ tab, conn, info, head }: { tab: DBTab; conn: VaultEntry; in
     });
   });
   // Apply to grid (US-P7.1.2): edits go by row of the page, so never to rows read again since the JSON opened.
-  const noApply = applyWhyNot({
+  const noApply = system ? "Can't apply to the grid: this is one of the server's own tables, its rows are read only here." : info.type === "foreign" ? "Can't apply to the grid: this is a foreign table, its rows are read only here." : applyWhyNot({
     driver: conn.driver, kind: info.kind, keys: keyCols,
     write: grants === null ? !conn.readOnly : granted(grants, "write", conn.id, tab.database || conn.database),
   }) ?? (busy ? "Can't apply to the grid while it reads its rows." : json?.page !== res ? "Can't apply to the grid: its rows were read again. Close and open the JSON again." : undefined);
@@ -3083,7 +3177,7 @@ function ColumnRules({ onClose }: { onClose(): void }) {
 function Structure({ conn, info, database, onSaved }: { conn: VaultEntry; info: DBTableInfo; database?: string; onSaved?(name: string): void }) {
   const D = useDB.getState();
   const [editing, setEditing] = useState(false);
-  const canEdit = conn.driver !== "mongodb" && info.kind === "table" && !!onSaved;
+  const canEdit = conn.driver !== "mongodb" && info.kind === "table" && !isSystem(conn.driver, info.schema) && !!onSaved;
   if (editing) {
     return (
       <div className="dbx-scroll">
@@ -3324,7 +3418,7 @@ function SidePick({ label, side, driver, onChange }: { label: string; side: DBSy
     if (!side.conn) return;
     let live = true;
     setSchemas([]);
-    api.dbTree(side.conn, side.database ?? "").then((t) => { if (live) setSchemas(t.map((s) => s.name)); }, () => {});
+    api.dbTree(side.conn, side.database ?? "").then((t) => { if (live) setSchemas(t.filter((s) => !s.system).map((s) => s.name)); }, () => {});
     return () => { live = false; };
   }, [side.conn, side.database]);
   return (
@@ -5843,7 +5937,7 @@ function DiagramPage({ tab }: { tab: DBTab }) {
                       onMouseEnter={() => setHi(t.name)} onMouseLeave={() => setHi(undefined)}>
                       <div className="dbx-box-h" title={`${t.name} — drag to move, double-click to open`} onPointerDown={down(t.name)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
                         onDoubleClick={() => D.openTable(tab.conn, tab.schema!, t.name, "data", tab.database)}
-                        onContextMenu={(e) => { e.preventDefault(); objMenu(conn, tab.schema!, t.name, t.kind, e.clientX, e.clientY, tab.database); }}>
+                        onContextMenu={(e) => { e.preventDefault(); objMenu(conn, tab.schema!, t.name, t.kind, e.clientX, e.clientY, tab.database, false, t.type); }}>
                         <Icon name={t.kind === "view" ? "eye" : "rows"} size={11} /><span className="ellipsis">{t.name}</span>
                       </div>
                       <div className="dbx-box-cols" onScroll={() => setTick((n) => n + 1)}>
@@ -5942,7 +6036,8 @@ function QueryPage({ tab }: { tab: DBTab }) {
   // PostgreSQL: the database on the server the tab runs in (unset: the one the connection is in).
   const dbs = useDB((d) => d.dbs[tab.conn]);
   const database = dbs ? tab.database ?? defaultDatabase(dbs, st?.status === "open" ? st.info.database : undefined) : "";
-  const tree = useDB((d) => d.trees[treeKey(tab.conn, database)]);
+  const whole = useDB((d) => d.trees[treeKey(tab.conn, database)]);
+  const tree = useMemo(() => whole?.filter((s) => !s.system), [whole]); // the editor never suggests or prefetches the server's own schemas (spec P6)
   const history = useDB((d) => d.history);
   const script = useDB((d) => d.scripts.find((s) => s.id === tab.scriptId));
   const D = useDB.getState();
@@ -7095,6 +7190,7 @@ export function ConnEditor({ draft, onClose, connectOnSave = true }: { draft: Pa
           {e.driver !== "elasticsearch" && <label className="f"><span className="vault-lbl">{mongo ? "Default database (optional)" : e.driver === "redis" ? "Database index (optional)" : "Database (optional)"}<Tip text={e.driver === "redis" ? "Redis numbers its databases 0, 1, 2… (16 unless the server says otherwise). The connection starts in this one; the Browser switches between them." : dbs.length ? `Pick one of the ${dbs.length} databases on the server, or leave empty.` : e.driver === "postgres" ? "Test connection to list the server's databases." : "Leave empty to see every database the user can."} /></span><input className="input mono" list="dbx-dbs" value={e.database ?? ""} placeholder={e.driver === "postgres" ? "postgres" : mongo ? "test" : e.driver === "redis" ? "0" : "every database the user can see"} spellCheck={false} onChange={(x) => set({ database: x.target.value })} />
             <datalist id="dbx-dbs">{dbs.map((d) => <option key={d} value={d} />)}</datalist>
           </label>}
+          {(e.driver === "postgres" || e.driver === "mysql" || e.driver === "clickhouse") && <label className="dbx-check"><input type="checkbox" role="switch" checked={!!e.showSystem} onChange={(x) => set({ showSystem: x.target.checked || undefined })} /><span>Show system schemas</span><Tip text="The tree also lists the server's own catalog, such as information_schema, read only, for everyone who uses this connection." /></label>}
         </>)}
         {pg === "auth" && (mongo ? <>
           <label className="f"><span className="vault-lbl">Authentication</span>

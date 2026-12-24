@@ -117,10 +117,16 @@
 .dbx-node.database { padding-left: 24px; }
 .dbx-node.schema.in-db { padding-left: 38px; }
 .dbx-node.obj.in-db, .dbx-node.empty.in-db { padding-left: 56px; }
-/* a schema's functions, triggers and sequences, under its "Functions & more" row */
-.dbx-node.obj.sub { padding-left: 58px; }
-.dbx-node.obj.sub.in-db { padding-left: 72px; }
-.dbx-node.obj.sub.flat { padding-left: 42px; }
+/* what a schema's folder (Tables, Views, Indexes…) holds, under its row */
+.dbx-node.obj.sub, .dbx-node.empty.sub { padding-left: 58px; }
+.dbx-node.obj.sub.in-db, .dbx-node.empty.sub.in-db { padding-left: 72px; }
+.dbx-node.obj.sub.flat, .dbx-node.empty.sub.flat { padding-left: 42px; }
+/* a partitioned table: its arrow hangs left of the icon, so the icons stay in line; its partitions, a level in */
+.dbx-node.obj > .dbx-twist { margin-left: -19px; }
+.dbx-parts { margin-left: 16px; }
+.dbx-bound { flex: 0 1 auto; max-width: 55%; }
+/* the server's own schemas (pg_catalog, mysql…), last in the tree */
+.dbx-system .dbx-node:not(.sel, .here, :hover) { color: var(--fg-3); }
 .dbx-cur { font-weight: 700; color: var(--fg); }
 .dbx-more { opacity: 0; }
 /* the arrow of a row whose click opens a list on the right (PostgreSQL, MongoDB): it opens the tree */
