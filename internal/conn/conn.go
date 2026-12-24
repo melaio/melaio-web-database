@@ -46,6 +46,9 @@ type Connection struct {
 	SSH       *SSH
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// ShowSystem shows the server's system schemas in the tree to everyone
+	// who uses the connection (US-P6.2.1); false for an engine without them.
+	ShowSystem bool
 }
 
 // Profile is one database user a request may run as.
@@ -77,6 +80,8 @@ type Input struct {
 	Params   string         `json:"params"`
 	Profiles []ProfileInput `json:"profiles"`
 	SSH      *SSHInput      `json:"ssh,omitempty"`
+	// ShowSystem is kept for PostgreSQL, MySQL and ClickHouse only.
+	ShowSystem bool `json:"showSystem"`
 }
 
 // ProfileInput is one profile; an empty secret on a save keeps the stored one.
@@ -136,6 +141,12 @@ func IsBrokerDriver(d string) bool {
 	return false
 }
 
+// hasSystemSchemas reports whether the tree of driver d can show system
+// schemas (US-P6.2.1).
+func hasSystemSchemas(d string) bool {
+	return d == dbc.Postgres || d == dbc.MySQL || d == dbc.ClickHouse
+}
+
 // Validate checks an input and resolves what can be resolved (the SQLite
 // path, the default port, the SSH auth).
 func Validate(in Input, sqliteRoot string) (Connection, error) {
@@ -147,6 +158,7 @@ func Validate(in Input, sqliteRoot string) (Connection, error) {
 		Database: strings.TrimSpace(in.Database),
 		Params:   strings.TrimSpace(in.Params),
 	}
+	c.ShowSystem = in.ShowSystem && hasSystemSchemas(c.Driver)
 	if c.Name == "" || len(c.Name) > 120 {
 		return Connection{}, bad("a connection needs a name of at most 120 characters")
 	}

@@ -29,6 +29,7 @@ type ConnectionRow struct {
 	SSHSecret     string
 	SSHKeyID      string
 	SSHKnownHosts string
+	ShowSystem    bool // the tree shows the server's system schemas (US-P6.2.1)
 	Profiles      []ProfileRow
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
@@ -44,7 +45,7 @@ type ProfileRow struct {
 	ReadOnly bool
 }
 
-const connectionColumns = `id, name, driver, host, port, database_name, params, ssh_host, ssh_port, ssh_user, ssh_auth, ssh_secret, ssh_key_id, ssh_known_hosts, created_at, updated_at`
+const connectionColumns = `id, name, driver, host, port, database_name, params, ssh_host, ssh_port, ssh_user, ssh_auth, ssh_secret, ssh_key_id, ssh_known_hosts, show_system, created_at, updated_at`
 
 // CreateConnection stores a connection and its profiles.
 func (s *Store) CreateConnection(ctx context.Context, c ConnectionRow) error {
@@ -57,10 +58,10 @@ func (s *Store) CreateConnection(ctx context.Context, c ConnectionRow) error {
 		return err
 	}
 	now := time.Now().UTC().Unix()
-	if _, err := tx.ExecContext(ctx, s.Rebind(`INSERT INTO connection (`+connectionColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+	if _, err := tx.ExecContext(ctx, s.Rebind(`INSERT INTO connection (`+connectionColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		c.ID, c.Name, c.Driver, c.Host, c.Port, c.Database, c.Params,
 		c.SSHHost, c.SSHPort, c.SSHUser, c.SSHAuth, c.SSHSecret, c.SSHKeyID, c.SSHKnownHosts,
-		now, now); err != nil {
+		boolInt(c.ShowSystem), now, now); err != nil {
 		return err
 	}
 	if err := s.insertProfiles(ctx, tx, c.ID, c.Profiles); err != nil {
@@ -80,10 +81,10 @@ func (s *Store) UpdateConnection(ctx context.Context, c ConnectionRow) error {
 	if err := s.connectionNameFree(ctx, tx, c.Name, c.ID); err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, s.Rebind(`UPDATE connection SET name = ?, driver = ?, host = ?, port = ?, database_name = ?, params = ?, ssh_host = ?, ssh_port = ?, ssh_user = ?, ssh_auth = ?, ssh_secret = ?, ssh_key_id = ?, ssh_known_hosts = ?, updated_at = ? WHERE id = ?`),
+	res, err := tx.ExecContext(ctx, s.Rebind(`UPDATE connection SET name = ?, driver = ?, host = ?, port = ?, database_name = ?, params = ?, ssh_host = ?, ssh_port = ?, ssh_user = ?, ssh_auth = ?, ssh_secret = ?, ssh_key_id = ?, ssh_known_hosts = ?, show_system = ?, updated_at = ? WHERE id = ?`),
 		c.Name, c.Driver, c.Host, c.Port, c.Database, c.Params,
 		c.SSHHost, c.SSHPort, c.SSHUser, c.SSHAuth, c.SSHSecret, c.SSHKeyID, c.SSHKnownHosts,
-		time.Now().UTC().Unix(), c.ID)
+		boolInt(c.ShowSystem), time.Now().UTC().Unix(), c.ID)
 	if err != nil {
 		return err
 	}
@@ -188,16 +189,18 @@ func (s *Store) profilesOf(ctx context.Context, connectionID string) ([]ProfileR
 
 func scanConnection(scanner interface{ Scan(dest ...any) error }) (ConnectionRow, error) {
 	var c ConnectionRow
+	var showSystem int
 	var created, updated int64
 	err := scanner.Scan(&c.ID, &c.Name, &c.Driver, &c.Host, &c.Port, &c.Database, &c.Params,
 		&c.SSHHost, &c.SSHPort, &c.SSHUser, &c.SSHAuth, &c.SSHSecret, &c.SSHKeyID, &c.SSHKnownHosts,
-		&created, &updated)
+		&showSystem, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ConnectionRow{}, ErrNotFound
 	}
 	if err != nil {
 		return ConnectionRow{}, err
 	}
+	c.ShowSystem = showSystem != 0
 	c.CreatedAt = time.Unix(created, 0).UTC()
 	c.UpdatedAt = time.Unix(updated, 0).UTC()
 	return c, nil

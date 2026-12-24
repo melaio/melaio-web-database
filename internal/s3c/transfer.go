@@ -1,6 +1,7 @@
 package s3c
 
 import (
+	"archive/zip"
 	"context"
 	"errors"
 	"fmt"
@@ -239,15 +240,16 @@ type Download struct {
 // PlanDownload says where getting keys into dir puts each object: an object goes to dir/<its name>; a prefix (a key
 // ending in "/") brings every object under it, to dir/<the prefix's last folder>/<their path under the prefix>. A
 // name already in dir gets " (1)", " (2)"…: nothing on this Mac is replaced. Folder markers (keys ending in "/")
-// hold nothing to get; a key whose path would leave its folder ("..") is refused.
+// hold nothing to get; a key whose path would leave its folder ("..") is refused. With dir "" the paths are relative
+// (a zip's names) and nothing on disk is looked at.
 func (c *Client) PlanDownload(ctx context.Context, bucket string, keys []string, dir string) ([]Download, error) {
 	var out []Download
 	taken := map[string]bool{}
 	top := func(name string) (string, error) {
 		if !filepath.IsLocal(name) {
-			return "", fmt.Errorf("%q can't be saved on this Mac under that name", name)
+			return "", fmt.Errorf("%q can't be saved under that name", name)
 		}
-		p := freePath(filepath.Join(dir, name), taken)
+		p := freePath(filepath.Join(dir, name), taken, dir != "")
 		taken[p] = true
 		return p, nil
 	}
@@ -285,7 +287,7 @@ func (c *Client) PlanDownload(ctx context.Context, bucket string, keys []string,
 				}
 				local := filepath.FromSlash(rel)
 				if !filepath.IsLocal(local) {
-					return nil, fmt.Errorf("%s can't be saved on this Mac: its name leaves the folder", key)
+					return nil, fmt.Errorf("%s can't be saved: its name leaves the folder", key)
 				}
 				out = append(out, Download{Key: key, Path: filepath.Join(root, local), Size: aws.ToInt64(o.Size)})
 			}
@@ -294,16 +296,63 @@ func (c *Client) PlanDownload(ctx context.Context, bucket string, keys []string,
 	return out, nil
 }
 
-// freePath is p, or p with " (1)", " (2)"… before its extension when p is on disk already or taken.
-func freePath(p string, taken map[string]bool) string {
+// freePath is p, or p with " (1)", " (2)"… before its extension when p is taken or, with onDisk, on disk already.
+func freePath(p string, taken map[string]bool, onDisk bool) string {
 	ext := filepath.Ext(p)
 	stem := strings.TrimSuffix(p, ext)
+	free := func(p string) bool {
+		if taken[p] {
+			return false
+		}
+		if !onDisk {
+			return true
+		}
+		_, err := os.Lstat(p)
+		return errors.Is(err, fs.ErrNotExist)
+	}
 	for n := 1; ; n++ {
-		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) && !taken[p] {
+		if free(p) {
 			return p
 		}
 		p = fmt.Sprintf("%s (%d)%s", stem, n, ext)
 	}
+}
+
+// WriteObject streams bucket/key to w (never whole in memory). Nothing is written when the object can't be opened.
+func (c *Client) WriteObject(ctx context.Context, w io.Writer, bucket, key string) error {
+	out, err := c.S3.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	if err != nil {
+		return c.Explain(err)
+	}
+	defer out.Body.Close()
+	_, err = io.Copy(w, out.Body)
+	return c.Explain(err)
+}
+
+// WriteZip streams items to w as a zip, each under its Path (PlanDownload with dir ""), stored as they are: what is
+// big in a bucket is mostly compressed already. Nothing is written when the first object can't be opened; after any
+// error the zip is left without its end, so it never passes for a whole one.
+func (c *Client) WriteZip(ctx context.Context, w io.Writer, bucket string, items []Download) error {
+	zw := zip.NewWriter(w)
+	add := func(d Download) error {
+		out, err := c.S3.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(d.Key)})
+		if err != nil {
+			return c.Explain(err)
+		}
+		defer out.Body.Close()
+		f, err := zw.CreateHeader(&zip.FileHeader{Name: filepath.ToSlash(d.Path), Method: zip.Store, Modified: aws.ToTime(out.LastModified)})
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(f, out.Body)
+		return c.Explain(err)
+	}
+	for _, d := range items {
+		if err := add(d); err != nil {
+			return err
+		}
+	}
+	return zw.Close()
 }
 
 // DownloadFile gets bucket/key into the file dst, streamed (never whole in memory). It is written under a temporary

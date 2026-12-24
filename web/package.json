@@ -48,6 +48,7 @@
     "test:json-apply": "node scripts/test-json-apply.mjs",
     "test:transform": "node scripts/test-transform.mjs",
     "test:transform-admin": "node scripts/test-transform-admin.mjs",
+    "test:schema-folders:ui": "node scripts/e2e-schema-folders.mjs",
     "test:scale": "node scripts/e2e-control-scale.mjs",
     "audit:screens": "node scripts/e2e-audit.mjs",
     "test:cmd": "node scripts/test-chatcmd.mjs",

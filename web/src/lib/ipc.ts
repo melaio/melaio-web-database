@@ -42,7 +42,7 @@ import type { ForgeNote } from "./types";
 import type { BenchPlan, BenchReq, BenchTask, EfficiencyReport, EfficiencyReq, Experiment, ExperimentDecision, ExperimentReq, IngestStatus, Insight, InsightsReq, SetupChange, SetupTimeline, SetupTimelineReq } from "./types";
 import type { DocAITemplates, DocAIStartReq, DocAIRun, DocAIActReq, DocAIPlan, DocAIPlanReq, DocAIStaleDoc, DocAIStyle } from "./docai-types";
 import type { CHLogReq, CHLogRows, CHMonRows, CHTableStats, DBDashStats, DBLockRow, DBScriptReq, DBScriptRes, DBSession, DBTableSize } from "./types";
-import type { DBAIReq, DBAIRes, DBAskEvent, DBColRule, DBEditReq, DBExportReq, DBExportRes, DBHistoryEntry, DBInfo, DBPlan, DBResult, DBRowsReq, DBSavedScript, DBSchema, DBSchemaDiff, DBSchemaObject, DBSearchReq, DBSearchRes, DBStmt, DBSyncReq, DBTableDraft, DBTableInfo } from "./types";
+import type { DBAIReq, DBAIRes, DBAskEvent, DBColRule, DBEditReq, DBExportReq, DBExportRes, DBHistoryEntry, DBInfo, DBPartition, DBPlan, DBResult, DBRowsReq, DBSavedScript, DBSchema, DBSchemaDiff, DBSchemaObject, DBSearchReq, DBSearchRes, DBStmt, DBSyncReq, DBTableDraft, DBTableInfo } from "./types";
 import type { MyShare, ShareAccess, ShareCreateReq, ShareCreated, ShareDays, ShareOpened } from "./share";
 import type { DBAnalyzeMaskReq, DBAnalyzeMaskRes, DBAnalyzeSeedReq, DBAnalyzeSeedRes, DBAnalyzeSubsetReq, DBAnalyzeSubsetRes, DBAnalyzeTransferReq, DBAnalyzeTransferRes, DBCompareReq, DBCompareRes, DBDumpReq, DBDumpRes, DBExportMaskReq, DBExportMaskRes, DBImportOpts, DBImportPreview, DBImportReq, DBImportRes, DBMaskKeyReq, DBMaskKeyRes, DBMaskPreview, DBOperationRun, DBPreviewMaskReq, DBPreviewSubsetReq, DBRecipe, DBRecipeFile, DBRecipeImportReq, DBRecipeImportRes, DBSeedExportReq, DBSeedPreview, DBStartOperationReq, DBSubsetPreview, DBTransferReq, DBTransferRes } from "./types";
 import type { ESRequest, ESResponse, RedisCmdReq, RedisExecRes, RedisInfo, RedisKeyReq, RedisKeyValue, RedisScanReq, RedisScanRes, RedisSubState, RedisValue, S3Bucket, S3BucketList, S3CopyReq, S3DeleteReq, S3Drop, S3Event, S3ListReq, S3MetaReq, S3ObjectHead, S3ObjectList, S3Preview, S3PresignReq, S3RenameReq, S3TagsReq, S3TransferReq } from "./types";
@@ -1103,8 +1103,10 @@ export interface Api {
   dbSync(req: DBSyncReq): Promise<DBPlan>;
   /** A word looked for in every table's text columns of a schema, a few rows per table. Abortable. */
   dbSearchData(id: string, req: DBSearchReq, signal?: AbortSignal): Promise<DBSearchRes>;
-  /** A schema's functions, procedures, triggers and sequences (for the tree). */
+  /** A schema's functions, procedures, triggers, sequences and indexes (for the tree). */
   dbObjects(id: string, database: string, schema: string): Promise<DBSchemaObject[]>;
+  /** A PostgreSQL partitioned table's direct partitions (API-DB-OBJECTS with its table). */
+  dbPartitions(id: string, database: string, schema: string, table: string): Promise<DBPartition[]>;
   /** A file to import read through: columns, a sample, rows, guessed types, encoding. Abortable. */
   dbImportPreview(o: DBImportOpts, signal?: AbortSignal): Promise<DBImportPreview>;
   /** A previewed file's rows into a table, in batches; token names it for dbImportProgress. Abortable (the batches done stay). */
@@ -2571,6 +2573,7 @@ const wailsApi: Api = {
   dbPlanSync: (q) => call<DBPlan>("DBPlanSync", q).then((p) => ({ ...p, statements: p.statements ?? [], warnings: p.warnings ?? [], rollback: p.rollback ?? [] })).catch(dbErr),
   dbSync: (q) => call<DBPlan>("DBSync", q).then((p) => ({ ...p, statements: p.statements ?? [], warnings: p.warnings ?? [], rollback: p.rollback ?? [] })).catch(dbErr),
   dbObjects: (id, db, s) => call<DBSchemaObject[] | null>("DBObjects", id, db, s).then((x) => x ?? []).catch(dbErr),
+  dbPartitions: (id, db, s, t) => call<DBPartition[] | null>("DBObjects", id, db, s, t).then((x) => x ?? []).catch(dbErr),
   dbImportPreview: (o, sig) => callC<DBImportPreview>(sig, "DBImportPreview", o).then((p) => ({ ...p, columns: p.columns ?? [], types: p.types ?? [], sample: p.sample ?? [] })).catch(dbErr),
   dbImport: (id, t, q, sig) => callC<DBImportRes>(sig, "DBImport", id, t, q).catch(dbErr),
   dbImportProgress: (t) => call<number>("DBImportProgress", t),

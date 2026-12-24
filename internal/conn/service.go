@@ -92,7 +92,7 @@ func (s *Service) Save(ctx context.Context, id string, in Input) (Connection, er
 	}
 	row := store.ConnectionRow{
 		ID: c.ID, Name: c.Name, Driver: c.Driver, Host: c.Host, Port: c.Port,
-		Database: c.Database, Params: c.Params,
+		Database: c.Database, Params: c.Params, ShowSystem: c.ShowSystem,
 	}
 	if c.SSH != nil {
 		row.SSHHost, row.SSHPort, row.SSHUser, row.SSHAuth = c.SSH.Host, c.SSH.Port, c.SSH.User, c.SSH.Auth
@@ -126,7 +126,7 @@ func (s *Service) SetParams(ctx context.Context, id, params string) (Connection,
 	if err != nil {
 		return Connection{}, err
 	}
-	in := Input{Name: c.Name, Driver: c.Driver, Host: c.Host, Port: c.Port, Database: c.Database, Params: params}
+	in := Input{Name: c.Name, Driver: c.Driver, Host: c.Host, Port: c.Port, Database: c.Database, Params: params, ShowSystem: c.ShowSystem}
 	for _, p := range c.Profiles {
 		in.Profiles = append(in.Profiles, ProfileInput{ID: p.ID, Name: p.Name, User: p.User, Secret: p.Secret, ReadOnly: p.ReadOnly})
 	}
@@ -165,7 +165,7 @@ func (s *Service) fromRow(row store.ConnectionRow) (Connection, error) {
 	c := Connection{
 		ID: row.ID, Name: row.Name, Driver: row.Driver, Host: row.Host,
 		Port: row.Port, Database: row.Database, Params: row.Params,
-		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		ShowSystem: row.ShowSystem, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 	if s.box == nil {
 		return Connection{}, ErrNoKey

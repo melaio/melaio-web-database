@@ -328,15 +328,13 @@ function BucketView({ conn, bucket, prefix, onPrefix }: { conn: VaultEntry; buck
     }
   };
   // Downloads (US-P89.2.2 AC2): the rows ticked (objects, and folders with everything under them), or else the object
-  // open in the detail pane, into a folder on this Mac the user picks.
+  // open in the detail pane; the browser saves them: one object as it is, more or a folder as a zip (API-DB-S3-DOWNLOAD).
   const toGet = checked.size ? [...checked] : sel ? [sel] : [];
   const download = async () => {
     if (!toGet.length) return;
     setXErr(undefined);
     try {
-      const dir = await api.pickFolder(toGet.length === 1 ? `Download ${toGet[0].slice(prefix.length) || toGet[0]} to` : `Download ${toGet.length} items to`);
-      if (!dir) return;
-      await api.s3Transfer({ id: conn.id, kind: "get", bucket, keys: toGet, dir });
+      await api.s3Transfer({ id: conn.id, kind: "get", bucket, keys: toGet });
     } catch (e) {
       if (!isCancelled(e)) setXErr(errMsg(e));
     }
@@ -485,9 +483,9 @@ function BucketView({ conn, bucket, prefix, onPrefix }: { conn: VaultEntry; buck
           <Icon name="upload" size={12} />Upload…
         </button>
         <button className="btn sm" data-s3="download" disabled={!toGet.length}
-          title={toGet.length ? `Download ${toGet.length === 1 ? toGet[0] : `${toGet.length} items`} into a folder on this Mac` : "Tick objects or folders, or open an object, to download them"}
+          title={toGet.length ? `Download ${toGet.length === 1 ? toGet[0] : `${toGet.length} items`}${toGet.length > 1 || toGet[0].endsWith("/") ? " as a zip" : ""}` : "Tick objects or folders, or open an object, to download them"}
           onClick={() => void download()}>
-          <Icon name="download" size={12} />Download…{checked.size > 1 ? ` (${checked.size})` : ""}
+          <Icon name="download" size={12} />Download{checked.size > 1 ? ` (${checked.size})` : ""}
         </button>
         <span className="dbx-tool-sep" />
         <button className="btn sm" data-s3="mkdir" disabled={!!conn.readOnly} onClick={(e) => void mkdir(e)}
