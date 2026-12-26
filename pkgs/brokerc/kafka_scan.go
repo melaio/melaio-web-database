@@ -109,9 +109,9 @@ func newFilter(src string) (*filter, error) {
 		var one *parser.Error
 		switch {
 		case errors.As(err, &list) && len(list) > 0:
-			return nil, &FilterSyntaxError{Line: list[0].Position.Line, Column: list[0].Position.Column, Message: list[0].Message}
+			return nil, &FilterSyntaxError{Line: list[0].File.Position(list[0].Offset).Line, Column: list[0].File.Position(list[0].Offset).Column, Message: list[0].Message}
 		case errors.As(err, &one):
-			return nil, &FilterSyntaxError{Line: one.Position.Line, Column: one.Position.Column, Message: one.Message}
+			return nil, &FilterSyntaxError{Line: one.File.Position(one.Offset).Line, Column: one.File.Position(one.Offset).Column, Message: one.Message}
 		}
 		return nil, fmt.Errorf("the filter: %w", err)
 	}
